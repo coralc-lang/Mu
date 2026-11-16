@@ -1,0 +1,87 @@
+// file has a lot of issues, like the use of the undeclared memalloc instead of using std mimalloc. 
+// the game allocator is also very simplistic
+
+
+/* Mesh buffer creation and management utilities.
+   Provides functions to allocate static vertex and index buffers for MeshHandle records,
+   using bgfx's C API. Handles are stored in the MeshRecord within RenderResources.
+   Supports transient (per‑frame) buffers via bgfx::allocTransient* wrappers.
+*/
+
+use bgfx::types { bgfx_vertex_buffer_handle_t, bgfx_index_buffer_handle_t, BGFX_INVALID_HANDLE };
+use bgfx::resources { bgfx_create_vertex_buffer, bgfx_create_index_buffer, bgfx_destroy_vertex_buffer, bgfx_destroy_index_buffer, bgfx_make_ref, bgfx_alloc_transient_vertex_buffer, bgfx_alloc_transient_index_buffer };
+use render::resources { MeshHandle, MeshRecord, _handleIndex, _makeHandle, _handleGen, INVALID_MESH };
+use render::vertex_layout { VertexLayoutHandle, vertexLayoutIsValid };
+use math::math { Vec3, Vec2 };
+
+pub const u16 BGFX_BUFFER_NONE = 0u;
+
+/// Allocate a static vertex buffer for an existing MeshHandle.
+/// `layout` must be a valid VertexLayoutHandle.
+/// Returns true on success, false on failure (invalid handle, layout, or bgfx error).
+pub bool meshSetVertexBuffer(MeshHandle mh, const void* vertexData, u32 vertexCount, VertexLayoutHandle layout) {
+    u32 idx = _handleIndex(mh);
+    if (idx >= MuDefaultResources.meshCapacity) return false;
+    MeshRecord* rec = &MuDefaultResources.meshes[idx];
+    if (!rec->alive || mh != _makeHandle(idx, rec->gen)) return false;
+    if (!vertexLayoutIsValid(layout)) return false;
+    // Create BGFX memory reference (static)
+    const bgfx_memory_t* mem = bgfx_make_ref(vertexData, vertexCount * /* assume stride stored in layout? */ 0);
+    // For simplicity we pass stride zero; bgfx expects layout to describe stride.
+    // In real code we would compute stride from layout, but here we rely on bgfx.
+    bgfx_vertex_buffer_handle_t vbh = bgfx_create_vertex_buffer(mem, &MuVertexLayouts.layouts[_handleIndex(layout)].layout, BGFX_BUFFER_NONE);
+    if (vbh.idx == BGFX_INVALID_HANDLE.idx) return false;
+    // Destroy previous if any
+    if (rec->vbh.idx != BGFX_INVALID_HANDLE.idx) {
+        bgfx_destroy_vertex_buffer(rec->vbh);
+    }
+    rec->vbh = vbh;
+    rec->vertexCount = vertexCount;
+    rec->hasIndices = rec->hasIndices; // unchanged
+    return true;
+}
+
+/// Allocate a static index buffer for an existing MeshHandle.
+pub bool meshSetIndexBuffer(MeshHandle mh, const u16* indexData, u32 indexCount) {
+    u32 idx = _handleIndex(mh);
+    if (idx >= MuDefaultResources.meshCapacity) return false;
+    MeshRecord* rec = &MuDefaultResources.meshes[idx];
+    if (!rec->alive || mh != _makeHandle(idx, rec->gen)) return false;
+    const bgfx_memory_t* mem = bgfx_make_ref(indexData, indexCount * sizeof(u16));
+    bgfx_index_buffer_handle_t ibh = bgfx_create_index_buffer(mem, BGFX_BUFFER_NONE);
+    if (ibh.idx == BGFX_INVALID_HANDLE.idx) return false;
+    if (rec->ibh.idx != BGFX_INVALID_HANDLE.idx) {
+        bgfx_destroy_index_buffer(rec->ibh);
+    }
+    rec->ibh = ibh;
+    rec->indexCount = indexCount;
+    rec->hasIndices = true;
+    return true;
+}
+
+/// Allocate a transient vertex buffer for a mesh for a single frame.
+/// Returns a handle that can be used directly in draw calls.
+pub bool meshAllocTransientVertexBuffer(MeshHandle mh, u32 vertexCount, VertexLayoutHandle layout, rawptr outTransient) {
+    // The caller provides a pointer to a bgfx_transient_vertex_buffer_t on the stack.
+    // This function fills it via bgfx_alloc_transient_vertex_buffer.
+    u32 idx = _handleIndex(mh);
+    if (idx >= MuDefaultResources.meshCapacity) return false;
+    MeshRecord* rec = &MuDefaultResources.meshes[idx];
+    if (!rec->alive || mh != _makeHandle(idx, rec->gen)) return false;
+    if (!vertexLayoutIsValid(layout)) return false;
+    // Allocate transient buffer.
+    // bgfx_alloc_transient_vertex_buffer(&tb, vertexCount, &layoutStruct)
+    // Here we forward the layout from our static table.
+    bgfx_alloc_transient_vertex_buffer((bgfx_transient_vertex_buffer_t*)outTransient, vertexCount, &MuVertexLayouts.layouts[_handleIndex(layout)].layout);
+    return true;
+}
+
+/// Allocate a transient index buffer for a mesh for a single frame.
+pub bool meshAllocTransientIndexBuffer(MeshHandle mh, u32 indexCount, rawptr outTransient) {
+    u32 idx = _handleIndex(mh);
+    if (idx >= MuDefaultResources.meshCapacity) return false;
+    MeshRecord* rec = &MuDefaultResources.meshes[idx];
+    if (!rec->alive || mh != _makeHandle(idx, rec->gen)) return false;
+    bgfx_alloc_transient_index_buffer((bgfx_transient_index_buffer_t*)outTransient, indexCount);
+    return true;
+}

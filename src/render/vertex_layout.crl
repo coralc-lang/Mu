@@ -1,0 +1,133 @@
+/* src/render/vertex_layout.crl – Vertex‑layout manager.
+   Uses the Coral‑standard mimalloc allocator (`mi_malloc` / `mi_free`).
+   Provides static table storage, handle generation, slot reuse,
+   and a clean Coral‑compatible constructor. */
+
+use bgfx::types {
+    bgfx_vertex_layout_t,
+    BGFX_INVALID_HANDLE
+};
+use bgfx::resources {
+    bgfx_vertex_layout_begin,
+    bgfx_vertex_layout_add,
+    bgfx_vertex_layout_end
+};
+use render::resources { _handleIndex, _makeHandle };
+use math::math { Vec3, Vec2, Vec4 };
+
+/* mimalloc bindings are exposed by the Coral stdlib under `mem`. */
+use mem::alloc { mi_malloc, mi_free };
+
+pub typedef VertexLayoutHandle = u32;
+pub const VertexLayoutHandle INVALID_LAYOUT = 0xFFFFFFFFu;
+pub const u32 LAYOUT_INDEX_MASK = 0x0000FFFFu;
+pub const u32 LAYOUT_GEN_SHIFT  = 16u;
+
+pub struct VertexLayoutRecord {
+    VertexLayoutHandle handle;
+    bgfx_vertex_layout_t layout;
+    u16 gen;
+    bool alive;
+}
+
+pub struct VertexLayoutResources {
+    VertexLayoutRecord* layouts;
+    u32 capacity;
+    u32 count;
+
+    static VertexLayoutResources new(VertexLayoutRecord* layouts,
+                                    u32 capacity,
+                                    u32 count) {
+        VertexLayoutResources res = {
+            .layouts  = layouts,
+            .capacity = capacity,
+            .count    = count
+        };
+        if (layouts != null) {
+            for (u32 i = 0; i < capacity; i++) {
+                layouts[i].handle = INVALID_LAYOUT;
+                bgfx_vertex_layout_begin(&layouts[i].layout, /*STREAM=0*/0);
+                layouts[i].gen    = 1;
+                layouts[i].alive  = false;
+            }
+        }
+        return res;
+    }
+}
+
+pub static VertexLayoutResources MuVertexLayouts =
+    VertexLayoutResources::new(null, 0, 0);
+
+/* Allocate storage for ‘capacity’ layout slots using mimalloc. */
+pub void vertexLayoutInit(u32 capacity) {
+    VertexLayoutRecord* storage =
+        (VertexLayoutRecord*)mi_malloc(capacity * sizeof(VertexLayoutRecord));
+    MuVertexLayouts = VertexLayoutResources::new(storage, capacity, 0);
+}
+
+/* Free the static table. No bgfx destroy call needed for layouts. */
+pub void vertexLayoutShutdown() {
+    if (MuVertexLayouts.layouts != null) {
+        mi_free(MuVertexLayouts.layouts);
+        MuVertexLayouts = VertexLayoutResources::null();
+    }
+}
+
+pub VertexLayoutHandle vertexLayoutCreate() {
+    for (u32 i = 0; i < MuVertexLayouts.capacity; i++) {
+        if (!MuVertexLayouts.layouts[i].alive) {
+            VertexLayoutRecord* rec = &MuVertexLayouts.layouts[i];
+            rec->alive  = true;
+            rec->handle = _makeHandle(i, rec->gen);
+            bgfx_vertex_layout_begin(&rec->layout, 0);
+            return rec->handle;
+        }
+    }
+    return INVALID_LAYOUT;
+}
+
+pub bool vertexLayoutAdd(VertexLayoutHandle h,
+                        i32 attrib,
+                        i32 type,
+                        i32 count,
+                        bool normalized,
+                        bool asInt) {
+    u32 idx = _handleIndex(h);
+    if (idx >= MuVertexLayouts.capacity) return false;
+    VertexLayoutRecord* rec = &MuVertexLayouts.layouts[idx];
+    if (!rec->alive) return false;
+    bgfx_vertex_layout_add(&rec->layout,
+                           attrib,
+                           count,
+                           type,
+                           normalized ? 1 : 0,
+                           asInt ? 1 : 0);
+    return true;
+}
+
+pub bool vertexLayoutEnd(VertexLayoutHandle h) {
+    u32 idx = _handleIndex(h);
+    if (idx >= MuVertexLayouts.capacity) return false;
+    VertexLayoutRecord* rec = &MuVertexLayouts.layouts[idx];
+    if (!rec->alive) return false;
+    bgfx_vertex_layout_end(&rec->layout);
+    return true;
+}
+
+pub bool vertexLayoutIsValid(VertexLayoutHandle h) {
+    u32 idx = _handleIndex(h);
+    if (idx >= MuVertexLayouts.capacity) return false;
+    VertexLayoutRecord* rec = &MuVertexLayouts.layouts[idx];
+    return rec->alive && (h == _makeHandle(idx, rec->gen));
+}
+
+pub void vertexLayoutDestroy(VertexLayoutHandle h) {
+    u32 idx = _handleIndex(h);
+    if (idx >= MuVertexLayouts.capacity) return;
+    VertexLayoutRecord* rec = &MuVertexLayouts.layouts[idx];
+    if (!rec->alive) return;
+    rec->alive  = false;
+    rec->gen   += 1;
+    rec->handle = INVALID_LAYOUT;
+    bgfx_vertex_layout_begin(&rec->layout, 0);
+}
