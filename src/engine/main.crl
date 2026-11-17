@@ -37,6 +37,10 @@ use script::bindings { ScriptBinding, ScriptBindings };
 import std::env { get };
 import std::string { String };
 
+// Engine singletons: caller-owned backing storage for every subsystem.
+// Capacities are the engine's soft caps for one run; subsystems never
+// allocate beyond them.
+
 static Entity[4096] MuSceneStorage;
 static Scene MuScene;
 static Renderer MuRenderer;
@@ -55,12 +59,19 @@ pub i32 main()
 {
     logInfo("engine starting");
     logInfo("engine: initializing subsystems");
+
+    // Build order is dependency order: scene first (components need stores),
+    // then render handle tables, then vertex layouts. Nothing here talks to
+    // a graphics device yet.
     MuScene = Scene::new(MuSceneStorage, 4096);
     println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
     componentsInit();
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
 
+    // Test path: MU_RENDER_PROBE=1 runs the render resource probe and exits
+    // immediately; script, physics, and the loop never start. The probe
+    // manages its own subsystem init/teardown.
     if (get("MU_RENDER_PROBE").isSome())
     {
         bool probeOk = runRenderResourceProbe();
@@ -68,12 +79,17 @@ pub i32 main()
         return probeOk ? 0 : 1;
     }
 
+    // Script host: FNV-1a binding table fed by Mu:: natives; per-entity
+    // script slots hang off the scene. Nothing runs until the loop calls
+    // scriptSystem each tick.
     MuBindings = BindingTable::new(MuBindingEntries, 128);
     MuHost = ScriptHost::new(&MuBindings);
     MuScripts = ScriptBindings::new(&MuScene, MuBindingSlots, 64);
     println("[mu] script: bindings={} bindingCapacity={} slots={}",
         MuScripts.count, MuBindings.capacity, MuScripts.capacity);
 
+    // Physics: Jolt world with engine gravity; bodies are backed by
+    // MuPhysicsBodies and synced from the scene every sim tick.
     MuPhysics = physicsWorld(MuPhysicsBodies, 4096);
     if (!start(&MuPhysics, &MuScene, Vec3::new(0.0f, -9.81f, 0.0f)))
         logError("physics: Jolt start failed");
@@ -84,6 +100,9 @@ pub i32 main()
             MuPhysics.capacity, MuPhysics.count);
     }
 
+    // Renderer selection inputs, from env: MU_SDL_RENDERER forces the SDL
+    // presenter; MU_BGFX_RENDERER picks the bgfx backend; MU_BGFX_FALLBACK=0
+    // forbids falling back to another backend.
     bool forceSdl = get("MU_SDL_RENDERER").isSome();
 
     // MU_BGFX_RENDERER: auto, vulkan, opengl, gles, d3d11, d3d12, metal,
@@ -113,6 +132,8 @@ pub i32 main()
             bgfxFallback = 0;
     }
 
+    // Start with the null renderer, then upgrade below. The loop always
+    // holds *some* renderer so draw calls stay safe even fully headless.
     MuRenderer = nullRenderer();
 
     if (platformInit()) {
@@ -159,6 +180,9 @@ pub i32 main()
         logInfo("renderer: null");
     }
 
+    // Wire the loop: the renderer's draw hook fires per frame (extract
+    // rebuilds the draw list inside it), physicsSystem steps the Jolt world,
+    // and scriptSystem ticks the script host.
     MuLoop = Loop::new(
         &MuScene, &MuRenderer, (rawptr)&MuPhysics, physicsSystem);
     MuLoop.scriptCtx = (rawptr)&MuHost;
@@ -171,6 +195,10 @@ pub i32 main()
     println("[mu] engine: run summary frames={} ticks={} entities={} bodies={}",
         MuLoop.frameCount, MuLoop.simTicks, MuScene.count, MuPhysics.count);
     logInfo("engine: shutting down");
+    // Teardown mirrors init in reverse: physics and scripts first, then
+    // render resources and vertex layouts while bgfx is still alive (their
+    // destroys route into bgfx destroy calls), then the device itself via
+    // the renderer's shutdown hook, then the platform layer.
     stop(&MuPhysics);
     MuHost.free();
     println("[mu] engine: script host released");

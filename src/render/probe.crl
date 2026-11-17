@@ -22,6 +22,7 @@ use render::mesh_buffers {
     meshSetVertexBuffer, meshSetIndexBuffer,
     meshAllocTransientVertexBuffer, meshAllocTransientIndexBuffer
 };
+use render::shader { shaderRegister, programLink };
 use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
 
 static MeshRecord[8] ProbeMeshes;
@@ -31,6 +32,7 @@ static ShaderRecord[8] ProbeShaders;
 static ProgramRecord[8] ProbePrograms;
 static f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
 static u16[3] ProbeMeshIndices;
+static u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
 
 pub bool runRenderResourceProbe()
 {
@@ -318,7 +320,69 @@ pub bool runRenderResourceProbe()
     vertexLayoutShutdown();
     renderResourcesShutdown();
 
-    // 10. Test engine default resources init / shutdown
+    // 10. Shader/program path: registration, stage validation, link checks,
+    //     destroy. bgfx itself validates binary content; here the requirement
+    //     is graceful handling — bad input rejected, no crashes, consistent
+    //     handle state either way.
+    for (u32 i = 0; i < 64; i++)
+        ProbeShaderJunk[i] = (u8)i;
+
+    renderResourcesInit();
+    if (!bgfxStart(64, 64, null, null, 0, BGFX_RENDERER_TYPE_NOOP, 0))
+    {
+        println("[mu:error] render probe: bgfx NOOP re-init failed");
+        return false;
+    }
+
+    if (shaderRegister(-1, ProbeShaderJunk, 64) != INVALID_SHADER)
+    {
+        println("[mu:error] render probe: shaderRegister accepted bad stage");
+        return false;
+    }
+    if (shaderRegister(SHADER_STAGE_VERTEX, null, 64) != INVALID_SHADER ||
+        shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 0) != INVALID_SHADER)
+    {
+        println("[mu:error] render probe: shaderRegister accepted null/empty data");
+        return false;
+    }
+
+    // Garbage binary: bgfx may reject it (INVALID_SHADER) or accept it as an
+    // empty shader; both are fine as long as handle state stays consistent.
+    ShaderHandle junkShader = shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 64);
+    if (junkShader != INVALID_SHADER && !defaultRenderResources()->isValidShader(junkShader))
+    {
+        println("[mu:error] render probe: registered shader handle is not valid");
+        return false;
+    }
+    if (programLink(INVALID_SHADER, INVALID_SHADER) != INVALID_PROGRAM)
+    {
+        println("[mu:error] render probe: programLink accepted invalid shaders");
+        return false;
+    }
+    // A vertex+vertex pair must be rejected on stage pairing.
+    if (junkShader != INVALID_SHADER &&
+        programLink(junkShader, junkShader) != INVALID_PROGRAM)
+    {
+        println("[mu:error] render probe: programLink accepted vsh+vsh stage mismatch");
+        return false;
+    }
+    if (junkShader != INVALID_SHADER)
+    {
+        if (!defaultRenderResources()->destroyShader(junkShader))
+        {
+            println("[mu:error] render probe: destroyShader failed");
+            return false;
+        }
+        if (defaultRenderResources()->isValidShader(junkShader))
+        {
+            println("[mu:error] render probe: shader still valid after destroy");
+            return false;
+        }
+    }
+    bgfxShutdown();
+    renderResourcesShutdown();
+
+    // 11. Test engine default resources init / shutdown
     renderResourcesInit();
     RenderResources* defResFinal = defaultRenderResources();
     if (defResFinal == null)

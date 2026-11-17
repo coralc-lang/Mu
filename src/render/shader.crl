@@ -1,0 +1,78 @@
+/* Shader and program path: wraps cooked bgfx shader binaries (shaderc
+   output) into ShaderHandles and links them into ProgramHandles.
+   Shaders arrive as already-compiled binaries — embedded as byte arrays or
+   loaded from cooked files (M5); this module never compiles GLSL itself.
+   Binary bytes are NOT copied: bgfx keeps the memory reference until the
+   shader is destroyed, so caller-owned data must stay alive. */
+
+use bgfx::types {
+    bgfx_shader_handle_t, bgfx_program_handle_t, bgfx_memory_t,
+    BGFX_INVALID_HANDLE
+};
+use bgfx::init { bgfx_make_ref };
+use bgfx::resources { bgfx_create_shader, bgfx_create_program };
+use render::resources {
+    ShaderHandle, ProgramHandle, ShaderRecord, INVALID_SHADER, INVALID_PROGRAM,
+    SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT, SHADER_STAGE_COMPUTE,
+    defaultRenderResources, RenderResources
+};
+use render::bgfx { bgfxIsReady };
+
+/// Stage must be one of the SHADER_STAGE_* constants.
+static bool _validStage(i32 stage)
+{
+    return stage == SHADER_STAGE_VERTEX
+        || stage == SHADER_STAGE_FRAGMENT
+        || stage == SHADER_STAGE_COMPUTE;
+}
+
+/// Registers a cooked bgfx shader binary (shaderc output) as a shader
+/// handle tagged with its stage. Returns INVALID_SHADER when bgfx is not
+/// ready, on bad input, or when bgfx rejects the binary.
+pub ShaderHandle shaderRegister(i32 stage, const rawptr data, u32 size)
+{
+    if (!bgfxIsReady()) return INVALID_SHADER;
+    if (data == null || size == 0) return INVALID_SHADER;
+    if (!_validStage(stage)) return INVALID_SHADER;
+
+    const bgfx_memory_t* mem = bgfx_make_ref(data, size);
+    bgfx_shader_handle_t sh = bgfx_create_shader(mem);
+    if (sh == BGFX_INVALID_HANDLE) return INVALID_SHADER;
+    return defaultRenderResources()->createShader(sh, stage);
+}
+
+/// Links a vertex + fragment shader pair into a program handle. The program
+/// does not own the shaders (destroyShaders = 0): destroy the program
+/// before destroying either shader, then the shaders themselves.
+pub ProgramHandle programLink(ShaderHandle vsh, ShaderHandle fsh)
+{
+    if (!bgfxIsReady()) return INVALID_PROGRAM;
+    RenderResources* res = defaultRenderResources();
+    if (!res->isValidShader(vsh) || !res->isValidShader(fsh)) return INVALID_PROGRAM;
+    // Stage pairing is enforced here: bgfx would accept garbage pairs.
+    ShaderRecord* vRec = res->getShader(vsh);
+    ShaderRecord* fRec = res->getShader(fsh);
+    if (vRec == null || fRec == null
+        || vRec->stage != SHADER_STAGE_VERTEX
+        || fRec->stage != SHADER_STAGE_FRAGMENT)
+        return INVALID_PROGRAM;
+
+    bgfx_program_handle_t ph = bgfx_create_program(
+        (bgfx_shader_handle_t)vsh, (bgfx_shader_handle_t)fsh, 0);
+    if (ph == BGFX_INVALID_HANDLE) return INVALID_PROGRAM;
+    return res->createProgram(ph, vsh, fsh);
+}
+
+/// Links a compute shader into a program handle (bgfx treats a program with
+/// only a "vertex" slot filled as compute).
+pub ProgramHandle programLinkCompute(ShaderHandle csh)
+{
+    if (!bgfxIsReady()) return INVALID_PROGRAM;
+    RenderResources* res = defaultRenderResources();
+    ShaderRecord* cRec = res->getShader(csh);
+    if (cRec == null || cRec->stage != SHADER_STAGE_COMPUTE) return INVALID_PROGRAM;
+
+    bgfx_program_handle_t ph = bgfx_create_program((bgfx_shader_handle_t)csh, BGFX_INVALID_HANDLE, 0);
+    if (ph == BGFX_INVALID_HANDLE) return INVALID_PROGRAM;
+    return res->createProgram(ph, csh, INVALID_SHADER);
+}

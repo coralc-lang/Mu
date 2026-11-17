@@ -89,7 +89,21 @@ Last updated: 2026-11-16
   - Verified with `MU_RENDER_PROBE=1`: layout create/add/end/stride, generation bumping,
     invalid-input rejection, static attach + replace, transient alloc/stride/index16
     checks, all against a NOOP bgfx device, with clean teardown.
-- [ ] Render pipeline: shader/program path (GLSL -> bgfx shaderc, embedded or cooked shaders)
+- [x] Render pipeline: shader/program path (cooked/embedded bgfx binaries)
+  - Done: `render/shader.crl` registers cooked shaderc binaries as staged
+    ShaderHandles (caller-owned bytes; bgfx keeps the ref) and links
+    vertex+fragment pairs and compute shaders into programs, enforcing stage
+    pairing at the API level.
+  - Done: programs do not own their shaders (destroyShaders=0); destroy order
+    is program first, then shaders; everything routes through the resource
+    manager's bgfx-routed destroys.
+  - Verified with `MU_RENDER_PROBE=1` section 10 against a NOOP bgfx device:
+    stage/null/empty rejection, junk-binary graceful handling, dead-handle
+    link rejection, destroy + dangling checks.
+  - Note: GLSL -> shaderc cooking is still open — no shaderc build exists
+    in-repo (`third_party/bgfx` is not vendored), so binaries must be cooked
+    externally until the cook step lands.
+- [ ] Render pipeline: GLSL -> shaderc cook step (vendored toolchain or external cook)
 - [ ] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
 - [ ] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
 - [ ] Primitive meshes: cube, sphere, plane, capsule; mesh component wiring
@@ -188,8 +202,9 @@ created a headless Vulkan device.
 
 Next:
 
-1. Render pipeline: shader/program path (GLSL -> bgfx shaderc, embedded or cooked shaders).
-2. Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state.
-3. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
+1. Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state.
+2. Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling.
+3. GLSL -> shaderc cook step (vendored toolchain or external cook) — required before the first playable loop.
+4. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
 5. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
    focus/visibility and present timing.
