@@ -104,7 +104,9 @@ pub struct MaterialRecord
     Vec4 baseColorFactor;
     f32 metallicFactor;
     f32 roughnessFactor;
-    u64 stateFlags;
+    i32 alphaMode;          // MU_ALPHA_* semantics; owned by material.crl
+    f32 alphaCutoff;
+    u64 stateFlags;         // MU_STATE_* semantic bits; owned by material.crl
     u16 gen;
     bool alive;
 }
@@ -184,6 +186,8 @@ pub struct RenderResources
                 materials[i].baseColorFactor = Vec4::new(1.0f, 1.0f, 1.0f, 1.0f);
                 materials[i].metallicFactor = 0.0f;
                 materials[i].roughnessFactor = 1.0f;
+                materials[i].alphaMode = 0;         // MU_ALPHA_OPAQUE
+                materials[i].alphaCutoff = 0.5f;
                 materials[i].stateFlags = 0;
                 materials[i].gen = 1;
                 materials[i].alive = false;
@@ -536,6 +540,8 @@ pub struct RenderResources
         self.materials[uSlot].baseColorFactor = Vec4::new(1.0f, 1.0f, 1.0f, 1.0f);
         self.materials[uSlot].metallicFactor = 0.0f;
         self.materials[uSlot].roughnessFactor = 1.0f;
+        self.materials[uSlot].alphaMode = 0;         // MU_ALPHA_OPAQUE
+        self.materials[uSlot].alphaCutoff = 0.5f;
         self.materials[uSlot].stateFlags = 0;
         self.materials[uSlot].alive = true;
         if (uSlot >= self.materialCount) self.materialCount = uSlot + 1;

@@ -23,6 +23,16 @@ use render::mesh_buffers {
     meshAllocTransientVertexBuffer, meshAllocTransientIndexBuffer
 };
 use render::shader { shaderRegister, programLink };
+use render::material {
+    materialCreate, materialGet, materialDestroy,
+    materialSetBaseColor, materialSetMetallic, materialSetRoughness,
+    materialSetTexture, materialSetAlphaMode, materialSetCulling,
+    materialSetDepth,
+    MU_ALPHA_OPAQUE, MU_ALPHA_MASK, MU_CULL_BACK, MU_CULL_FRONT,
+    MU_STATE_CULL_MASK, MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE,
+    MU_STATE_DEFAULT, MU_TEXTURE_BASE_COLOR, MU_TEXTURE_NORMAL
+};
+use math::math { Vec4 };
 use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
 
 static MeshRecord[8] ProbeMeshes;
@@ -382,7 +392,113 @@ pub bool runRenderResourceProbe()
     bgfxShutdown();
     renderResourcesShutdown();
 
-    // 11. Test engine default resources init / shutdown
+    // 11. Materials: engine defaults, factor clamping, texture slot binding
+    //     and validation, alpha modes, culling/depth state bits, destroy
+    //     safety. Pure CPU state; no bgfx device needed.
+    renderResourcesInit();
+    RenderResources* mRes = defaultRenderResources();
+    ProgramHandle mProg = mRes->createProgram(401, INVALID_SHADER, INVALID_SHADER);
+    TextureHandle mTex = mRes->createTexture(402, 4, 4, 44, 0);
+    if (!mRes->isValidProgram(mProg) || !mRes->isValidTexture(mTex))
+    {
+        println("[mu:error] render probe: material fixture creation failed");
+        return false;
+    }
+
+    if (materialCreate(INVALID_PROGRAM) != INVALID_MATERIAL)
+    {
+        println("[mu:error] render probe: materialCreate accepted invalid program");
+        return false;
+    }
+
+    MaterialHandle muMat = materialCreate(mProg);
+    MaterialRecord* muRec = materialGet(muMat);
+    if (muRec == null || muRec->alphaMode != MU_ALPHA_OPAQUE ||
+        muRec->alphaCutoff != 0.5f || muRec->stateFlags != MU_STATE_DEFAULT ||
+        muRec->metallicFactor != 0.0f || muRec->roughnessFactor != 1.0f)
+    {
+        println("[mu:error] render probe: material defaults mismatch");
+        return false;
+    }
+
+    if (!materialSetBaseColor(muMat, Vec4::new(0.25f, 0.5f, 0.75f, 1.0f)) ||
+        muRec->baseColorFactor.x != 0.25f || muRec->baseColorFactor.w != 1.0f)
+    {
+        println("[mu:error] render probe: materialSetBaseColor failed");
+        return false;
+    }
+    if (!materialSetMetallic(muMat, 2.0f) || muRec->metallicFactor != 1.0f ||
+        !materialSetRoughness(muMat, -0.5f) || muRec->roughnessFactor != 0.0f)
+    {
+        println("[mu:error] render probe: metallic/roughness clamping broken");
+        return false;
+    }
+
+    if (!materialSetTexture(muMat, MU_TEXTURE_BASE_COLOR, mTex) ||
+        muRec->baseColorTexture != mTex)
+    {
+        println("[mu:error] render probe: base color texture binding failed");
+        return false;
+    }
+    if (materialSetTexture(muMat, 99, mTex) ||
+        materialSetTexture(muMat, MU_TEXTURE_NORMAL, 1234))
+    {
+        println("[mu:error] render probe: materialSetTexture accepted bad slot/handle");
+        return false;
+    }
+    if (!materialSetTexture(muMat, MU_TEXTURE_NORMAL, INVALID_TEXTURE))
+    {
+        println("[mu:error] render probe: clearing a texture slot failed");
+        return false;
+    }
+
+    // Note: inexact decimal literals compare at higher precision than f32 in
+    // Coral, so alpha cutoff checks go through a f32 variable.
+    f32 maskCutoff = 0.33f;
+    if (!materialSetAlphaMode(muMat, MU_ALPHA_MASK, maskCutoff) ||
+        muRec->alphaMode != MU_ALPHA_MASK || muRec->alphaCutoff != maskCutoff)
+    {
+        println("[mu:error] render probe: alpha mode set failed");
+        return false;
+    }
+    if (materialSetAlphaMode(muMat, 7, 0.5f))
+    {
+        println("[mu:error] render probe: materialSetAlphaMode accepted bad mode");
+        return false;
+    }
+
+    if (!materialSetCulling(muMat, MU_CULL_FRONT) ||
+        (muRec->stateFlags & MU_STATE_CULL_MASK) != (u64)MU_CULL_FRONT)
+    {
+        println("[mu:error] render probe: culling set failed");
+        return false;
+    }
+    if (materialSetCulling(muMat, 5))
+    {
+        println("[mu:error] render probe: materialSetCulling accepted bad mode");
+        return false;
+    }
+    if (!materialSetDepth(muMat, true, false) ||
+        (muRec->stateFlags & MU_STATE_DEPTH_TEST) == 0 ||
+        (muRec->stateFlags & MU_STATE_DEPTH_WRITE) != 0)
+    {
+        println("[mu:error] render probe: depth state set failed");
+        return false;
+    }
+
+    if (!materialDestroy(muMat))
+    {
+        println("[mu:error] render probe: materialDestroy failed");
+        return false;
+    }
+    if (materialGet(muMat) != null || materialDestroy(muMat) ||
+        materialSetBaseColor(muMat, Vec4::new(1.0f, 1.0f, 1.0f, 1.0f)))
+    {
+        println("[mu:error] render probe: dead material handle accepted");
+        return false;
+    }
+
+    // 12. Test engine default resources init / shutdown
     renderResourcesInit();
     RenderResources* defResFinal = defaultRenderResources();
     if (defResFinal == null)

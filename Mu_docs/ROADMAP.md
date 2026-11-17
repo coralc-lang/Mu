@@ -104,7 +104,19 @@ Last updated: 2026-11-16
     in-repo (`third_party/bgfx` is not vendored), so binaries must be cooked
     externally until the cook step lands.
 - [ ] Render pipeline: GLSL -> shaderc cook step (vendored toolchain or external cook)
-- [ ] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
+- [x] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
+  - Done: `render/material.crl` owns the semantic model on MaterialRecord:
+    base color factor, clamped metallic/roughness, three texture slots
+    (base color / normal / metallic-roughness) with live-handle validation
+    and INVALID_TEXTURE clearing, glTF-style alpha modes (opaque/mask/blend
+    with cutoff), face culling, and depth test/write state bits.
+  - Done: MaterialRecord gained alphaMode/alphaCutoff; fresh materials get
+    engine defaults (opaque, back-face cull, depth test+write).
+  - Note: the state bits are engine semantics; translating them into bgfx
+    render state lands with the draw path (camera pass).
+  - Verified with `MU_RENDER_PROBE=1` section 11: defaults, factor clamping,
+    slot binding/validation/clearing, alpha-mode validation, cull/depth bit
+    manipulation, destroy + dead-handle rejection.
 - [ ] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
 - [ ] Primitive meshes: cube, sphere, plane, capsule; mesh component wiring
 - [ ] Lighting: directional + point lights, normals/tangents, physically based shading baseline
@@ -202,8 +214,8 @@ created a headless Vulkan device.
 
 Next:
 
-1. Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state.
-2. Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling.
+1. Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling.
+2. Primitive meshes: cube, sphere, plane, capsule; mesh component wiring.
 3. GLSL -> shaderc cook step (vendored toolchain or external cook) — required before the first playable loop.
 4. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
 5. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture

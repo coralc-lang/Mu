@@ -1,0 +1,155 @@
+/* Material semantic model: base color, metallic/roughness factors, texture
+   bindings, alpha modes, culling, and depth state on top of the
+   MaterialRecord storage in resources.crl.
+   stateFlags and alphaMode here are engine-level semantics; the draw path
+   (camera pass / draw.crl wiring) translates them into bgfx render state
+   later. Pure CPU state — no bgfx calls needed to build materials. */
+
+use math::math { Vec4 };
+use render::resources {
+    MaterialHandle, MaterialRecord, ProgramHandle, TextureHandle,
+    INVALID_MATERIAL, INVALID_TEXTURE, defaultRenderResources, RenderResources
+};
+
+// --- alpha modes (glTF-style) ---
+pub const i32 MU_ALPHA_OPAQUE = 0;
+pub const i32 MU_ALPHA_MASK = 1;
+pub const i32 MU_ALPHA_BLEND = 2;
+
+// --- face culling modes (stateFlags bits 0-1) ---
+pub const i32 MU_CULL_NONE = 0;
+pub const i32 MU_CULL_BACK = 1;
+pub const i32 MU_CULL_FRONT = 2;
+
+// --- semantic state bits (stateFlags) ---
+pub const u64 MU_STATE_CULL_MASK = 0x3;
+pub const u64 MU_STATE_DEPTH_TEST = 1 << 8;
+pub const u64 MU_STATE_DEPTH_WRITE = 1 << 9;
+
+// --- texture binding slots ---
+pub const i32 MU_TEXTURE_BASE_COLOR = 0;
+pub const i32 MU_TEXTURE_NORMAL = 1;
+pub const i32 MU_TEXTURE_METALLIC_ROUGHNESS = 2;
+
+/// The state the engine gives every fresh material: opaque, back-face
+/// culling, depth test on, depth writes on.
+pub const u64 MU_STATE_DEFAULT =
+    (u64)MU_CULL_BACK | MU_STATE_DEPTH_TEST | MU_STATE_DEPTH_WRITE;
+
+bool _validAlphaMode(i32 mode)
+{
+    return mode == MU_ALPHA_OPAQUE || mode == MU_ALPHA_MASK || mode == MU_ALPHA_BLEND;
+}
+
+bool _validCullMode(i32 mode)
+{
+    return mode == MU_CULL_NONE || mode == MU_CULL_BACK || mode == MU_CULL_FRONT;
+}
+
+/// Creates a material on a valid program with engine defaults applied.
+pub MaterialHandle materialCreate(ProgramHandle program)
+{
+    RenderResources* res = defaultRenderResources();
+    if (res == null || !res->isValidProgram(program)) return INVALID_MATERIAL;
+    MaterialHandle mh = res->createMaterial(program);
+    if (mh == INVALID_MATERIAL) return INVALID_MATERIAL;
+    MaterialRecord* rec = res->getMaterial(mh);
+    rec->alphaMode = MU_ALPHA_OPAQUE;
+    rec->alphaCutoff = 0.5f;
+    rec->stateFlags = MU_STATE_DEFAULT;
+    return mh;
+}
+
+/// Read access to a live material record, null on invalid handles.
+pub MaterialRecord* materialGet(MaterialHandle mh)
+{
+    return defaultRenderResources()->getMaterial(mh);
+}
+
+pub bool materialDestroy(MaterialHandle mh)
+{
+    return defaultRenderResources()->destroyMaterial(mh);
+}
+
+pub bool materialSetBaseColor(MaterialHandle mh, Vec4 color)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    rec->baseColorFactor = color;
+    return true;
+}
+
+/// Metallic is clamped to [0, 1].
+pub bool materialSetMetallic(MaterialHandle mh, f32 metallic)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    if (metallic < 0.0f) metallic = 0.0f;
+    if (metallic > 1.0f) metallic = 1.0f;
+    rec->metallicFactor = metallic;
+    return true;
+}
+
+/// Roughness is clamped to [0, 1].
+pub bool materialSetRoughness(MaterialHandle mh, f32 roughness)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    if (roughness < 0.0f) roughness = 0.0f;
+    if (roughness > 1.0f) roughness = 1.0f;
+    rec->roughnessFactor = roughness;
+    return true;
+}
+
+/// Binds a texture to a slot. INVALID_TEXTURE clears the slot; any other
+/// texture handle must be live.
+pub bool materialSetTexture(MaterialHandle mh, i32 slot, TextureHandle tex)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    if (tex != INVALID_TEXTURE &&
+        !defaultRenderResources()->isValidTexture(tex))
+        return false;
+
+    if (slot == MU_TEXTURE_BASE_COLOR) rec->baseColorTexture = tex;
+    else if (slot == MU_TEXTURE_NORMAL) rec->normalTexture = tex;
+    else if (slot == MU_TEXTURE_METALLIC_ROUGHNESS) rec->metallicRoughnessTexture = tex;
+    else return false;
+    return true;
+}
+
+/// Alpha mode and, for MASK, the cutoff below which fragments discard.
+pub bool materialSetAlphaMode(MaterialHandle mh, i32 mode, f32 cutoff)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    if (!_validAlphaMode(mode)) return false;
+    if (mode == MU_ALPHA_MASK)
+    {
+        if (cutoff < 0.0f) cutoff = 0.0f;
+        if (cutoff > 1.0f) cutoff = 1.0f;
+    }
+    rec->alphaMode = mode;
+    rec->alphaCutoff = cutoff;
+    return true;
+}
+
+pub bool materialSetCulling(MaterialHandle mh, i32 mode)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    if (!_validCullMode(mode)) return false;
+    rec->stateFlags = (rec->stateFlags & ~MU_STATE_CULL_MASK) | (u64)mode;
+    return true;
+}
+
+pub bool materialSetDepth(MaterialHandle mh, bool test, bool write)
+{
+    MaterialRecord* rec = materialGet(mh);
+    if (rec == null) return false;
+    u64 flags = rec->stateFlags & ~(MU_STATE_DEPTH_TEST | MU_STATE_DEPTH_WRITE);
+    if (test) flags |= MU_STATE_DEPTH_TEST;
+    if (write) flags |= MU_STATE_DEPTH_WRITE;
+    rec->stateFlags = flags;
+    return true;
+}
