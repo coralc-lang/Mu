@@ -1,6 +1,12 @@
 /* Mu Engine entry point: build the subsystems once, hand them to Loop, and
  * run until something asks to quit. Gameplay and demos belong outside this
- *  file; main only owns process lifetime and backend selection.
+ * file; main only owns process lifetime and backend selection.
+ *
+ * Flow: static storages below back each subsystem (scene, render tables,
+ * bindings, physics). main() builds subsystems bottom-up, then either exits
+ * early for MU_RENDER_PROBE=1, or wires script + physics onto the Loop,
+ * picks a renderer (bgfx > SDL fallback > null), and runs until quit.
+ * Teardown mirrors init in reverse so destroys always happen in valid order.
  */
 
 use core::core { Loop, logInfo, logError };
@@ -13,6 +19,9 @@ use platform::platform {
 };
 use render::render { Renderer, nullRenderer };
 use render::resources { renderResourcesInit, renderResourcesShutdown };
+use render::vertex_layout {
+    vertexLayoutInit, vertexLayoutShutdown, DEFAULT_LAYOUT_CAPACITY
+};
 use render::probe { runRenderResourceProbe };
 use render::sdl { sdlStart, sdlRenderer };
 use render::bgfx {
@@ -50,6 +59,7 @@ pub i32 main()
     println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
     componentsInit();
     renderResourcesInit();
+    vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
 
     if (get("MU_RENDER_PROBE").isSome())
     {
@@ -164,6 +174,7 @@ pub i32 main()
     stop(&MuPhysics);
     MuHost.free();
     println("[mu] engine: script host released");
+    vertexLayoutShutdown();
     renderResourcesShutdown();
     MuRenderer.shutdown(MuRenderer.ctx);
     platformShutdown();

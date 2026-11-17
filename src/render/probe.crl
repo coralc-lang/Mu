@@ -8,13 +8,29 @@ use render::resources {
     INVALID_SHADER, INVALID_PROGRAM, SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT,
     renderResourcesInit, defaultRenderResources, renderResourcesShutdown
 };
-use bgfx::types { BGFX_INVALID_HANDLE };
+use bgfx::types {
+    BGFX_INVALID_HANDLE, BGFX_ATTRIB_POSITION, BGFX_ATTRIB_TEXCOORD0,
+    BGFX_ATTRIB_TYPE_FLOAT, BGFX_RENDERER_TYPE_NOOP,
+    bgfx_transient_vertex_buffer_t, bgfx_transient_index_buffer_t
+};
+use render::vertex_layout {
+    VertexLayoutHandle, INVALID_LAYOUT, vertexLayoutInit, vertexLayoutShutdown,
+    vertexLayoutCreate, vertexLayoutAdd, vertexLayoutEnd, vertexLayoutIsValid,
+    vertexLayoutGet, vertexLayoutStride, vertexLayoutDestroy
+};
+use render::mesh_buffers {
+    meshSetVertexBuffer, meshSetIndexBuffer,
+    meshAllocTransientVertexBuffer, meshAllocTransientIndexBuffer
+};
+use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
 
 static MeshRecord[8] ProbeMeshes;
 static MaterialRecord[8] ProbeMaterials;
 static TextureRecord[8] ProbeTextures;
 static ShaderRecord[8] ProbeShaders;
 static ProgramRecord[8] ProbePrograms;
+static f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
+static u16[3] ProbeMeshIndices;
 
 pub bool runRenderResourceProbe()
 {
@@ -147,22 +163,177 @@ pub bool runRenderResourceProbe()
         return false;
     }
 
-    // 8. Test engine default resources init / shutdown
+    // 8. Vertex layout manager: create/add/end, stride, invalid-handle safety,
+    //    destroy with generation bump and slot reuse.
+    vertexLayoutInit(16);
+    if (vertexLayoutIsValid(INVALID_LAYOUT) || vertexLayoutGet(INVALID_LAYOUT) != null ||
+        vertexLayoutStride(INVALID_LAYOUT) != 0)
+    {
+        println("[mu:error] render probe: INVALID_LAYOUT reported as valid");
+        return false;
+    }
+
+    VertexLayoutHandle la0 = vertexLayoutCreate();
+    if (la0 == INVALID_LAYOUT || !vertexLayoutIsValid(la0))
+    {
+        println("[mu:error] render probe: layout creation failed");
+        return false;
+    }
+    if (!vertexLayoutAdd(la0, BGFX_ATTRIB_POSITION, 3, BGFX_ATTRIB_TYPE_FLOAT, false, false) ||
+        !vertexLayoutAdd(la0, BGFX_ATTRIB_TEXCOORD0, 2, BGFX_ATTRIB_TYPE_FLOAT, false, false))
+    {
+        println("[mu:error] render probe: layout attribute add failed");
+        return false;
+    }
+    if (!vertexLayoutEnd(la0))
+    {
+        println("[mu:error] render probe: layout end failed");
+        return false;
+    }
+    if (vertexLayoutStride(la0) != 20 || vertexLayoutGet(la0) == null)
+    {
+        println("[mu:error] render probe: layout stride/get mismatch (stride={} != 20)",
+            vertexLayoutStride(la0));
+        return false;
+    }
+    if (vertexLayoutAdd(INVALID_LAYOUT, BGFX_ATTRIB_POSITION, 3, BGFX_ATTRIB_TYPE_FLOAT, false, false) ||
+        vertexLayoutEnd(INVALID_LAYOUT) || vertexLayoutStride(INVALID_LAYOUT) != 0)
+    {
+        println("[mu:error] render probe: layout ops on INVALID_LAYOUT must fail");
+        return false;
+    }
+    vertexLayoutDestroy(la0);
+    if (vertexLayoutIsValid(la0))
+    {
+        println("[mu:error] render probe: la0 must be invalid after destroy");
+        return false;
+    }
+    vertexLayoutDestroy(la0); // double destroy must be a safe no-op
+
+    VertexLayoutHandle la1 = vertexLayoutCreate();
+    if (la1 == INVALID_LAYOUT || !vertexLayoutIsValid(la1) || la1 == la0)
+    {
+        println("[mu:error] render probe: layout slot reuse must bump generation");
+        return false;
+    }
+    vertexLayoutDestroy(la1);
+
+    // 9. Mesh buffers: static vertex/index attach and transient allocs against
+    //    a NOOP bgfx device (headless-safe), plus input validation.
+    for (u32 i = 0; i < 15; i++)
+        ProbeMeshVertices[i] = (f32)i;
+    for (u32 i = 0; i < 3; i++)
+        ProbeMeshIndices[i] = (u16)i;
+
+    if (!bgfxStart(64, 64, null, null, 0, BGFX_RENDERER_TYPE_NOOP, 0) || !bgfxIsReady())
+    {
+        println("[mu:error] render probe: bgfx NOOP init failed");
+        return false;
+    }
+
     renderResourcesInit();
     RenderResources* defRes = defaultRenderResources();
-    if (defRes == null)
+    VertexLayoutHandle la2 = vertexLayoutCreate();
+    if (la2 == INVALID_LAYOUT ||
+        !vertexLayoutAdd(la2, BGFX_ATTRIB_POSITION, 3, BGFX_ATTRIB_TYPE_FLOAT, false, false) ||
+        !vertexLayoutAdd(la2, BGFX_ATTRIB_TEXCOORD0, 2, BGFX_ATTRIB_TYPE_FLOAT, false, false) ||
+        !vertexLayoutEnd(la2) || vertexLayoutStride(la2) != 20)
+    {
+        println("[mu:error] render probe: layout for mesh buffers failed");
+        return false;
+    }
+
+    MeshHandle bm = defRes->createMesh(BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, 0, 0, false);
+    if (!defRes->isValidMesh(bm))
+    {
+        println("[mu:error] render probe: probe mesh creation failed");
+        return false;
+    }
+
+    if (meshSetVertexBuffer(bm, ProbeMeshVertices, 3, INVALID_LAYOUT) ||
+        meshSetVertexBuffer(bm, null, 3, la2) ||
+        meshSetVertexBuffer(bm, ProbeMeshVertices, 0, la2) ||
+        meshSetVertexBuffer(INVALID_MESH, ProbeMeshVertices, 3, la2) ||
+        meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la1)) // la1 is dead
+    {
+        println("[mu:error] render probe: meshSetVertexBuffer accepted invalid input");
+        return false;
+    }
+    if (!meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la2))
+    {
+        println("[mu:error] render probe: meshSetVertexBuffer failed");
+        return false;
+    }
+    if (!meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la2))
+    {
+        println("[mu:error] render probe: meshSetVertexBuffer replace path failed");
+        return false;
+    }
+    if (meshSetIndexBuffer(bm, ProbeMeshIndices, 0))
+    {
+        println("[mu:error] render probe: meshSetIndexBuffer accepted 0 indices");
+        return false;
+    }
+    if (!meshSetIndexBuffer(bm, ProbeMeshIndices, 3))
+    {
+        println("[mu:error] render probe: meshSetIndexBuffer failed");
+        return false;
+    }
+    MeshRecord* bmRec = defRes->getMesh(bm);
+    if (bmRec == null || bmRec->vbh == BGFX_INVALID_HANDLE ||
+        bmRec->ibh == BGFX_INVALID_HANDLE || bmRec->vertexCount != 3 ||
+        bmRec->indexCount != 3 || !bmRec->hasIndices)
+    {
+        println("[mu:error] render probe: mesh record metadata mismatch after attach");
+        return false;
+    }
+
+    bgfx_transient_vertex_buffer_t tvb;
+    bgfx_transient_index_buffer_t tib;
+    if (meshAllocTransientVertexBuffer(bm, 0, la2, &tvb) ||
+        meshAllocTransientIndexBuffer(bm, 0, &tib))
+    {
+        println("[mu:error] render probe: transient alloc accepted 0 count");
+        return false;
+    }
+    if (!meshAllocTransientVertexBuffer(bm, 3, la2, &tvb) || tvb.data == null ||
+        tvb.stride != 20)
+    {
+        println("[mu:error] render probe: transient vertex buffer alloc failed");
+        return false;
+    }
+    if (!meshAllocTransientIndexBuffer(bm, 3, &tib) || tib.data == null ||
+        tib.isIndex16 == 0)
+    {
+        println("[mu:error] render probe: transient index buffer alloc failed");
+        return false;
+    }
+
+    if (!defRes->destroyMesh(bm))
+    {
+        println("[mu:error] render probe: probe mesh destroy failed");
+        return false;
+    }
+    bgfxShutdown();
+    vertexLayoutShutdown();
+    renderResourcesShutdown();
+
+    // 10. Test engine default resources init / shutdown
+    renderResourcesInit();
+    RenderResources* defResFinal = defaultRenderResources();
+    if (defResFinal == null)
     {
         println("[mu:error] render probe: defaultRenderResources is null");
         return false;
     }
-    MeshHandle defMesh = defRes->createMesh(1, 2, 3, 4, true);
-    if (!defRes->isValidMesh(defMesh))
+    MeshHandle defMesh = defResFinal->createMesh(1, 2, 3, 4, true);
+    if (!defResFinal->isValidMesh(defMesh))
     {
         println("[mu:error] render probe: default resource mesh creation failed");
         return false;
     }
     renderResourcesShutdown();
-    if (defRes->isValidMesh(defMesh))
+    if (defResFinal->isValidMesh(defMesh))
     {
         println("[mu:error] render probe: default resource mesh still valid after shutdown");
         return false;

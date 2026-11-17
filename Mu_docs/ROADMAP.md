@@ -78,7 +78,17 @@ Last updated: 2026-11-16
   - Done: `extract.crl` references handles from `render::resources`; default tables wired into engine lifecycle.
   - Verified with `MU_RENDER_PROBE=1`: handle allocation, generation bumping, dangling checks,
     slot recycling, and clean release.
-- [ ] Render pipeline: vertex layouts, vertex/index buffers, transient buffers
+- [x] Render pipeline: vertex layouts, vertex/index buffers, transient buffers
+  - Done: `render/vertex_layout.crl` owns a handle-tracked layout table (generation
+    bumping, slot reuse, dead-handle safety) on bgfx's C99 layout API; storage from
+    the game allocator; layouts begin with the active renderer type (NOOP while headless).
+  - Done: `render/mesh_buffers.crl` attaches static vertex/index buffers to mesh records
+    via bgfx memory refs (caller-owned data, size derived from the layout stride) and
+    allocates per-frame transient buffers from bgfx's ring.
+  - Done: wired into the engine lifecycle (init after render resources, shutdown at exit).
+  - Verified with `MU_RENDER_PROBE=1`: layout create/add/end/stride, generation bumping,
+    invalid-input rejection, static attach + replace, transient alloc/stride/index16
+    checks, all against a NOOP bgfx device, with clean teardown.
 - [ ] Render pipeline: shader/program path (GLSL -> bgfx shaderc, embedded or cooked shaders)
 - [ ] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
 - [ ] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
@@ -178,9 +188,8 @@ created a headless Vulkan device.
 
 Next:
 
-1. Render pipeline: vertex layouts, vertex/index buffers, transient buffers.
-2. Render pipeline: shader/program path (GLSL -> bgfx shaderc, embedded or cooked shaders).
-3. Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state.
-4. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
+1. Render pipeline: shader/program path (GLSL -> bgfx shaderc, embedded or cooked shaders).
+2. Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state.
+3. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
 5. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
    focus/visibility and present timing.
