@@ -22,6 +22,7 @@ use render::resources { renderResourcesInit, renderResourcesShutdown };
 use render::vertex_layout {
     vertexLayoutInit, vertexLayoutShutdown, DEFAULT_LAYOUT_CAPACITY
 };
+use render::camera { cameraInitDefault, cameraShutdown, };
 use render::probe { runRenderResourceProbe };
 use render::sdl { sdlStart, sdlRenderer };
 use render::bgfx {
@@ -68,6 +69,7 @@ pub i32 main()
     componentsInit();
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
+    cameraInitDefault();
 
     // Test path: MU_RENDER_PROBE=1 runs the render resource probe and exits
     // immediately; script, physics, and the loop never start. The probe
@@ -202,6 +204,7 @@ pub i32 main()
     stop(&MuPhysics);
     MuHost.free();
     println("[mu] engine: script host released");
+    cameraShutdown();
     vertexLayoutShutdown();
     renderResourcesShutdown();
     MuRenderer.shutdown(MuRenderer.ctx);

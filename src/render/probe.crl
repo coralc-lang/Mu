@@ -32,7 +32,12 @@ use render::material {
     MU_STATE_CULL_MASK, MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE,
     MU_STATE_DEFAULT, MU_TEXTURE_BASE_COLOR, MU_TEXTURE_NORMAL
 };
-use math::math { Vec4 };
+use math::math { Vec3, Vec4, Mat4, Frustum };
+use render::camera {
+    Camera, cameraInit, cameraShutdown, cameraCreate, cameraDestroy,
+    cameraViewMatrix, cameraProjMatrix, cameraApply, cameraResize
+};
+import std::math { F32 };
 use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
 
 static MeshRecord[8] ProbeMeshes;
@@ -43,6 +48,7 @@ static ProgramRecord[8] ProbePrograms;
 static f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
 static u16[3] ProbeMeshIndices;
 static u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
+static Camera[8] ProbeCameras;
 
 pub bool runRenderResourceProbe()
 {
@@ -498,7 +504,108 @@ pub bool runRenderResourceProbe()
         return false;
     }
 
-    // 12. Test engine default resources init / shutdown
+    // 12. Camera pass: view/proj math (lookAt target -> view space, near/far
+    //     clip mapping, frustum containment), slot lifecycle, resize aspect,
+    //     and bgfx view application. Math needs no device; apply needs bgfx.
+    cameraInit(ProbeCameras, 8);   // idempotent when main already inited
+
+    Camera* cam = cameraCreate(1, 1.0f, 0.1f, 100.0f, 1280, 720);
+    if (cam == null || !cam->active)
+    {
+        println("[mu:error] render probe: camera creation failed");
+        return false;
+    }
+    Camera* cam2 = cameraCreate(2, 1.0f, 0.1f, 100.0f, 640, 480);
+    if (cam2 == null || cam2 == cam)
+    {
+        println("[mu:error] render probe: second camera creation failed");
+        return false;
+    }
+    if (!cameraDestroy(cam2) || cameraDestroy(cam2))
+    {
+        println("[mu:error] render probe: camera destroy/double-destroy broken");
+        return false;
+    }
+    Camera* cam2b = cameraCreate(2, 1.0f, 0.1f, 100.0f, 640, 480);
+    if (cam2b == null || cam2b != cam2)
+    {
+        println("[mu:error] render probe: camera slot reuse failed");
+        return false;
+    }
+    cameraDestroy(cam2b);
+
+    // View matrix: origin (the look-at target) lands at z = -distance.
+    Mat4 view = cameraViewMatrix(cam);
+    Vec3 vt = view.transformPoint(Vec3::new(0.0f, 0.0f, 0.0f));
+    if (F32::abs(vt.x) > 1e-4f || F32::abs(vt.y) > 1e-4f ||
+        F32::abs(vt.z + 5.0f) > 1e-4f)
+    {
+        println("[mu:error] render probe: view matrix misplaced the target ({},{},{})",
+            vt.x, vt.y, vt.z);
+        return false;
+    }
+
+    // Projection: right-handed 0..1 depth — near plane -> z 0, far -> z 1.
+    Mat4 proj = cameraProjMatrix(cam);
+    Vec3 pn = proj.projectPoint(Vec3::new(0.0f, 0.0f, -0.1f));
+    Vec3 pf = proj.projectPoint(Vec3::new(0.0f, 0.0f, -100.0f));
+    if (F32::abs(pn.z) > 1e-4f || F32::abs(pf.z - 1.0f) > 1e-4f)
+    {
+        println("[mu:error] render probe: projection clip depth mapping broken ({},{})",
+            pn.z, pf.z);
+        return false;
+    }
+
+    // View-projection frustum must contain the target, not the camera itself.
+    Mat4 viewProj = proj.mul(view);
+    Frustum frustum = Frustum::fromViewProj(viewProj);
+    if (!frustum.containsPoint(Vec3::new(0.0f, 0.0f, 0.0f)) ||
+        frustum.containsPoint(Vec3::new(0.0f, 0.0f, 5.0f)))
+    {
+        println("[mu:error] render probe: view-proj frustum containment broken");
+        return false;
+    }
+
+    // Degenerate projection (far <= near) must fall back to identity.
+    cam->farZ = 0.05f;
+    Mat4 badProj = cameraProjMatrix(cam);
+    cam->farZ = 100.0f;
+    if (badProj.col0.x != 1.0f || badProj.col1.y != 1.0f)
+    {
+        println("[mu:error] render probe: degenerate projection not identity");
+        return false;
+    }
+
+    // Resize: aspect follows the viewport, view rect re-applied when bgfx is up.
+    cameraResize(cam, 1280, 720);
+    if (F32::abs(cam->aspect - 1280.0f / 720.0f) > 1e-5f ||
+        cam->viewportWidth != 1280 || cam->viewportHeight != 720)
+    {
+        println("[mu:error] render probe: camera resize broken (aspect={})",
+            cam->aspect);
+        return false;
+    }
+
+    // bgfx-backed apply: needs the device; null/dead cameras must be rejected.
+    if (!bgfxStart(1280, 720, null, null, 0, BGFX_RENDERER_TYPE_NOOP, 0))
+    {
+        println("[mu:error] render probe: bgfx NOOP init (camera) failed");
+        return false;
+    }
+    if (!cameraApply(cam) || cameraApply(null) || cameraApply(cam2))
+    {
+        println("[mu:error] render probe: cameraApply gating broken");
+        return false;
+    }
+    bgfxShutdown();
+    if (cameraApply(cam))
+    {
+        println("[mu:error] render probe: cameraApply worked without bgfx");
+        return false;
+    }
+    cameraShutdown();
+
+    // 13. Test engine default resources init / shutdown
     renderResourcesInit();
     RenderResources* defResFinal = defaultRenderResources();
     if (defResFinal == null)

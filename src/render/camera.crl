@@ -1,0 +1,167 @@
+/* Camera pass: per-view camera state applied to bgfx views.
+   bgfx exposes the view/projection matrices to shaders automatically through
+   bgfx_set_view_transform (as u_view/u_proj), so the camera needs no manual
+   uniform plumbing. Multiple cameras are multiple view ids. Resize re-applies
+   aspect + view rect for the camera's view.
+   Matrices here are column-major; bgfx expects row-major, so they are
+   transposed on submission. Depth convention: right-handed, clip z 0..1
+   (matches Mat4::perspective and bgfx). */
+
+use math::math { Vec3, Mat4 };
+use bgfx::types {
+    bgfx_view_id_t, BGFX_CLEAR_COLOR, BGFX_CLEAR_DEPTH
+};
+use bgfx::views {
+    bgfx_set_view_rect, bgfx_set_view_clear, bgfx_set_view_transform
+};
+use render::bgfx { bgfxIsReady };
+
+/// Engine clear color; keep in sync with render/bgfx.crl until clear colors
+/// become configurable per view.
+pub const u32 MU_CLEAR_COLOR = 0x20242cff;
+
+pub struct Camera
+{
+    Vec3 position;      // eye
+    Vec3 target;        // look-at point
+    Vec3 up;            // roll reference
+    f32 fovY;           // vertical fov, radians
+    f32 nearZ;
+    f32 farZ;
+    f32 aspect;         // width / height
+    u16 viewportWidth;
+    u16 viewportHeight;
+    bgfx_view_id_t viewId;
+    bool active;        // false = free slot
+}
+
+pub struct CameraResources
+{
+    Camera* cameras;
+    u32 capacity;
+    u32 count;
+}
+
+static CameraResources MuCameras;
+static bool MuCamerasReady = false;
+
+const u32 DEFAULT_CAMERA_CAPACITY = 16;
+
+// Default static table for the engine (scene::components also defines a
+// Camera component, so engine wiring avoids naming this type directly).
+static Camera[DEFAULT_CAMERA_CAPACITY] MuDefaultCameraTable;
+
+/// The default camera-table capacity, for engine wiring.
+pub u32 defaultCameraCapacity()
+{
+    return DEFAULT_CAMERA_CAPACITY;
+}
+
+/// Initializes the engine's default camera table once.
+pub void cameraInitDefault()
+{
+    if (MuCamerasReady) return;
+    cameraInit(MuDefaultCameraTable, DEFAULT_CAMERA_CAPACITY);
+}
+
+/// Initializes the default camera table once. Caller-owned storage; slots
+/// start free (active = false).
+pub void cameraInit(Camera* storage, u32 capacity)
+{
+    if (MuCamerasReady) return;
+    if (storage != null)
+    {
+        for (u32 i = 0; i < capacity; i++)
+            storage[i].active = false;
+    }
+    MuCameras.cameras = storage;
+    MuCameras.capacity = capacity;
+    MuCameras.count = 0;
+    MuCamerasReady = true;
+}
+
+pub void cameraShutdown()
+{
+    MuCameras.cameras = null;
+    MuCameras.capacity = 0;
+    MuCameras.count = 0;
+    MuCamerasReady = false;
+}
+
+/// Claims a camera slot with sane defaults looking at the origin.
+pub Camera* cameraCreate(bgfx_view_id_t viewId, f32 fovYRadians,
+    f32 nearZ, f32 farZ, u16 viewportWidth, u16 viewportHeight)
+{
+    if (!MuCamerasReady || MuCameras.cameras == null) return null;
+    for (u32 i = 0; i < MuCameras.capacity; i++)
+    {
+        if (!MuCameras.cameras[i].active)
+        {
+            Camera* cam = &MuCameras.cameras[i];
+            cam->position = Vec3::new(0.0f, 0.0f, 5.0f);
+            cam->target = Vec3::new(0.0f, 0.0f, 0.0f);
+            cam->up = Vec3::new(0.0f, 1.0f, 0.0f);
+            cam->fovY = fovYRadians;
+            cam->nearZ = nearZ;
+            cam->farZ = farZ;
+            cam->aspect = (viewportHeight != 0)
+                ? (f32)viewportWidth / (f32)viewportHeight : 1.0f;
+            cam->viewportWidth = viewportWidth;
+            cam->viewportHeight = viewportHeight;
+            cam->viewId = viewId;
+            cam->active = true;
+            if (i >= MuCameras.count) MuCameras.count = i + 1;
+            return cam;
+        }
+    }
+    return null;
+}
+
+/// Releases a camera slot; returns false on dead/null cameras.
+pub bool cameraDestroy(Camera* cam)
+{
+    if (cam == null || !cam->active) return false;
+    cam->active = false;
+    return true;
+}
+
+/// The right-handed look-at view matrix (column-major).
+pub Mat4 cameraViewMatrix(Camera* cam)
+{
+    if (cam == null) return Mat4::identity();
+    return Mat4::lookAt(cam->position, cam->target, cam->up);
+}
+
+/// The right-handed 0..1-depth perspective projection (column-major).
+pub Mat4 cameraProjMatrix(Camera* cam)
+{
+    if (cam == null) return Mat4::identity();
+    return Mat4::perspective(cam->fovY, cam->aspect, cam->nearZ, cam->farZ);
+}
+
+/// Applies the camera to its bgfx view: view/proj transform, viewport rect,
+/// and clear (color + depth). Returns false when bgfx is not ready.
+pub bool cameraApply(Camera* cam)
+{
+    if (cam == null || !cam->active || !bgfxIsReady()) return false;
+    Mat4 view = cameraViewMatrix(cam).transpose();
+    Mat4 proj = cameraProjMatrix(cam).transpose();
+    bgfx_set_view_transform(cam->viewId, (rawptr)&view, (rawptr)&proj);
+    bgfx_set_view_rect(cam->viewId, 0, 0,
+        cam->viewportWidth, cam->viewportHeight);
+    bgfx_set_view_clear(cam->viewId,
+        BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, MU_CLEAR_COLOR, 1.0f, 0);
+    return true;
+}
+
+/// Resize handling: updates aspect and re-applies the view rect. Safe
+/// headless (aspect math only).
+pub void cameraResize(Camera* cam, u32 width, u32 height)
+{
+    if (cam == null || !cam->active || width == 0 || height == 0) return;
+    cam->viewportWidth = (u16)width;
+    cam->viewportHeight = (u16)height;
+    cam->aspect = (f32)width / (f32)height;
+    if (bgfxIsReady())
+        bgfx_set_view_rect(cam->viewId, 0, 0, (u16)width, (u16)height);
+}
