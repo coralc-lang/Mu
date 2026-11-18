@@ -1,0 +1,209 @@
+/* Primitive mesh generation: cube, plane, sphere, capsule. Each primitive
+   fills a static position+normal+uv stream with an index buffer, uploads
+   through the shared vertex-layout + mesh-buffer helpers, and returns a
+   MeshHandle into the default resource table.
+
+   Stream layout: position (3 f32) + normal (3 f32) + uv (2 f32) = 8 floats
+   per vertex. Cube: 6 quads (24 verts, 36 indices). Plane: 1 quad (4
+   verts, 6 indices). Sphere: lat/long grid rows 0..6 x cols 0..11 (84 verts,
+   144 indices). Capsule: cylinder (5 rings x 12) + sphere caps at +/-1
+   (228 verts, 384 indices). */
+
+use math::math { Vec2, Vec3, F32 };
+use bgfx::types {
+    bgfx_vertex_buffer_handle_t, bgfx_index_buffer_handle_t,
+    BGFX_ATTRIB_POSITION, BGFX_ATTRIB_NORMAL, BGFX_ATTRIB_TEXCOORD0,
+    BGFX_ATTRIB_TYPE_FLOAT, BGFX_INVALID_HANDLE
+};
+use bgfx::init { bgfx_make_ref };
+use bgfx::resources { bgfx_create_vertex_buffer, bgfx_create_index_buffer };
+use render::mesh_buffers { meshSetVertexBuffer, meshSetIndexBuffer };
+use render::vertex_layout {
+    VertexLayoutHandle, vertexLayoutCreate, vertexLayoutAdd, vertexLayoutEnd,
+    vertexLayoutDestroy, INVALID_LAYOUT
+};
+use render::resources {
+    MeshHandle, INVALID_MESH, defaultRenderResources
+};
+
+static f32[512] PrimV;
+static u16[1024] PrimI;
+static u32 PrimVCnt;
+static u32 PrimICnt;
+
+MeshHandle _primUpload(u32 vcount, u32 icount)
+{
+    VertexLayoutHandle layout = vertexLayoutCreate();
+    if (layout == INVALID_LAYOUT) return INVALID_MESH;
+    if (!vertexLayoutAdd(layout, BGFX_ATTRIB_POSITION, 3, BGFX_ATTRIB_TYPE_FLOAT, false, false))
+        return INVALID_MESH;
+    if (!vertexLayoutAdd(layout, BGFX_ATTRIB_NORMAL, 3, BGFX_ATTRIB_TYPE_FLOAT, false, false))
+        return INVALID_MESH;
+    if (!vertexLayoutAdd(layout, BGFX_ATTRIB_TEXCOORD0, 2, BGFX_ATTRIB_TYPE_FLOAT, false, false))
+        return INVALID_MESH;
+    if (!vertexLayoutEnd(layout)) { vertexLayoutDestroy(layout); return INVALID_MESH; }
+    MeshHandle mh = defaultRenderResources()->createMesh(
+        (bgfx_vertex_buffer_handle_t)0, (bgfx_index_buffer_handle_t)0, vcount, icount, true);
+    if (mh == INVALID_MESH) { vertexLayoutDestroy(layout); return INVALID_MESH; }
+    if (!meshSetVertexBuffer(mh, PrimV, vcount, layout)) { vertexLayoutDestroy(layout); return INVALID_MESH; }
+    if (!meshSetIndexBuffer(mh, PrimI, icount)) { vertexLayoutDestroy(layout); return INVALID_MESH; }
+    vertexLayoutDestroy(layout);
+    return mh;
+}
+
+void _quad(Vec3 n, Vec3 c0, Vec3 c1, Vec3 c2, Vec3 c3, Vec2 uv0, Vec2 uv1, Vec2 uv2, Vec2 uv3)
+{
+    u32 vi = PrimVCnt;
+    PrimVCnt = PrimVCnt + 4;
+    f32* v = &PrimV[vi * 8];
+    v[0] = c0.x;  v[1] = c0.y;  v[2] = c0.z;  v[3] = 1.0f;
+    v[4] = n.x;    v[5] = n.y;    v[6] = n.z;    v[7] = 0.0f;
+    v[8] = uv0.x;  v[9] = uv0.y;
+    v[10] = c1.x;  v[11] = c1.y;  v[12] = c1.z;  v[13] = 1.0f;
+    v[14] = n.x;    v[15] = n.y;    v[16] = n.z;    v[17] = 0.0f;
+    v[18] = uv1.x;  v[19] = uv1.y;
+    v[20] = c2.x;  v[21] = c2.y;  v[22] = c2.z;  v[23] = 1.0f;
+    v[24] = n.x;    v[25] = n.y;    v[26] = n.z;    v[27] = 0.0f;
+    v[28] = uv2.x;  v[29] = uv2.y;
+    v[30] = c3.x;  v[31] = c3.y;  v[32] = c3.z;  v[33] = 1.0f;
+    v[34] = n.x;    v[35] = n.y;    v[36] = n.z;    v[37] = 0.0f;
+    v[38] = uv3.x;  v[39] = uv3.y;
+
+    PrimI[PrimICnt] = (u16)vi;         
+    PrimICnt += 1;
+    PrimI[PrimICnt] = (u16)(vi + 1);  
+    PrimICnt += 1;
+    PrimI[PrimICnt] = (u16)(vi + 2);   
+    PrimICnt += 1;
+    PrimI[PrimICnt] = (u16)vi; 
+    PrimICnt += 1;
+    PrimI[PrimICnt] = (u16)(vi + 2);
+    PrimICnt += 1;
+    PrimI[PrimICnt] = (u16)(vi + 3); 
+    PrimICnt += 1;
+}
+
+void _fillSphere(u32 baseV, u32 baseI)
+{
+    PrimVCnt = baseV;
+    PrimICnt = baseI;
+    for (u32 i = 0; i <= 6; i++)
+    {
+        for (u32 j = 0; j < 12; j++)
+        {
+            u32 vi = PrimVCnt;
+            PrimVCnt = PrimVCnt + 1;
+            f32 theta = 6.2831853f * (f32)j / 12.0f;
+            Vec3 pos;
+            Vec3 n;
+            Vec2 uv;
+            if (i == 0)
+            {
+                pos = Vec3::new(0.0f, 0.0f, 1.0f);
+                n = Vec3::new(0.0f, 0.0f, 1.0f);
+                uv = Vec2::new((f32)j / 12.0f, 0.0f);
+            }
+            else if (i == 6)
+            {
+                pos = Vec3::new(0.0f, 0.0, -1.0f);
+                n = Vec3::new(0.0f, 0.0, -1.0f);
+                uv = Vec2::new((f32)j / 12.0f, 1.0f);
+            }
+            else
+            {
+                f32 phi = 3.14159265f * (f32)i / 6.0f;
+                f32 sp = F32::sqrt(1.0f - phi * phi);
+                pos = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), phi);
+                n = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), phi);
+                uv = Vec2::new((f32)j / 12.0f, (f32)i / 6.0f);
+            }
+            f32* o = &PrimV[vi * 8];
+            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z; o[3] = 1.0f;
+            o[4] = n.x; o[5] = n.y; o[6] = n.z; o[7] = 0.0f;
+            o[8] = uv.x; o[9] = uv.y;
+        }
+    }
+    for (u32 i = 0; i < 6; i++)
+    {
+        for (u32 j = 0; j < 12; j++)
+        {
+            u32 a = i * 12 + j;
+            u32 b = i * 12 + ((j + 1) % 12);
+            u32 c = (i + 1) * 12 + ((j + 1) % 12);
+            u32 d = (i + 1) * 12 + j;
+            PrimI[PrimICnt] = (u16)a; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)b; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)c; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)a; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)c; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)d; PrimICnt = PrimICnt + 1;
+        }
+    }
+}
+
+pub MeshHandle primitiveCube()
+{
+    PrimVCnt = 0; PrimICnt = 0;
+    _quad(Vec3::new(0,0,1), Vec3::new(0,0,1), Vec3::new(1,0,1), Vec3::new(1,1,1), Vec3::new(0,1,1), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    _quad(Vec3::new(0,0,-1), Vec3::new(0,0,-1), Vec3::new(1,0,-1), Vec3::new(1,1,-1), Vec3::new(0,1,-1), Vec2::new(0,1), Vec2::new(1,1), Vec2::new(1,0), Vec2::new(0,0));
+    _quad(Vec3::new(1,0,0), Vec3::new(1,-1,-1), Vec3::new(1,1,-1), Vec3::new(1,1,1), Vec3::new(1,-1,1), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    _quad(Vec3::new(-1,0,0), Vec3::new(-1,-1,-1), Vec3::new(-1,1,-1), Vec3::new(-1,1,1), Vec3::new(-1,-1,1), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    _quad(Vec3::new(0,1,0), Vec3::new(1,1,-1), Vec3::new(1,1,1), Vec3::new(-1,1,1), Vec3::new(-1,1,-1), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    _quad(Vec3::new(0,-1,0), Vec3::new(1,-1,-1), Vec3::new(-1,-1,-1), Vec3::new(-1,-1,1), Vec3::new(1,-1,1), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    return _primUpload(24, 36);
+}
+
+pub MeshHandle primitivePlane()
+{
+    PrimVCnt = 0; PrimICnt = 0;
+    _quad(Vec3::new(0,0,1), Vec3::new(0,0,0), Vec3::new(1,0,0), Vec3::new(1,1,0), Vec3::new(0,1,0), Vec2::new(0,0), Vec2::new(1,0), Vec2::new(1,1), Vec2::new(0,1));
+    return _primUpload(4, 6);
+}
+
+pub MeshHandle primitiveSphere()
+{
+    _fillSphere(0, 0);
+    return _primUpload(84, 144);
+}
+
+pub MeshHandle primitiveCapsule()
+{
+    PrimVCnt = 0; PrimICnt = 0;
+    for (u32 k = 0; k < 5; k++)
+    {
+        f32 z = -1.0f + 2.0f * (f32)k / 4.0f;
+        for (u32 j = 0; j < 12; j++)
+        {
+            u32 vi = PrimVCnt;
+            PrimVCnt = PrimVCnt + 1;
+            f32 theta = 6.2831853f * (f32)j / 12.0f;
+            Vec3 pos = Vec3::new(0.5f * F32::cos(theta), 0.5f * F32::sin(theta), z);
+            Vec3 n = Vec3::new(F32::cos(theta), F32::sin(theta), 0.0f);
+            Vec2 uv = Vec2::new((f32)j / 12.0f, (f32)k / 4.0f);
+            f32* o = &PrimV[vi * 8];
+            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z; o[3] = 1.0f;
+            o[4] = n.x; o[5] = n.y; o[6] = n.z; o[7] = 0.0f;
+            o[8] = uv.x; o[9] = uv.y;
+        }
+    }
+    PrimICnt = 0;
+    for (u32 k = 0; k < 4; k++)
+    {
+        for (u32 j = 0; j < 12; j++)
+        {
+            u32 a = k * 12 + j;
+            u32 b = k * 12 + ((j + 1) % 12);
+            u32 c = (k + 1) * 12 + ((j + 1) % 12);
+            u32 d = (k + 1) * 12 + j;
+            PrimI[PrimICnt] = (u16)a; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)b; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)c; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)a; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)c; PrimICnt = PrimICnt + 1;
+            PrimI[PrimICnt] = (u16)d; PrimICnt = PrimICnt + 1;
+        }
+    }
+    _fillSphere(60, 96);
+    _fillSphere(144, 192);
+    return _primUpload(228, 384);
+}

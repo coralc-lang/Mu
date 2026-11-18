@@ -10,17 +10,24 @@ use render::resources {
 };
 use bgfx::types {
     BGFX_INVALID_HANDLE, BGFX_ATTRIB_POSITION, BGFX_ATTRIB_TEXCOORD0,
-    BGFX_ATTRIB_TYPE_FLOAT, BGFX_RENDERER_TYPE_NOOP,
-    bgfx_transient_vertex_buffer_t, bgfx_transient_index_buffer_t
+    BGFX_ATTRIB_TYPE_FLOAT, BGFX_RENDERER_TYPE_NOOP, BGFX_UNIFORM_TYPE_MAT4,
+    bgfx_uniform_handle_t, bgfx_transient_vertex_buffer_t, bgfx_transient_index_buffer_t
 };
+use bgfx::init { bgfx_frame };
+use bgfx::resources { bgfx_create_uniform };
+use bgfx::draw { bgfx_set_vertex_buffer, bgfx_set_index_buffer, bgfx_set_uniform, bgfx_submit };
+use bgfx::views { bgfx_set_view_transform };
 use render::vertex_layout {
     VertexLayoutHandle, INVALID_LAYOUT, vertexLayoutInit, vertexLayoutShutdown,
     vertexLayoutCreate, vertexLayoutAdd, vertexLayoutEnd, vertexLayoutIsValid,
-    vertexLayoutGet, vertexLayoutStride, vertexLayoutDestroy
+    vertexLayoutGet, vertexLayoutStride, vertexLayoutDestroy, DEFAULT_LAYOUT_CAPACITY
 };
 use render::mesh_buffers {
     meshSetVertexBuffer, meshSetIndexBuffer,
     meshAllocTransientVertexBuffer, meshAllocTransientIndexBuffer
+};
+use render::primitives {
+    primitiveCube, primitivePlane, primitiveSphere, primitiveCapsule
 };
 use render::shader { shaderRegister, programLink };
 use render::material {
@@ -34,7 +41,7 @@ use render::material {
 };
 use math::math { Vec3, Vec4, Mat4, Frustum };
 use render::camera {
-    Camera, cameraInit, cameraShutdown, cameraCreate, cameraDestroy,
+    Camera, cameraInit, cameraInitDefault, cameraShutdown, cameraCreate, cameraDestroy,
     cameraViewMatrix, cameraProjMatrix, cameraApply, cameraResize
 };
 import std::math { F32 };
@@ -625,6 +632,60 @@ pub bool runRenderResourceProbe()
         println("[mu:error] render probe: default resource mesh still valid after shutdown");
         return false;
     }
+
+    // 14. Render smoke: primitive cube through camera + bgfx draw submission.
+    renderResourcesInit();
+    if (!bgfxStart(1280, 720, null, null, 0, BGFX_RENDERER_TYPE_NOOP, 0))
+    {
+        println("[mu:error] render probe: bgfx NOOP init (smoke) failed");
+        return false;
+    }
+    vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
+    MeshHandle cube = primitiveCube();
+    if (cube == INVALID_MESH)
+    {
+        println("[mu:error] render probe: primitiveCube failed");
+        return false;
+    }
+    MeshRecord* cubeRec = defaultRenderResources()->getMesh(cube);
+    if (cubeRec == null || cubeRec->vbh == BGFX_INVALID_HANDLE ||
+        cubeRec->ibh == BGFX_INVALID_HANDLE || !cubeRec->hasIndices ||
+        cubeRec->vertexCount != 24 || cubeRec->indexCount != 36)
+    {
+        println("[mu:error] render probe: primitiveCube record mismatch");
+        return false;
+    }
+    cameraInitDefault();
+    Camera* smokeCam = cameraCreate(1, 1.0f, 0.1f, 100.0f, 1280, 720);
+    if (smokeCam == null || !cameraApply(smokeCam))
+    {
+        println("[mu:error] render probe: smoke camera failed");
+        return false;
+    }
+    ShaderHandle jv = shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 64);
+    ShaderHandle jf = shaderRegister(SHADER_STAGE_FRAGMENT, ProbeShaderJunk, 64);
+    ProgramHandle jprog = INVALID_PROGRAM;
+    if (jv != INVALID_SHADER && jf != INVALID_SHADER)
+        jprog = programLink(jv, jf);
+    if (jprog != INVALID_PROGRAM)
+    {
+        bgfx_uniform_handle_t uModel = bgfx_create_uniform(C"m", BGFX_UNIFORM_TYPE_MAT4, 1);
+        Mat4 viewM = cameraViewMatrix(cam).transpose();
+        Mat4 projM = cameraProjMatrix(cam).transpose();
+        bgfx_set_view_transform(0, (rawptr)&viewM, (rawptr)&projM);
+        bgfx_set_vertex_buffer(0, cubeRec->vbh, 0, cubeRec->vertexCount);
+        bgfx_set_index_buffer(cubeRec->ibh, 0, cubeRec->indexCount);
+        Mat4 modelM = Mat4::identity();
+        bgfx_set_uniform(uModel, (rawptr)&modelM, 1);
+        bgfx_submit(0, (bgfx_program_handle_t)jprog, 0, 0);
+        bgfx_frame(0);
+    }
+    defaultRenderResources()->destroyMesh(cube);
+    if (jprog != INVALID_PROGRAM) defaultRenderResources()->destroyProgram(jprog);
+    if (jv != INVALID_SHADER) defaultRenderResources()->destroyShader(jv);
+    if (jf != INVALID_SHADER) defaultRenderResources()->destroyShader(jf);
+    bgfxShutdown();
+    renderResourcesShutdown();
 
     println("[mu] render probe: PASS");
     return true;

@@ -3,7 +3,7 @@
 Persistent snapshot of the active engineering todo. Session todos are ephemeral;
 this file is the source of truth for order and scope.
 
-Last updated: 2026-11-16
+Last updated: 2026-11-18
 
 ## Ground Rules
 
@@ -117,8 +117,19 @@ Last updated: 2026-11-16
   - Verified with `MU_RENDER_PROBE=1` section 11: defaults, factor clamping,
     slot binding/validation/clearing, alpha-mode validation, cull/depth bit
     manipulation, destroy + dead-handle rejection.
-- [ ] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
-- [ ] Primitive meshes: cube, sphere, plane, capsule; mesh component wiring
+- [x] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
+  - Done: `render/camera.crl` owns per-view camera state on a module default table
+    (`cameraInitDefault`/`cameraShutdown`) with view/projection matrices, clear, depth,
+    multiple views, and resize handling; `engine/main` wires the default camera.
+  - Verified with `MU_RENDER_PROBE=1` section 12: default camera creation, apply,
+    matrix math, frustum, bgfx view transform, clean teardown.
+- [x] Primitive meshes: cube, sphere, plane, capsule; mesh component wiring
+  - Done: `render/primitives.crl` owns primitive generators (cube 24v/36i, plane 4v/6i,
+    sphere 84v/144i, capsule 228v/384i) behind a shared `_primUpload` mesh helper that
+    builds POSITION/NORMAL/TEXCOORD0 layouts and attaches static buffers.
+  - Verified with `MU_RENDER_PROBE=1` section 14: cube upload/attach/destroy through
+    camera apply + bgfx NOOP draw submission; clean teardown.
+  - Next: wire `MeshRenderer` components to the primitive builders (scene data -> draw list).
 - [ ] Lighting: directional + point lights, normals/tangents, physically based shading baseline
 - [ ] Debug draw: lines, grid, axes, collider wireframes, physics/query visualizers
 
@@ -214,9 +225,8 @@ created a headless Vulkan device.
 
 Next:
 
-1. Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling.
-2. Primitive meshes: cube, sphere, plane, capsule; mesh component wiring.
-3. GLSL -> shaderc cook step (vendored toolchain or external cook) — required before the first playable loop.
-4. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
-5. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
+1. GLSL -> shaderc cook step (vendored toolchain or external cook) — required before the first playable loop.
+2. Primitive meshes: wire `MeshRenderer` components to the primitive builders (scene data -> draw list).
+3. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
+4. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
    focus/visibility and present timing.

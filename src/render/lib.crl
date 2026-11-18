@@ -4,6 +4,7 @@ pub mod mesh_buffers = use mesh_buffers;
 pub mod shader = use shader;
 pub mod material = use material;
 pub mod camera = use camera;
+pub mod primitives = use primitives;
 
 pub mod resources = use resources;
 pub mod extract = use extract;
