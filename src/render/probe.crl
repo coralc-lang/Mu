@@ -45,6 +45,9 @@ use render::camera {
     cameraViewMatrix, cameraProjMatrix, cameraApply, cameraResize
 };
 import std::math { F32 };
+use std::fios { FileHandle, fileOpen, fileClose, fileRead };
+use std::fs { IoError };
+use std::result { Result };
 use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
 
 static MeshRecord[8] ProbeMeshes;
@@ -55,6 +58,8 @@ static ProgramRecord[8] ProbePrograms;
 static f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
 static u16[3] ProbeMeshIndices;
 static u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
+static u8[4096] ProbeVertBlob;       // cooked lit_cube.vert SPIR-V
+static u8[4096] ProbeFragBlob;       // cooked lit_cube.frag SPIR-V
 static Camera[8] ProbeCameras;
 
 pub bool runRenderResourceProbe()
@@ -401,6 +406,83 @@ pub bool runRenderResourceProbe()
             println("[mu:error] render probe: shader still valid after destroy");
             return false;
         }
+    }
+
+    // Cooked shader binaries (GLSL -> glslang SPIR-V): load from the cooked
+    // file and register through the real path. bgfx validates binary content;
+    // a valid handle means the cooked blob was accepted.
+    static u8[4096] ProbeVertBlob;
+    static u8[4096] ProbeFragBlob;
+    Result<FileHandle, IoError> vOpen = fileOpen("assets/shaders/lighting/lit_cube.vert.spv", "rb");
+    if (vOpen.isErr())
+    {
+        println("[mu:error] render probe: cooked lit_cube.vert open failed");
+        return false;
+    }
+    FileHandle vFh = vOpen.unwrap();
+    Result<usize, IoError> vReadR = fileRead(vFh, ProbeVertBlob, 4096);
+    if (vReadR.isErr())
+    {
+        fileClose(vFh);
+        println("[mu:error] render probe: cooked lit_cube.vert read failed");
+        return false;
+    }
+    usize vRead = vReadR.unwrap();
+    fileClose(vFh);
+    ShaderHandle cookedV = shaderRegister(SHADER_STAGE_VERTEX, ProbeVertBlob, (u32)vRead);
+    if (cookedV == INVALID_SHADER)
+    {
+        println("[mu:error] render probe: cooked lit_cube.vert: bgfx rejected blob");
+        return false;
+    }
+    if (!defaultRenderResources()->isValidShader(cookedV))
+    {
+        println("[mu:error] render probe: cooked lit_cube.vert: handle invalid");
+        return false;
+    }
+
+    Result<FileHandle, IoError> fOpen = fileOpen("assets/shaders/lighting/lit_cube.frag.spv", "rb");
+    if (fOpen.isErr())
+    {
+        println("[mu:error] render probe: cooked lit_cube.frag open failed");
+        return false;
+    }
+    FileHandle fFh = fOpen.unwrap();
+    Result<usize, IoError> fReadR = fileRead(fFh, ProbeFragBlob, 4096);
+    if (fReadR.isErr())
+    {
+        fileClose(fFh);
+        println("[mu:error] render probe: cooked lit_cube.frag read failed");
+        return false;
+    }
+    usize fRead = fReadR.unwrap();
+    fileClose(fFh);
+    ShaderHandle cookedF = shaderRegister(SHADER_STAGE_FRAGMENT, ProbeFragBlob, (u32)fRead);
+    if (cookedF == INVALID_SHADER || !defaultRenderResources()->isValidShader(cookedF))
+    {
+        println("[mu:error] render probe: cooked lit_cube.frag rejected");
+        return false;
+    }
+    ProgramHandle cookedP = programLink(cookedV, cookedF);
+    if (cookedP == INVALID_PROGRAM || !defaultRenderResources()->isValidProgram(cookedP))
+    {
+        println("[mu:error] render probe: cooked lit_cube program rejected");
+        return false;
+    }
+    if (!defaultRenderResources()->destroyProgram(cookedP))
+    {
+        println("[mu:error] render probe: cooked program destroy failed");
+        return false;
+    }
+    if (!defaultRenderResources()->destroyShader(cookedV))
+    {
+        println("[mu:error] render probe: cooked vert destroy failed");
+        return false;
+    }
+    if (!defaultRenderResources()->destroyShader(cookedF))
+    {
+        println("[mu:error] render probe: cooked frag destroy failed");
+        return false;
     }
     bgfxShutdown();
     renderResourcesShutdown();
