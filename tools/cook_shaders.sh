@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
-# Cook bgfx shader sources to bgfx CSO binaries via the shaderc CLI.
+# Cook GLSL shader sources to bgfx CSO binaries via shaderc.
 # Usage: bash tools/cook_shaders.sh
 set -e
 cd "$(dirname "$0")/.."
-OUT_DIR="assets/shaders"
+
+CXX="${CXX:-g++}"
+COOK_BIN="build/tools/cook_shaders"
+mkdir -p "$(dirname "$COOK_BIN")"
+
+"$CXX" -std=c++17 -O2 -o "$COOK_BIN" tools/cook_shaders.cpp -lshaderc_shared
+
 found=0
-for f in $(find "$OUT_DIR" -name "*.vert" -o -name "*.frag"); do
-  base=$(basename "$f")
-  stage="${base##*.}"
-  case "$stage" in
-    vert) st=vertex;;
-    frag) st=fragment;;
-    comp) st=compute;;
-    *) st=vertex;;
+while IFS= read -r f; do
+  case "$f" in
+    *.vert) st=vertex;;
+    *.frag) st=fragment;;
+    *.comp) st=compute;;
+    *) continue;;
   esac
-  out="$f.sc"
-  echo "cooking $f (type=$st) -> $out"
-  shaderc -f "$f" --type "$st" -p glsl -o "$out"
+  "$COOK_BIN" "$f" "$f.sc" "$st"
   found=$((found+1))
-done
+done < <(find assets/shaders -type f \( -name '*.vert' -o -name '*.frag' -o -name '*.comp' \) | sort)
+
 echo "cooked $found shader(s)"

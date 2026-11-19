@@ -58,7 +58,7 @@ pub ProgramHandle programLink(ShaderHandle vsh, ShaderHandle fsh)
         return INVALID_PROGRAM;
 
     bgfx_program_handle_t ph = bgfx_create_program(
-        (bgfx_shader_handle_t)vsh, (bgfx_shader_handle_t)fsh, 0);
+        vRec->bgfxHandle, fRec->bgfxHandle, 0);
     if (ph == BGFX_INVALID_HANDLE) return INVALID_PROGRAM;
     return res->createProgram(ph, vsh, fsh);
 }
@@ -72,7 +72,7 @@ pub ProgramHandle programLinkCompute(ShaderHandle csh)
     ShaderRecord* cRec = res->getShader(csh);
     if (cRec == null || cRec->stage != SHADER_STAGE_COMPUTE) return INVALID_PROGRAM;
 
-    bgfx_program_handle_t ph = bgfx_create_program((bgfx_shader_handle_t)csh, BGFX_INVALID_HANDLE, 0);
+    bgfx_program_handle_t ph = bgfx_create_program(cRec->bgfxHandle, BGFX_INVALID_HANDLE, 0);
     if (ph == BGFX_INVALID_HANDLE) return INVALID_PROGRAM;
     return res->createProgram(ph, csh, INVALID_SHADER);
 }
