@@ -1,0 +1,71 @@
+#[[no_drop_all]]
+// Public entry: build the module from all declarations in the unit, hand it
+// to the caller for printing (.ir) or compiling (.s) — this file does not
+// write files itself.
+import muvm::irtypes { IrContext, IrModule, IrFunc, IrBlock, irCtxCreate };
+import muvm::irBuilder { IrBuilder };
+import std::mman { alloc };
+
+use backend::base { Backend, FuncSym };
+use backend::irtype { muType, resolveAnnType };
+use backend::decls;
+use backend::stmt;
+use backend::expr;
+use ast::ast { Loc, Decl, DeclKind, PtrList, listPush };
+use core::arena { Arena };
+use diag::diag { Diags };
+
+pub struct BackendModule
+{
+    IrContext* ctx;
+    IrModule* modd;
+}
+
+pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str moduleName)
+{
+    Backend be;
+    be.arena = arena;
+    be.diags = diags;
+    be.ctx = irCtxCreate();
+    be.out = be.ctx->createModule(moduleName);
+    be.decls = decls;
+    be.funcSyms = null;
+    be.func = null;
+    be.curBlock = null;
+    be.builder = IrBuilder::new(be.ctx);
+    be.bindings = null;
+
+    be.buildShells();
+
+    usize i = 0;
+    while (i < decls->len)
+    {
+        Decl* d = (Decl*)decls->data[i];
+        if (d->kind == DeclKind::DcFn && d->body != null)
+        {
+            usize symIndex = 0;
+            usize k = 0;
+            while (k < i)
+            {
+                Decl* p = (Decl*)decls->data[k];
+                if (p->kind == DeclKind::DcFn) symIndex = symIndex + 1;
+                k = k + 1;
+            }
+            if (symIndex < be.funcSyms->len)
+            {
+                FuncSym* sym = (FuncSym*)be.funcSyms->data[symIndex];
+                be.beginFunc(sym->func, d);
+                be.lowerStmt(d->body);
+                be.finishFunc(d);
+                be.func = null;
+                be.discardBindings();
+            }
+        }
+        i = i + 1;
+    }
+
+    BackendModule out;
+    out.ctx = be.ctx;
+    out.modd = be.out;
+    return out;
+}

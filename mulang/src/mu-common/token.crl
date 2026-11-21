@@ -1,0 +1,452 @@
+#[[no_drop_all]]
+import std::ios { parseF64 };
+
+pub enum TokenKind
+{
+    Eof,
+    Unknown,
+    Ident,
+    Int,
+    Float,
+    Str,
+    CharLit,
+    Manifest,
+
+    KwAs,
+    KwAsync,
+    KwAwait,
+    KwBreak,
+    KwConst,
+    KwContinue,
+    KwDyn,
+    KwElse,
+    KwExtend,
+    KwExtern,
+    KwFalse,
+    KwFn,
+    KwFor,
+    KwIf,
+    KwIn,
+    KwLet,
+    KwPub,
+    KwReturn,
+    KwSelf,
+    KwStruct,
+    KwSwitch,
+    KwTrait,
+    KwTrue,
+    KwType,
+    KwUse,
+    KwVar,
+    KwVariant,
+    KwWhile,
+
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Semicolon,
+    Colon,
+    ColonColon,
+    Dot,
+    DotDot,
+    DotDotEq,
+    Ellipsis,
+    At,
+    Question,
+    Arrow,
+    FatArrow,
+
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Amp,
+    Pipe,
+    Caret,
+    Less,
+    Greater,
+    Not,
+    Equal,
+
+    PlusEqual,
+    MinusEqual,
+    StarEqual,
+    SlashEqual,
+    PercentEqual,
+    AmpEqual,
+    PipeEqual,
+    CaretEqual,
+    ShlEqual,
+    ShrEqual,
+    EqualEqual,
+    NotEqual,
+    LessEqual,
+    GreaterEqual,
+    And,
+    Or,
+    Shl,
+    Shr,
+
+    TyI8,
+    TyI16,
+    TyI32,
+    TyI64,
+    TyIsize,
+    TyU8,
+    TyU16,
+    TyU32,
+    TyU64,
+    TyUsize,
+    TyF32,
+    TyF64,
+    KwBool,
+    KwChar,
+    KwString,
+    KwStr
+}
+
+// builtin scalar type tags: classified once at the lexer/parser boundary,
+// consumed by sema — never re-derived from text afterwards
+pub enum BuiltinKind
+{
+    None,
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    F32,
+    F64,
+    Bool,
+    Char,
+    Str,
+    String
+}
+
+pub struct Token
+{
+    TokenKind kind;
+    str text;
+    usize line;
+    usize col;
+}
+
+pub bool matchWord(str s, str w)
+{
+    if (s.len != w.len) return false;
+    usize i = 0;
+    while (i < s.len)
+    {
+        if (s.ptr[i] != w.ptr[i]) return false;
+        i++;
+    }
+    return true;
+}
+
+pub TokenKind keywordKind(str s)
+{
+    if (s.equals("as")) return TokenKind::KwAs;
+    if (s.equals("async")) return TokenKind::KwAsync;
+    if (s.equals("await")) return TokenKind::KwAwait;
+    if (s.equals("break")) return TokenKind::KwBreak;
+    if (s.equals("const")) return TokenKind::KwConst;
+    if (s.equals("continue")) return TokenKind::KwContinue;
+    if (s.equals("dyn")) return TokenKind::KwDyn;
+    if (s.equals("else")) return TokenKind::KwElse;
+    if (s.equals("extend")) return TokenKind::KwExtend;
+    if (s.equals("extern")) return TokenKind::KwExtern;
+    if (s.equals("false")) return TokenKind::KwFalse;
+    if (s.equals("fn")) return TokenKind::KwFn;
+    if (s.equals("for")) return TokenKind::KwFor;
+    if (s.equals("if")) return TokenKind::KwIf;
+    if (s.equals("in")) return TokenKind::KwIn;
+    if (s.equals("let")) return TokenKind::KwLet;
+    if (s.equals("pub")) return TokenKind::KwPub;
+    if (s.equals("return")) return TokenKind::KwReturn;
+    if (s.equals("self")) return TokenKind::KwSelf;
+    if (s.equals("struct")) return TokenKind::KwStruct;
+    if (s.equals("switch")) return TokenKind::KwSwitch;
+    if (s.equals("trait")) return TokenKind::KwTrait;
+    if (s.equals("true")) return TokenKind::KwTrue;
+    if (s.equals("type")) return TokenKind::KwType;
+    if (s.equals("use")) return TokenKind::KwUse;
+    if (s.equals("var")) return TokenKind::KwVar;
+    if (s.equals("variant")) return TokenKind::KwVariant;
+    if (s.equals("while")) return TokenKind::KwWhile;
+    if (s.equals("i8")) return TokenKind::TyI8;
+    if (s.equals("i16")) return TokenKind::TyI16;
+    if (s.equals("i32")) return TokenKind::TyI32;
+    if (s.equals("i64")) return TokenKind::TyI64;
+    if (s.equals("isize")) return TokenKind::TyIsize;
+    if (s.equals("u8")) return TokenKind::TyU8;
+    if (s.equals("u16")) return TokenKind::TyU16;
+    if (s.equals("u32")) return TokenKind::TyU32;
+    if (s.equals("u64")) return TokenKind::TyU64;
+    if (s.equals("usize")) return TokenKind::TyUsize;
+    if (s.equals("f32")) return TokenKind::TyF32;
+    if (s.equals("f64")) return TokenKind::TyF64;
+    if (s.equals("bool")) return TokenKind::KwBool;
+    if (s.equals("char")) return TokenKind::KwChar;
+    if (s.equals("string")) return TokenKind::KwString;
+    if (s.equals("str")) return TokenKind::KwStr;
+    return TokenKind::Ident;
+}
+
+pub str kindName(TokenKind k)
+{
+    switch (k)
+    {
+        TokenKind::Eof => { return "eof"; },
+        TokenKind::Unknown => { return "unknown"; },
+        TokenKind::Ident => { return "ident"; },
+        TokenKind::Int => { return "int"; },
+        TokenKind::Float => { return "float"; },
+        TokenKind::Str => { return "str"; },
+        TokenKind::CharLit => { return "char"; },
+        TokenKind::Manifest => { return "manifest"; },
+        TokenKind::KwAs => { return "as"; },
+        TokenKind::KwAsync => { return "async"; },
+        TokenKind::KwAwait => { return "await"; },
+        TokenKind::KwBreak => { return "break"; },
+        TokenKind::KwConst => { return "const"; },
+        TokenKind::KwContinue => { return "continue"; },
+        TokenKind::KwDyn => { return "dyn"; },
+        TokenKind::KwElse => { return "else"; },
+        TokenKind::KwExtend => { return "extend"; },
+        TokenKind::KwExtern => { return "extern"; },
+        TokenKind::KwFalse => { return "false"; },
+        TokenKind::KwFn => { return "fn"; },
+        TokenKind::KwFor => { return "for"; },
+        TokenKind::KwIf => { return "if"; },
+        TokenKind::KwIn => { return "in"; },
+        TokenKind::KwLet => { return "let"; },
+        TokenKind::KwPub => { return "pub"; },
+        TokenKind::KwReturn => { return "return"; },
+        TokenKind::KwSelf => { return "self"; },
+        TokenKind::KwStruct => { return "struct"; },
+        TokenKind::KwSwitch => { return "switch"; },
+        TokenKind::KwTrait => { return "trait"; },
+        TokenKind::KwTrue => { return "true"; },
+        TokenKind::KwType => { return "type"; },
+        TokenKind::KwUse => { return "use"; },
+        TokenKind::KwVar => { return "var"; },
+        TokenKind::KwVariant => { return "variant"; },
+        TokenKind::KwWhile => { return "while"; },
+        TokenKind::LParen => { return "("; },
+        TokenKind::RParen => { return ")"; },
+        TokenKind::LBrace => { return "{"; },
+        TokenKind::RBrace => { return "}"; },
+        TokenKind::LBracket => { return "["; },
+        TokenKind::RBracket => { return "]"; },
+        TokenKind::Comma => { return ","; },
+        TokenKind::Semicolon => { return ";"; },
+        TokenKind::Colon => { return ":"; },
+        TokenKind::ColonColon => { return "::"; },
+        TokenKind::Dot => { return "."; },
+        TokenKind::DotDot => { return ".."; },
+        TokenKind::DotDotEq => { return "..="; },
+        TokenKind::Ellipsis => { return "..."; },
+        TokenKind::At => { return "@"; },
+        TokenKind::Question => { return "?"; },
+        TokenKind::Arrow => { return "->"; },
+        TokenKind::FatArrow => { return "=>"; },
+        TokenKind::Plus => { return "+"; },
+        TokenKind::Minus => { return "-"; },
+        TokenKind::Star => { return "*"; },
+        TokenKind::Slash => { return "/"; },
+        TokenKind::Percent => { return "%"; },
+        TokenKind::Amp => { return "&"; },
+        TokenKind::Pipe => { return "|"; },
+        TokenKind::Caret => { return "^"; },
+        TokenKind::Less => { return "<"; },
+        TokenKind::Greater => { return ">"; },
+        TokenKind::Not => { return "!"; },
+        TokenKind::Equal => { return "="; },
+        TokenKind::PlusEqual => { return "+="; },
+        TokenKind::MinusEqual => { return "-="; },
+        TokenKind::StarEqual => { return "*="; },
+        TokenKind::SlashEqual => { return "/="; },
+        TokenKind::PercentEqual => { return "%="; },
+        TokenKind::AmpEqual => { return "&="; },
+        TokenKind::PipeEqual => { return "|="; },
+        TokenKind::CaretEqual => { return "^="; },
+        TokenKind::ShlEqual => { return "<<="; },
+        TokenKind::ShrEqual => { return ">>="; },
+        TokenKind::EqualEqual => { return "=="; },
+        TokenKind::NotEqual => { return "!="; },
+        TokenKind::LessEqual => { return "<="; },
+        TokenKind::GreaterEqual => { return ">="; },
+        TokenKind::And => { return "&&"; },
+        TokenKind::Or => { return "||"; },
+        TokenKind::Shl => { return "<<"; },
+        TokenKind::Shr => { return ">>"; },
+        TokenKind::TyI8 => { return "i8"; },
+        TokenKind::TyI16 => { return "i16"; },
+        TokenKind::TyI32 => { return "i32"; },
+        TokenKind::TyI64 => { return "i64"; },
+        TokenKind::TyIsize => { return "isize"; },
+        TokenKind::TyU8 => { return "u8"; },
+        TokenKind::TyU16 => { return "u16"; },
+        TokenKind::TyU32 => { return "u32"; },
+        TokenKind::TyU64 => { return "u64"; },
+        TokenKind::TyUsize => { return "usize"; },
+        TokenKind::TyF32 => { return "f32"; },
+        TokenKind::TyF64 => { return "f64"; },
+        TokenKind::KwBool => { return "bool"; },
+        TokenKind::KwChar => { return "char"; },
+        TokenKind::KwString => { return "string"; },
+        TokenKind::KwStr => { return "str"; },
+        else => { return "?"; }
+    }
+}
+
+// map a builtin-type token to its tag, BuiltinKind::None otherwise
+pub BuiltinKind scalarFromToken(TokenKind k)
+{
+    switch (k)
+    {
+        TokenKind::TyI8 => { return BuiltinKind::I8; },
+        TokenKind::TyI16 => { return BuiltinKind::I16; },
+        TokenKind::TyI32 => { return BuiltinKind::I32; },
+        TokenKind::TyI64 => { return BuiltinKind::I64; },
+        TokenKind::TyIsize => { return BuiltinKind::Isize; },
+        TokenKind::TyU8 => { return BuiltinKind::U8; },
+        TokenKind::TyU16 => { return BuiltinKind::U16; },
+        TokenKind::TyU32 => { return BuiltinKind::U32; },
+        TokenKind::TyU64 => { return BuiltinKind::U64; },
+        TokenKind::TyUsize => { return BuiltinKind::Usize; },
+        TokenKind::TyF32 => { return BuiltinKind::F32; },
+        TokenKind::TyF64 => { return BuiltinKind::F64; },
+        TokenKind::KwBool => { return BuiltinKind::Bool; },
+        TokenKind::KwChar => { return BuiltinKind::Char; },
+        TokenKind::KwString => { return BuiltinKind::String; },
+        TokenKind::KwStr => { return BuiltinKind::Str; },
+        else => { return BuiltinKind::None; }
+    }
+}
+
+// a builtin-type token kind (i8 .. f64, bool, char, string, str)
+pub bool isBuiltinTypeToken(TokenKind k)
+{
+    return scalarFromToken(k) != BuiltinKind::None;
+}
+
+// whether the text ends with `suffix` (compares only the tail)
+bool endsWithSuffix(str text, str suffix)
+{
+    if (text.len < suffix.len) return false;
+    return matchWord(str::fromParts(text.ptr + text.len - suffix.len, suffix.len), suffix);
+}
+
+// parse an integer literal (`255`, `0xFF_00`, `0b1010`, `0o755`) into u64,
+// including underscore separators. returns false on malformed digits or overflow
+pub bool parseLiteralU64(str text, u64* out)
+{
+    usize i = 0;
+    u64 base = 10;
+    if (text.len >= 2 && text.ptr[0] == '0')
+    {
+        u8 p = text.ptr[1];
+        if (p == 'x' || p == 'X') { base = 16; i = 2; }
+        else if (p == 'b' || p == 'B') { base = 2; i = 2; }
+        else if (p == 'o' || p == 'O') { base = 8; i = 2; }
+    }
+    u64 result = 0;
+    bool sawDigit = false;
+    while (i < text.len)
+    {
+        u8 c = text.ptr[i]; i = i + 1;
+        if (c == '_') continue;
+        i32 digit = -1;
+        if (c >= '0' && c <= '9') digit = (i32)(c - '0');
+        else if (base == 16 && c >= 'a' && c <= 'f') digit = 10 + (i32)(c - 'a');
+        else if (base == 16 && c >= 'A' && c <= 'F') digit = 10 + (i32)(c - 'A');
+        if (digit < 0 || (u64)digit >= base) return false;
+        u64 d = (u64)digit;
+        if (result > (0xFFFFFFFFFFFFFFFFu - d) / base) return false;
+        result = result * base + d;
+        sawDigit = true;
+    }
+    if (!sawDigit) return false;
+    *out = result;
+    return true;
+}
+
+// parse a float literal (`1.5`, `1e10`, `3.14_15`) into f64.
+// reports false on a malformed literal; an out-of-f64-range literal parses
+// as infinity (overflow), which callers must treat as too big
+pub bool parseLiteralF64(str text, f64* out)
+{
+    bool ok = false;
+    f64 v = parseF64(text, &ok);
+    if (!ok) return false;
+    *out = v;
+    return true;
+}
+
+// suffix byte length (used by sema to re-parse the numeric part of a suffixed literal)
+pub usize suffixLen(BuiltinKind k)
+{
+    switch (k)
+    {
+        BuiltinKind::I8 => { return 2; },
+        BuiltinKind::U8 => { return 2; },
+        BuiltinKind::I16 => { return 3; },
+        BuiltinKind::U16 => { return 3; },
+        BuiltinKind::I32 => { return 3; },
+        BuiltinKind::U32 => { return 3; },
+        BuiltinKind::I64 => { return 3; },
+        BuiltinKind::U64 => { return 3; },
+        BuiltinKind::Isize => { return 5; },
+        BuiltinKind::Usize => { return 5; },
+        BuiltinKind::F32 => { return 3; },
+        BuiltinKind::F64 => { return 3; },
+        else => { return 0; }
+    }
+}
+
+// tag for a literal's trailing suffix, from the raw token text:
+// "42u8" -> U8, "1.5f64" -> F64, "1e10" -> None, "123" -> None
+pub BuiltinKind suffixKind(str text)
+{
+    if (endsWithSuffix(text, "usize")) return BuiltinKind::Usize;
+    if (endsWithSuffix(text, "isize")) return BuiltinKind::Isize;
+    if (endsWithSuffix(text, "i8")) return BuiltinKind::I8;
+    if (endsWithSuffix(text, "i16")) return BuiltinKind::I16;
+    if (endsWithSuffix(text, "i32")) return BuiltinKind::I32;
+    if (endsWithSuffix(text, "i64")) return BuiltinKind::I64;
+    if (endsWithSuffix(text, "u8")) return BuiltinKind::U8;
+    if (endsWithSuffix(text, "u16")) return BuiltinKind::U16;
+    if (endsWithSuffix(text, "u32")) return BuiltinKind::U32;
+    if (endsWithSuffix(text, "u64")) return BuiltinKind::U64;
+    if (endsWithSuffix(text, "f32")) return BuiltinKind::F32;
+    if (endsWithSuffix(text, "f64")) return BuiltinKind::F64;
+    return BuiltinKind::None;
+}
+
+// how a token reads in source, for `expected X, found Y` messages:
+// identifiers and literals show their actual text, not a category name
+pub str tokSpell(Token t)
+{
+    if (t.kind == TokenKind::Ident) return t.text;
+    if (t.kind == TokenKind::Int || t.kind == TokenKind::Float) return t.text;
+    if (t.kind == TokenKind::CharLit) return t.text;
+    if (t.kind == TokenKind::Unknown) return t.text;
+    if (t.kind == TokenKind::Str)
+    {
+        if (t.text.len <= 40) return t.text;
+        return "string";
+    }
+    if (t.kind == TokenKind::Eof) return "end of file";
+    return kindName(t.kind);
+}

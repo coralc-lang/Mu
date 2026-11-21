@@ -1,0 +1,24 @@
+// ---- module ----
+
+module "tests/pass/p10_float_suffixes.mu"
+
+// ---- funcs ----
+
+func @floats() {
+entry:
+    %3 = alloca f32
+    store f32 1.5, %3
+    %6 = alloca f64
+    store f64 2.5, %6
+    %9 = alloca f64
+    store f32 1.5, %9
+    %11 = alloca f32
+    store f32 3.14159, %11
+    %14 = alloca f32
+    store f32 1e+10, %14
+    %17 = alloca f32
+    store f32 0.0025, %17
+    %20 = alloca f32
+    store f32 0.0, %20
+    ret
+}

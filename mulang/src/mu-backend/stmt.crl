@@ -1,0 +1,312 @@
+#[[no_drop_all]]
+// Statement lowering: var/let -> alloca + store (mem2reg promotes), control flow
+// to plain blocks, return early,
+import muvm::irtypes { IrContext, IrInst, IrValue, IrBlock, IrFunc, IrType };
+import muvm::irBuilder { IrBuilder };
+import muvm::irOps { IrOpcode, IrICmpPred };
+import std::mman { alloc };
+
+use backend::base { Backend, LoopCtx };
+use backend::irtype { muType, resolveAnnType };
+use ast::ast {
+    Loc, Op, Expr, ExprKind, Stmt, StmtKind, PatternKind,
+    Decl, DeclKind,
+    PtrList, newList, listPush,
+    RtKind, RType, mkType, BuiltinKind, Param
+};
+use core::arena { Arena };
+
+pub extend Backend
+{
+    // per-function prelude: the entry block receives the prologue; params
+    // become plain local bindings backed by allocas (mem2reg promotes)
+    void beginFunc(IrFunc* f, Decl* d)
+    {
+        self.func = f;
+        self.curBlock = f->blocks[0];
+        self.discardBindings();
+        self.builder.pos(self.curBlock, null);
+        usize n = d->params == null ? 0 : d->params->len;
+        usize j = 0;
+        while (j < n)
+        {
+            Param* p = (Param*)d->params->data[j];
+            RType* rt = resolveAnnType(p->type, self.arena);
+            if (rt != null)
+            {
+                IrType* wt = muType(self.ctx, rt);
+                IrInst* slot = self.builder.alloca(wt);
+                IrValue* arg = f->args[j];
+                self.builder.store(arg, &slot->base);
+                self.pushBinding(p->name, &slot->base, rt, true);
+            }
+            j = j + 1;
+        }
+    }
+
+    void finishFunc(Decl* d)
+    {
+        if (self.func == null) return;
+        if (self.isTerminated(self.builder.block)) return;
+        // non-void fn reaching the end is a compile error (sema catches it);
+        // still emit unreachable so wallvm's validator stays quiet
+        RType* ann = resolveAnnType(d->ret, self.arena);
+        if (ann == null || ann->kind == RtKind::RtVoid) self.builder.retVoid();
+        else self.builder.unreachable();
+    }
+
+    bool isTerminated(IrBlock* bb)
+    {
+        if (bb == null) return false;
+        if (bb->ninsts == 0) return false;
+        IrInst* last = bb->insts[bb->ninsts - 1];
+        switch (last->opcode)
+        {
+            IrOpcode::Ret => { return true; },
+            IrOpcode::Br => { return true; },
+            IrOpcode::CondBr => { return true; },
+            IrOpcode::Unreachable => { return true; },
+            IrOpcode::Noret => { return true; },
+            else => { return false; }
+        }
+    }
+
+    void lowerStmt(Stmt* s)
+    {
+        if (s == null) return;
+        switch (s->kind)
+        {
+            StmtKind::StVar => { self.lowerVar(s); return; },
+            StmtKind::StExpr => { self.lowerExpr(s->expr); return; },
+            StmtKind::StIf => { self.lowerIf(s); return; },
+            StmtKind::StWhile => { self.lowerWhile(s); return; },
+            StmtKind::StFor => { self.lowerFor(s); return; },
+            StmtKind::StBlock => { self.lowerBlock(s->list); return; },
+            StmtKind::StReturn => { self.lowerReturn(s); return; },
+            StmtKind::StBreak => { self.lowerBreak(s); return; },
+            StmtKind::StContinue => { self.lowerContinue(s); return; },
+            else => { self.error(s->loc, "E0500", "backend: statement not supported in this MVP"); return; }
+        }
+    }
+
+    void lowerBlock(PtrList* list)
+    {
+        if (list == null) return;
+        usize i = 0;
+        while (i < list->len)
+        {
+            self.lowerStmt((Stmt*)list->data[i]);
+            i = i + 1;
+        }
+    }
+
+    void lowerVar(Stmt* s)
+    {
+        if (s->pat == null || s->pat->kind != PatternKind::PatBinding)
+        {
+            self.error(s->loc, "E0500", "backend: only `let`/`var x = …` bindings are supported for now");
+            return;
+        }
+        RType* ty = s->type != null ? resolveAnnType(s->type, self.arena) : null;
+        RType* initTy = s->expr != null ? s->expr->rtype : null;
+        RType* useTy = ty != null ? ty : initTy;
+        if (useTy == null)
+        {
+            // sema guarantees some type here; default i32 keeps the module buildable
+            useTy = mkType(self.arena, RtKind::RtInt, 32, "i32", null, null);
+        }
+        IrType* wt = muType(self.ctx, useTy);
+        IrInst* slot = self.builder.alloca(wt);
+        if (s->expr != null)
+        {
+            IrValue* v = self.lowerExpr(s->expr);
+            if (v != null) self.builder.store(v, &slot->base);
+        }
+        self.pushBinding(s->pat->text, &slot->base, useTy, s->isLet);
+    }
+
+    void lowerReturn(Stmt* s)
+    {
+        if (s->expr == null) { self.builder.retVoid(); return; }
+        IrValue* v = self.lowerExpr(s->expr);
+        if (v == null) { self.builder.retVoid(); return; }
+        self.builder.ret(v);
+    }
+
+    void lowerIf(Stmt* s)
+    {
+        IrValue* cond = self.lowerExpr(s->expr);
+        if (cond == null) return;
+        IrBlock* thenBb = self.ctx->createBlock("then");
+        IrBlock* elseBb = self.ctx->createBlock("else");
+        IrBlock* mergeBb = self.ctx->createBlock("merge");
+        self.func->addBlock(thenBb);
+        self.func->addBlock(elseBb);
+        self.func->addBlock(mergeBb);
+        self.builder.condBr(cond, thenBb, elseBb);
+
+        self.builder.pos(thenBb, null);
+        self.lowerStmt(s->a);
+        if (!self.isTerminated(self.builder.block)) self.builder.br(mergeBb);
+
+        self.builder.pos(elseBb, null);
+        if (s->b != null)
+        {
+            self.lowerStmt(s->b);
+            if (!self.isTerminated(self.builder.block)) self.builder.br(mergeBb);
+        }
+        else
+        {
+            // single-armed if: the empty else jumps straight to the merge
+            self.builder.br(mergeBb);
+        }
+
+        self.builder.pos(mergeBb, null);
+        self.curBlock = mergeBb;
+    }
+
+    void lowerWhile(Stmt* s)
+    {
+        IrBlock* header = self.ctx->createBlock("while_header");
+        IrBlock* body = self.ctx->createBlock("while_body");
+        IrBlock* exit = self.ctx->createBlock("while_exit");
+        self.func->addBlock(header);
+        self.func->addBlock(body);
+        self.func->addBlock(exit);
+        IrBlock* prevBlock = self.builder.block;
+
+        LoopCtx* lp = (LoopCtx*)self.arena->alloc(@sizeof(LoopCtx), 8);
+        lp->breakTarget = exit;
+        lp->continueTarget = header;
+        lp->next = self.loops;
+        self.loops = lp;
+
+        self.builder.pos(header, null);
+        IrValue* cond = self.lowerExpr(s->expr);
+        if (cond == null) { self.builder.unreachable(); return; }
+        self.builder.condBr(cond, body, exit);
+        if (prevBlock != null && !self.isTerminated(prevBlock))
+        {
+            self.builder.pos(prevBlock, null);
+            self.builder.br(header);
+            self.builder.pos(body, null);
+        }
+        else
+        {
+            self.builder.pos(body, null);
+        }
+
+        self.builder.pos(body, null);
+        self.lowerStmt(s->a);
+        if (!self.isTerminated(self.builder.block)) self.builder.br(header);
+
+        self.builder.pos(exit, null);
+        self.curBlock = exit;
+        self.loops = lp->next;
+    }
+
+    IrType* boundTypeOf(Expr* hiE)
+    {
+        RType* rt = hiE != null ? hiE->rtype : null;
+        if (rt != null && (rt->kind == RtKind::RtInt || rt->kind == RtKind::RtUInt))
+            return self.ctx->tyInt((u32)rt->width);
+        return self.ctx->tyInt(32);
+    }
+
+    void lowerFor(Stmt* s)
+    {
+        if (s->expr == null || s->expr->kind != ExprKind::Range || s->expr->a == null || s->expr->b == null)
+        {
+            self.error(s->loc, "E0500", "backend: only `for x in a..b` ranges are supported in this MVP");
+            return;
+        }
+        if (s->pat == null || s->pat->kind != PatternKind::PatBinding)
+        {
+            self.error(s->loc, "E0500", "backend: for-loop binding must be a plain name");
+            return;
+        }
+        // match the counter width to the bound's type (integer bound widths)
+        Expr* hiE = s->expr->b;
+        IrType* ctrTy = self.boundTypeOf(hiE);
+        IrInst* ctr = self.builder.alloca(ctrTy);
+        IrValue* loV = self.lowerExpr(s->expr->a);
+        if (loV == null) return;
+        self.builder.store(loV, &ctr->base);
+
+        IrBlock* header = self.ctx->createBlock("for_header");
+        IrBlock* body = self.ctx->createBlock("for_body");
+        IrBlock* inc = self.ctx->createBlock("for_inc");
+        IrBlock* exit = self.ctx->createBlock("for_exit");
+        self.func->addBlock(header);
+        self.func->addBlock(body);
+        self.func->addBlock(inc);
+        self.func->addBlock(exit);
+        IrBlock* prevBlock = self.builder.block;
+
+        LoopCtx* lp = (LoopCtx*)self.arena->alloc(@sizeof(LoopCtx), 8);
+        lp->breakTarget = exit;
+        lp->continueTarget = inc;
+        lp->next = self.loops;
+        self.loops = lp;
+
+        self.builder.pos(header, null);
+        IrValue* cur = &((IrInst*)self.builder.load(ctrTy, &ctr->base))->base;
+        IrValue* bound = self.lowerExpr(s->expr->b);
+        if (bound == null) { self.builder.unreachable(); return; }
+        IrInst* cmp = self.builder.icmp(IrICmpPred::Slt, cur, bound);
+        self.builder.condBr(&cmp->base, body, exit);
+        if (prevBlock != null && !self.isTerminated(prevBlock))
+        {
+            self.builder.pos(prevBlock, null);
+            self.builder.br(header);
+            self.builder.pos(body, null);
+        }
+        else
+        {
+            self.builder.pos(body, null);
+        }
+
+        self.builder.pos(body, null);
+        RType* ctrR = hiE->rtype != null ? hiE->rtype : mkType(self.arena, RtKind::RtInt, 64, "i64", null, null);
+        self.pushBinding(s->pat->text, &ctr->base, ctrR, false);
+        self.lowerStmt(s->a);
+        if (!self.isTerminated(self.builder.block)) self.builder.br(inc);
+
+        self.builder.pos(inc, null);
+        IrValue* curV = &((IrInst*)self.builder.load(ctrTy, &ctr->base))->base;
+        IrValue* one = self.ctx->constInt(ctrTy, 1);
+        IrInst* next = self.builder.add(curV, one);
+        self.builder.store(&next->base, &ctr->base);
+        self.builder.br(header);
+
+        self.builder.pos(exit, null);
+        self.curBlock = exit;
+        self.loops = lp->next;
+    }
+
+    // break/continue branch to the innermost matching loop's exit/continue;
+    // @label can be threaded through later once labeled loops land
+    void lowerBreak(Stmt* s)
+    {
+        LoopCtx* ctx = self.loops;
+        if (ctx == null) { self.error(s->loc, "E0502", "`break` outside of a loop"); return; }
+        self.builder.br(ctx->breakTarget);
+    }
+
+    void lowerContinue(Stmt* s)
+    {
+        LoopCtx* ctx = self.loops;
+        if (ctx == null) { self.error(s->loc, "E0502", "`continue` outside of a loop"); return; }
+        self.builder.br(ctx->continueTarget);
+    }
+
+    // read the value back through the alloca for the given name; null if unknown
+    IrValue* loadBinding(str name)
+    {
+        IrValue* slot = self.findBinding(name);
+        if (slot == null) return null;
+        RType* ty = self.bindingTy(name);
+        IrType* wt = ty != null ? muType(self.ctx, ty) : self.ctx->tyInt(32);
+        return &((IrInst*)self.builder.load(wt, slot))->base;
+    }
+}

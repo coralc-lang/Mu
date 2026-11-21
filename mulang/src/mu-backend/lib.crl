@@ -1,0 +1,7 @@
+#[[no_drop_all]]
+pub mod irtype = use irtype;
+pub mod base = use base;
+pub mod decls = use decls;
+pub mod expr = use expr;
+pub mod stmt = use stmt;
+pub mod emit = use emit;

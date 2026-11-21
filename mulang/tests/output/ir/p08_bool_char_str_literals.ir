@@ -1,0 +1,59 @@
+// ---- module ----
+
+module "tests/pass/p08_bool_char_str_literals.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs13: "hello";
+
+string @.Lcs30: "view";
+
+string @.Lcs41: "owned";
+
+// ---- funcs ----
+
+func @literals() {
+entry:
+    %3 = alloca i1
+    store i1 true, %3
+    %6 = alloca i1
+    store i1 false, %6
+    %9 = alloca i32
+    store i32 39, %9
+    %12 = alloca struct @anon.1
+    %15 = gep @.Lcs13, 0
+    %16 = alloca struct @anon.1
+    %17 = gep %16, 0
+    store ptr i8 %15, %17
+    %21 = gep %16, 1
+    store i64 5, %21
+    %23 = load struct @anon.1 %16
+    store struct @anon.1 %23, %12
+    %25 = alloca i1
+    store i1 true, %25
+    %27 = alloca i32
+    store i32 39, %27
+    %29 = alloca struct @anon.1
+    %31 = gep @.Lcs30, 0
+    %32 = alloca struct @anon.1
+    %33 = gep %32, 0
+    store ptr i8 %31, %33
+    %36 = gep %32, 1
+    store i64 4, %36
+    %38 = load struct @anon.1 %32
+    store struct @anon.1 %38, %29
+    %40 = alloca struct @anon.1
+    %42 = gep @.Lcs41, 0
+    %43 = alloca struct @anon.1
+    %44 = gep %43, 0
+    store ptr i8 %42, %44
+    %46 = gep %43, 1
+    store i64 5, %46
+    %48 = load struct @anon.1 %43
+    store struct @anon.1 %48, %40
+    ret
+}

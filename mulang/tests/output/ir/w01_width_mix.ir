@@ -1,0 +1,29 @@
+// ---- module ----
+
+module "tests/pass/w01_width_mix.mu"
+
+// ---- funcs ----
+
+func @widen(%2: i16, %3: i8) {
+entry:
+    %5 = alloca i16
+    store i16 %2, %5
+    %7 = alloca i8
+    store i8 %3, %7
+    %9 = alloca i16
+    %10 = load i16 %5
+    %11 = load i8 %7
+    %12 = add.u i16 %10, %11
+    store i16 %12, %9
+    %14 = alloca i16
+    %15 = load i16 %5
+    %16 = load i8 %7
+    %17 = sub.u i16 %15, %16
+    store i16 %17, %14
+    %19 = alloca i16
+    %20 = load i16 %5
+    %21 = load i8 %7
+    %22 = mul.u i16 %20, %21
+    store i16 %22, %19
+    ret
+}

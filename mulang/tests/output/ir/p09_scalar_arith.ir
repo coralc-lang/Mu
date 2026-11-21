@@ -1,0 +1,49 @@
+// ---- module ----
+
+module "tests/pass/p09_scalar_arith.mu"
+
+// ---- funcs ----
+
+func @same_family(%2: i16, %3: i16) {
+entry:
+    %5 = alloca i16
+    store i16 %2, %5
+    %7 = alloca i16
+    store i16 %3, %7
+    %9 = alloca i16
+    %10 = load i16 %5
+    %11 = load i16 %7
+    %12 = add.u i16 %10, %11
+    store i16 %12, %9
+    %14 = alloca i16
+    %15 = load i16 %5
+    %16 = load i16 %7
+    %17 = sub.u i16 %15, %16
+    store i16 %17, %14
+    %19 = alloca i16
+    %20 = load i16 %5
+    %21 = load i16 %7
+    %22 = mul.u i16 %20, %21
+    store i16 %22, %19
+    %24 = alloca i16
+    %25 = load i16 %5
+    %26 = load i16 %7
+    %27 = urem i16 %25, %26
+    store i16 %27, %24
+    %29 = alloca i16
+    %30 = load i16 %5
+    %31 = load i16 %7
+    %32 = and i16 %30, %31
+    store i16 %32, %29
+    %34 = alloca i16
+    %35 = load i16 %5
+    %36 = load i16 %7
+    %37 = or i16 %35, %36
+    store i16 %37, %34
+    %39 = alloca i16
+    %40 = load i16 %5
+    %41 = load i16 %7
+    %42 = xor i16 %40, %41
+    store i16 %42, %39
+    ret
+}

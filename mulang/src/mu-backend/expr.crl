@@ -1,0 +1,413 @@
+#[[no_drop_all]]
+// Expression lowering: locals through allocas, typed via sema-annotated rtype
+import muvm::irtypes { IrContext, IrInst, IrValue, IrType, IrFunc, IrBlock, IrStringConst };
+import muvm::irBuilder { IrBuilder };
+import muvm::irOps { IrOpcode, IrICmpPred, IrFCmpPred, IR_AUX_UNSIGNED };
+import std::mman { alloc, dealloc };
+
+use backend::base { Backend, FuncSym };
+use backend::irtype { muType };
+use common::token { parseLiteralF64, parseLiteralU64, suffixLen, suffixKind, BuiltinKind };
+use ast::ast {
+    Loc, Op, Expr, ExprKind,
+    Decl, DeclKind,
+    PtrList, newList, listPush,
+    RtKind, RType, mkType
+};
+use core::arena { Arena };
+
+pub extend Backend
+{
+    IrValue* lowerExpr(Expr* e)
+    {
+        if (e == null) return null;
+        switch (e->kind)
+        {
+            ExprKind::Int => { return self.lowerInt(e); },
+            ExprKind::Float => { return self.lowerFloat(e); },
+            ExprKind::Bool => { return self.lowerBool(e); },
+            ExprKind::Str => { return self.lowerStringLit(e); },
+            ExprKind::Char => { return self.lowerChar(e); },
+            ExprKind::Name => { return self.lowerName(e); },
+            ExprKind::Unary => { return self.lowerUnary(e); },
+            ExprKind::Binary => { return self.lowerBinary(e); },
+            ExprKind::Assign => { return self.lowerAssign(e); },
+            ExprKind::Call => { return self.lowerCall(e); },
+            ExprKind::Cast => { return self.lowerCast(e); },
+            else => { self.error(e->loc, "E0500", "backend: expression not supported in this MVP"); return null; }
+        }
+    }
+
+    IrValue* lowerInt(Expr* e)
+    {
+        IrType* wt = self.intTypeOf(e);
+        u64 v = 0;
+        usize slen = e->lit != BuiltinKind::None ? suffixLen(e->lit) : 0;
+        str numText = slen > 0 ? str::fromParts(e->text.ptr, e->text.len - slen) : e->text;
+        if (!parseLiteralU64(numText, &v)) v = 0;
+        return self.ctx->constInt(wt, v);
+    }
+
+    IrValue* lowerFloat(Expr* e)
+    {
+        IrType* wt = e->rtype != null && e->rtype->kind == RtKind::RtFloat && e->rtype->width == 64
+            ? self.ctx->tyDouble()
+            : self.ctx->tyFloat();
+        f64 v = 0.0;
+        usize slen = e->lit != BuiltinKind::None ? suffixLen(e->lit) : 0;
+        str numText = slen > 0 ? str::fromParts(e->text.ptr, e->text.len - slen) : e->text;
+        bool ok = parseLiteralF64(numText, &v);
+        if (!ok) v = 0.0;
+        return self.ctx->constFloat(wt, v);
+    }
+
+    IrValue* lowerBool(Expr* e)
+    {
+        IrType* wt = self.ctx->tyInt(1);
+        return self.ctx->constInt(wt, e->text.equals("true") ? 1 : 0);
+    }
+
+    IrValue* lowerChar(Expr* e)
+    {
+        // the lexer cooked the text already; take the first byte (ASCII MVP)
+        u64 v = e->text.len > 0 ? (u64)e->text.ptr[0] : 0;
+        return self.ctx->constInt(self.ctx->tyInt(32), v);
+    }
+
+    IrType* intTypeOf(Expr* e)
+    {
+        RType* rt = e->rtype;
+        if (rt != null && (rt->kind == RtKind::RtInt || rt->kind == RtKind::RtUInt))
+        {
+            usize w = rt->width;
+            if (w == 0) w = 32;
+            return self.ctx->tyInt((u32)w);
+        }
+        return self.ctx->tyInt(32);
+    }
+
+    IrValue* lowerStringLit(Expr* e)
+    {
+        u8[4096] buf;
+        usize n = 0;
+        self.cookString(e->text, buf, &n);
+        str cooked = str::fromParts(buf, n);
+        // make sure the string const exists (createStringConst dedups via findConstString)
+        IrStringConst* sc = self.out->findConstString(cooked, (u32)n);
+        if (sc == null)
+        {
+            sc = self.ctx->createStringConst(cooked, (u32)n);
+            self.out->addConstString(sc);
+        }
+        // gep through the string const to get a ptr to bytes
+        IrValue* basePtr = &sc->base;
+        IrValue** idx = (IrValue**)alloc<IrValue*>(1);
+        idx[0] = self.ctx->constInt(self.ctx->tyInt(32), 0);
+        IrInst* gep = self.builder.gep(basePtr, idx, 1);
+        dealloc<IrValue*>(idx);
+        IrType* strTy = muType(self.ctx, mkType(self.arena, RtKind::RtStr, 0, "string", null, null));
+        // build the 16-byte struct in an aggregate alloca and load it
+        IrInst* slot = self.builder.alloca(strTy);
+        // store ptr
+        IrValue** idxPtr = (IrValue**)alloc<IrValue*>(1);
+        idxPtr[0] = self.ctx->constInt(self.ctx->tyInt(32), 0);
+        IrInst* gepPtr = self.builder.gep(&slot->base, idxPtr, 1);
+        dealloc<IrValue*>(idxPtr);
+        self.builder.store(&gep->base, &gepPtr->base);
+        // store length
+        IrType* i64Ty = self.ctx->tyInt(64);
+        IrValue* lenV = self.ctx->constInt(i64Ty, (u64)n);
+        IrValue** idxLen = (IrValue**)alloc<IrValue*>(1);
+        idxLen[0] = self.ctx->constInt(self.ctx->tyInt(32), 1);
+        IrInst* gepLen = self.builder.gep(&slot->base, idxLen, 1);
+        dealloc<IrValue*>(idxLen);
+        self.builder.store(lenV, &gepLen->base);
+        // load struct value from alloca
+        IrInst* loadStruct = self.builder.load(strTy, &slot->base);
+        return &loadStruct->base;
+    }
+
+    IrValue* lowerName(Expr* e)
+    {
+        IrValue* v = self.loadBinding(e->name);
+        if (v != null) return v;
+        self.error(e->loc, "E0500", "backend: unresolved name (only locals are supported right now)");
+        return null;
+    }
+
+    IrValue* lowerUnary(Expr* e)
+    {
+        IrValue* v = self.lowerExpr(e->a);
+        if (v == null) return null;
+        switch (e->op)
+        {
+            Op::Neg => {
+                IrType* ty = v->type;
+                IrValue* zero = self.ctx->constInt(ty, 0);
+                return &((IrInst*)self.builder.sub(zero, v))->base;
+            },
+            Op::Not => {
+                IrType* ty = v->type;
+                if (ty != null && ty->width == 1)
+                {
+                    IrValue* one = self.ctx->constInt(ty, 1);
+                    return &((IrInst*)self.builder.xorOp(v, one))->base;
+                }
+                return &((IrInst*)self.builder.notOp(v))->base;
+            },
+            else => { self.error(e->loc, "E0500", "backend: unary op not supported"); return null; }
+        }
+    }
+
+    Op baseOp(Op op)
+    {
+        switch (op)
+        {
+            Op::AddA => { return Op::Add; },
+            Op::SubA => { return Op::Sub; },
+            Op::MulA => { return Op::Mul; },
+            Op::DivA => { return Op::Div; },
+            Op::RemA => { return Op::Rem; },
+            Op::BandA => { return Op::Band; },
+            Op::BorA => { return Op::Bor; },
+            Op::BxorA => { return Op::Bxor; },
+            Op::ShlA => { return Op::Shl; },
+            Op::ShrA => { return Op::Shr; },
+            else => { return op; }
+        }
+    }
+
+    IrValue* lowerBinary(Expr* e)
+    {
+        IrValue* l = self.lowerExpr(e->a);
+        IrValue* r = self.lowerExpr(e->b);
+        if (l == null || r == null) return null;
+        return self.emitBinaryOp(e->op, e->rtype, l, r, e->loc);
+    }
+
+    IrValue* emitBinaryOp(Op op, RType* rt, IrValue* l, IrValue* r, Loc loc)
+    {
+        bool resU = rt != null && rt->kind == RtKind::RtUInt;
+        bool isFloat = rt != null && rt->kind == RtKind::RtFloat;
+
+        switch (op)
+        {
+            Op::Add => { return isFloat ? self.fBin(l, r, IrOpcode::FAdd) : self.iBin(l, r, IrOpcode::Add, resU, resU); },
+            Op::Sub => { return isFloat ? self.fBin(l, r, IrOpcode::FSub) : self.iBin(l, r, IrOpcode::Sub, resU, resU); },
+            Op::Mul => { return isFloat ? self.fBin(l, r, IrOpcode::FMul) : self.iBin(l, r, IrOpcode::Mul, resU, resU); },
+            Op::Div => {
+                if (isFloat) { IrValue* d = self.fBin(l, r, IrOpcode::FDiv); return d; }
+                return resU ? &((IrInst*)self.builder.udiv(l, r))->base : &((IrInst*)self.builder.sdiv(l, r))->base;
+            },
+            Op::Rem => {
+                if (isFloat) { self.error(loc, "E0500", "backend: float remainder not supported"); return null; }
+                return resU ? &((IrInst*)self.builder.urem(l, r))->base : &((IrInst*)self.builder.srem(l, r))->base;
+            },
+            Op::Shl => { return self.iBin(l, r, IrOpcode::Shl, resU, false); },
+            Op::Shr => { return resU ? &((IrInst*)self.builder.lshr(l, r))->base : &((IrInst*)self.builder.ashr(l, r))->base; },
+            Op::Band => { return self.iBin(l, r, IrOpcode::And, resU, false); },
+            Op::Bor => { return self.iBin(l, r, IrOpcode::Or, resU, false); },
+            Op::Bxor => { return self.iBin(l, r, IrOpcode::Xor, resU, false); },
+            Op::Eq => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::Ne => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::Lt => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::Le => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::Gt => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::Ge => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
+            Op::LAnd => { return &((IrInst*)self.builder.andOp(l, r))->base; },
+            Op::LOr => { return &((IrInst*)self.builder.orOp(l, r))->base; },
+            else => { self.error(loc, "E0500", "backend: binary operator not supported in this MVP"); return null; }
+        }
+    }
+
+    IrValue* iBin(IrValue* l, IrValue* r, IrOpcode op, bool resUnsigned, bool auxUnsigned)
+    {
+        IrValue** ops = (IrValue**)alloc<IrValue*>(2);
+        ops[0] = l;
+        ops[1] = r;
+        IrType* ty = l->type;   // sema guarantees compatible operand widths (or W0201 widens at the result)
+        IrInst* inst = self.ctx->createInst(op, ty, ops, 2, auxUnsigned ? IR_AUX_UNSIGNED : 0, 0);
+        if (self.builder.block != null) self.builder.block->addInst(inst);
+        for (u32 i = 0; i < 2; i++) ops[i]->addUser(inst);
+        dealloc<IrValue*>(ops);
+        return &inst->base;
+    }
+
+    IrValue* fBin(IrValue* l, IrValue* r, IrOpcode op)
+    {
+        switch (op)
+        {
+            IrOpcode::FAdd => { return &((IrInst*)self.builder.fadd(l, r))->base; },
+            IrOpcode::FSub => { return &((IrInst*)self.builder.fsub(l, r))->base; },
+            IrOpcode::FMul => { return &((IrInst*)self.builder.fmul(l, r))->base; },
+            IrOpcode::FDiv => { return &((IrInst*)self.builder.fdiv(l, r))->base; },
+            else => { return &((IrInst*)self.builder.fadd(l, r))->base; }
+        }
+    }
+
+    IrValue* cmpBin(Op op, IrValue* l, IrValue* r, bool isFloat, RType* rt, Loc loc)
+    {
+        // cmp result is i1; operands need matching width (sema ensures same width/typeof here)
+        if (isFloat)
+        {
+            IrFCmpPred fp = IrFCmpPred::Oeq;
+            switch (op)
+            {
+                Op::Eq => { fp = IrFCmpPred::Oeq; },
+                Op::Ne => { fp = IrFCmpPred::One; },
+                Op::Lt => { fp = IrFCmpPred::Olt; },
+                Op::Le => { fp = IrFCmpPred::Ole; },
+                Op::Gt => { fp = IrFCmpPred::Ogt; },
+                Op::Ge => { fp = IrFCmpPred::Oge; },
+                else => { fp = IrFCmpPred::Oeq; }
+            }
+            return &((IrInst*)self.builder.fcmp(fp, l, r))->base;
+        }
+        bool isUnsigned = rt != null && rt->kind == RtKind::RtUInt;
+        IrICmpPred p = isUnsigned ? IrICmpPred::Ult : IrICmpPred::Slt;
+        switch (op)
+        {
+            Op::Eq => { p = IrICmpPred::Eq; },
+            Op::Ne => { p = IrICmpPred::Ne; },
+            Op::Lt => { p = isUnsigned ? IrICmpPred::Ult : IrICmpPred::Slt; },
+            Op::Le => { p = isUnsigned ? IrICmpPred::Ule : IrICmpPred::Sle; },
+            Op::Gt => { p = isUnsigned ? IrICmpPred::Ugt : IrICmpPred::Sgt; },
+            Op::Ge => { p = isUnsigned ? IrICmpPred::Uge : IrICmpPred::Sge; },
+            else => { p = IrICmpPred::Eq; }
+        }
+        return &((IrInst*)self.builder.icmp(p, l, r))->base;
+    }
+
+    IrValue* lowerAssign(Expr* e)
+    {
+        // plain-name targets only: `x = rhs` or `x += rhs`/`x -= ...` etc.
+        if (e->a == null || e->a->kind != ExprKind::Name)
+        {
+            self.error(e->loc, "E0500", "backend: assignment target must be a plain-name local binding");
+            return null;
+        }
+        IrValue* slot = self.findBinding(e->a->name);
+        if (slot == null)
+        {
+            self.error(e->loc, "E0500", "backend: assignment to a name that doesn't name a local");
+            return null;
+        }
+        RType* tgtTy = self.bindingTy(e->a->name);
+        if (e->op == Op::Assign)
+        {
+            IrValue* rhs = self.lowerExpr(e->b);
+            if (rhs == null) return null;
+            self.builder.store(rhs, slot);
+            return rhs;
+        }
+        // compound assignment `x <op>= rhs`: load, combine with the same op, store back
+        Op base = self.baseOp(e->op);
+        IrValue* rhs = self.lowerExpr(e->b);
+        if (rhs == null) return null;
+        IrValue* cur = self.loadBinding(e->a->name);
+        if (cur == null) return null;
+        IrValue* combined = self.emitBinaryOp(base, tgtTy, cur, rhs, e->loc);
+        if (combined == null) return null;
+        self.builder.store(combined, slot);
+        return combined;
+    }
+
+    IrValue* lowerCall(Expr* e)
+    {
+        if (e->a == null || e->a->kind != ExprKind::Name)
+        {
+            self.error(e->loc, "E0500", "backend: only direct names are callable for now");
+            return null;
+        }
+        // resolve: user decl in this unit, or engine extern
+        usize di = self.findFnDecl(e->a->name);
+        IrFunc* callee = null;
+        if (di != ~(usize)0) callee = self.shellOf(di);
+        usize na = e->list == null ? 0 : e->list->len;
+        IrValue** args = (IrValue**)alloc<IrValue*>((usize)(na == 0 ? 1 : na));
+        usize k = 0;
+        while (k < na)
+        {
+            Expr* a = (Expr*)e->list->data[k];
+            IrValue* v = self.lowerExpr(a);
+            if (v == null) { return null; }
+            args[k] = v;
+            k = k + 1;
+        }
+        if (callee == null)
+        {
+            // engine native: declare extern on demand
+            callee = self.externShellFor(e, args, (u32)na);
+            if (callee == null) return null;
+        }
+        IrInst* call = self.builder.call(&callee->base, args, (u32)na);
+        return &call->base;
+    }
+
+    IrFunc* externShellFor(Expr* call, IrValue** args, u32 na)
+    {
+        IrType** pt = (IrType**)alloc<IrType*>((usize)na);
+        for (u32 k = 0; k < na; k++) pt[k] = args[k]->type;
+        // engine fns return i64 by convention in the MVP (engine owns the ABI)
+        IrType* retT = self.ctx->tyInt(64);
+        IrFunc* f = self.ctx->createFunc(call->a->name, retT, pt, na);
+        if (f == null) return null;
+        f->isExtern = true;
+        f->externLib = "c";
+        f->externSym = call->a->name;
+        IrBlock* entry = self.ctx->createBlock("entry");
+        f->addBlock(entry);
+        self.out->addFunc(f);
+        return f;
+    }
+
+    IrValue* lowerCast(Expr* e)
+    {
+        IrValue* v = self.lowerExpr(e->a);
+        if (v == null) return null;
+        // sema stored the resolved target type in e->rtype (cast goes through it)
+        RType* dstAnn = e->rtype != null ? e->rtype : (e->a != null ? e->a->rtype : null);
+        if (dstAnn == null)
+        {
+            self.error(e->loc, "E0500", "backend: cast with no resolvable target type");
+            return null;
+        }
+        return self.castTo(v, e->a->rtype, dstAnn, e->loc);
+    }
+
+    IrValue* castTo(IrValue* v, RType* srcTy, RType* dstTy, Loc loc)
+    {
+        if (v == null) return null;
+        IrType* dst = muType(self.ctx, dstTy);
+        IrType* src = v->type;
+        if (dst == null || src == null) return null;
+        // int <-> int
+        bool srcInt = srcTy != null && (srcTy->kind == RtKind::RtInt || srcTy->kind == RtKind::RtUInt || srcTy->kind == RtKind::RtBool || srcTy->kind == RtKind::RtChar);
+        bool dstInt = dstTy->kind == RtKind::RtInt || dstTy->kind == RtKind::RtUInt || dstTy->kind == RtKind::RtBool;
+        if (srcInt && dstInt)
+        {
+            if (dst->width == src->width) return &((IrInst*)self.builder.bitcast(v, dst))->base;
+            if (dst->width < src->width) return &((IrInst*)self.builder.trunc(v, dst))->base;
+            bool srcSigned = srcTy != null && srcTy->kind == RtKind::RtInt;
+            return srcSigned ? &((IrInst*)self.builder.sext(v, dst))->base : &((IrInst*)self.builder.zext(v, dst))->base;
+        }
+        if (srcInt && dstTy->kind == RtKind::RtFloat)
+        {
+            bool srcSigned = srcTy != null && srcTy->kind == RtKind::RtInt;
+            return srcSigned ? &((IrInst*)self.builder.siToFp(v, dst))->base : &((IrInst*)self.builder.uiToFp(v, dst))->base;
+        }
+        if (srcTy != null && srcTy->kind == RtKind::RtFloat && dstInt)
+        {
+            bool dstSigned = dstTy->kind == RtKind::RtInt;
+            return dstSigned ? &((IrInst*)self.builder.fpToSi(v, dst))->base : &((IrInst*)self.builder.fpToUi(v, dst))->base;
+        }
+        if (srcTy != null && srcTy->kind == RtKind::RtFloat && dstTy->kind == RtKind::RtFloat)
+        {
+            if (src->width == dst->width) return v;
+            return src->width < dst->width ? &((IrInst*)self.builder.fpExt(v, dst))->base
+                                          : &((IrInst*)self.builder.fpTrunc(v, dst))->base;
+        }
+        self.error(loc, "E0500", "backend: cast not supported in this MVP");
+        return null;
+    }
+}

@@ -1,0 +1,116 @@
+#[[no_drop_all]]
+// Declaration shells: one IrFunc shell per Mu function, matching its signature,
+// with the args hand-rolled (there is no createArg helper in wallvm).
+import muvm::irtypes { IrContext, IrModule, IrFunc, IrBlock, IrValue, IrType, IrValueKind };
+import muvm::irBuilder { IrBuilder };
+import std::mman { alloc };
+
+use backend::irtype { muType, resolveAnnType };
+use backend::base { Backend, FuncSym };
+use ast::ast {
+    Loc, Decl, DeclKind, Param,
+    PtrList, newList, listPush,
+    RtKind, RType
+};
+
+pub extend Backend
+{
+    // pass 1: create one shell per DcFn. Functions without annotations or
+    // with non-scalar anns are still declared (params default to i32) —
+    // the scalar MVP keeps going for the rest of the unit.
+    void buildShells()
+    {
+        self.funcSyms = newList(self.arena);
+        usize i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d->kind == DeclKind::DcFn) self.buildShell(d, i);
+            i = i + 1;
+        }
+    }
+
+    void buildShell(Decl* d, usize declIndex)
+    {
+        usize n = d->params == null ? 0 : d->params->len;
+        IrType** pt = (IrType**)self.arena->alloc((usize)n * @sizeof(IrType*), 8);
+        usize j = 0;
+        while (j < n)
+        {
+            Param* p = (Param*)d->params->data[j];
+            RType* rt = resolveAnnType(p->type, self.arena);
+            pt[j] = rt != null ? muType(self.ctx, rt) : self.ctx->tyInt(32);
+            j = j + 1;
+        }
+        RType* ann = resolveAnnType(d->ret, self.arena);
+        IrType* retT = ann != null && ann->kind != RtKind::RtVoid ? muType(self.ctx, ann) : self.ctx->tyVoid();
+        bool isExtern = d->isExtern || d->body == null;
+        IrFunc* f = self.ctx->createFunc(d->name, retT, pt, (u32)n);
+        if (f == null)
+        {
+            self.error(d->loc, "E0501", "backend: could not create function");
+            return;
+        }
+        f->isExtern = isExtern;
+        if (isExtern)
+        {
+            f->externLib = "c";
+            f->externSym = d->name;
+        }
+        // hand-roll arg values; the func type still points at pt (copied in tyFunc)
+        j = 0;
+        while (j < n)
+        {
+            Param* p = (Param*)d->params->data[j];
+            RType* rt = resolveAnnType(p->type, self.arena);
+            IrType* at = rt != null ? muType(self.ctx, rt) : self.ctx->tyInt(32);
+            IrValue* a = alloc<IrValue>(1);
+            *a = IrValue { IrValueKind::Arg, at, self.ctx->nextValueId(), 0, str::empty(), null, 0, 0 };
+            f->addArg(a);
+            j = j + 1;
+        }
+        IrBlock* entry = self.ctx->createBlock("entry");
+        f->addBlock(entry);
+        if (isExtern)
+        {
+            // extern fns are never compiled through; terminate with a noret
+            // so the block isn't malformed for any tool that walks it
+            IrBuilder b = IrBuilder::new(self.ctx);
+            b.pos(entry, null);
+            b.noret();
+        }
+        self.out->addFunc(f);
+        FuncSym* sym = (FuncSym*)self.arena->alloc(@sizeof(FuncSym), 8);
+        sym->declIndex = declIndex;
+        sym->func = f;
+        listPush(self.funcSyms, (rawptr)sym);
+        if (isExtern) return; // no body to lower
+    }
+
+    // resolve a direct call target by decl index into the shell table
+    IrFunc* shellOf(usize declIndex)
+    {
+        if (self.funcSyms == null) return null;
+        usize i = 0;
+        while (i < self.funcSyms->len)
+        {
+            FuncSym* s = (FuncSym*)self.funcSyms->data[i];
+            if (s->declIndex == declIndex) return s->func;
+            i = i + 1;
+        }
+        return null;
+    }
+
+    // find a DcFn by name among all decls; returns its decl index or ~0
+    usize findFnDecl(str name)
+    {
+        usize i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d->kind == DeclKind::DcFn && d->name.equals(name)) return i;
+            i = i + 1;
+        }
+        return ~(usize)0;
+    }
+}

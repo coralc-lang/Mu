@@ -1,0 +1,132 @@
+#[[no_drop_all]]
+import muvm::irtypes { IrContext, IrModule, IrFunc, IrBlock, IrInst, IrValue };
+import muvm::irBuilder { IrBuilder };
+
+use core::arena { Arena };
+use diag::diag { Diags };
+use ast::ast {
+    Loc, Op, Expr, ExprKind, Stmt,
+    StmtKind, Prong, Pattern, PatternKind,
+    Decl, DeclKind, PtrList, newList,
+    listPush, RtKind, RType
+};
+
+pub struct Binding
+{
+    str name;
+    IrValue* slot;   // alloca into which the value is stored
+    RType* ty;       // resolved type of the binding
+    bool isLet;
+    Binding* next;
+}
+
+// one table: decl index -> built IrFunc (for direct calls)
+pub struct FuncSym
+{
+    usize declIndex;
+    IrFunc* func;
+}
+
+// loop context chained through nested loops; break targets the loop block to
+// jump to on break, continueTarget to jump on continue (skips or runs inc first)
+pub struct LoopCtx
+{
+    IrBlock* breakTarget;
+    IrBlock* continueTarget;
+    LoopCtx* next;
+}
+
+pub struct Backend
+{
+    Arena* arena;
+    Diags* diags;
+    IrContext* ctx;    // inter-function context (module lifetime)
+    IrModule* out;     // inter-function module
+    PtrList* decls;    // Decl* — the whole unit, kept for call resolution
+    PtrList* funcSyms; // FuncSym* — index into decls
+    IrFunc* func;      // function currently being lowered (null otherwise)
+    IrBlock* curBlock; // block receiving new instructions
+    IrBuilder builder;
+    Binding* bindings; // binding stack — inner scope shadows outer
+    LoopCtx* loops;    // break/continue targets for the innermost loops
+
+    void error(Loc loc, str code, str msg)
+    {
+        self.diags->error(loc.line, loc.col, 1, code, msg);
+    }
+
+    bool hasErrors()
+    {
+        return self.diags->errors > 0;
+    }
+
+    void pushBinding(str name, IrValue* slot, RType* ty, bool isLet)
+    {
+        Binding* b = (Binding*)self.arena->alloc(@sizeof(Binding), 8);
+        b->name = name;
+        b->slot = slot;
+        b->ty = ty;
+        b->isLet = isLet;
+        b->next = self.bindings;
+        self.bindings = b;
+    }
+
+    IrValue* findBinding(str name)
+    {
+        Binding* b = self.bindings;
+        while (b != null)
+        {
+            if (b->name.equals(name)) return b->slot;
+            b = b->next;
+        }
+        return null;
+    }
+
+    RType* bindingTy(str name)
+    {
+        Binding* b = self.bindings;
+        while (b != null)
+        {
+            if (b->name.equals(name)) return b->ty;
+            b = b->next;
+        }
+        return null;
+    }
+
+    void discardBindings()
+    {
+        self.bindings = null;
+    }
+
+    // decode a source string literal ("...") into its bytes
+    // only the escapes supported by the lexer's scanString are handled: \\, \", \n, \t, \r
+    void cookString(str raw, u8* out, usize* outLen)
+    {
+        usize i = 1; // skip leading quote
+        usize n = 0;
+        while (i < raw.len - 1)
+        {
+            u8 c = raw.ptr[i]; i++;
+            if (c == '\\' && i < raw.len - 1)
+            {
+                u8 esc = raw.ptr[i]; i++;
+                switch (esc)
+                {
+                    'n' => { out[n] = 0x0A; n++; },
+                    't' => { out[n] = 0x09; n++; },
+                    'r' => { out[n] = 0x0D; n++; },
+                    '\\' => { out[n] = 0x5C; n++; },
+                    '"' => { out[n] = 0x22; n++; },
+                    '0' => { out[n] = 0x00; n++; },
+                    else => { out[n] = esc; n++; }
+                }
+            }
+            else
+            {
+                out[n] = c;
+                n++;
+            }
+        }
+        *outLen = n;
+    }
+}

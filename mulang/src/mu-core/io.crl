@@ -1,0 +1,38 @@
+#[[no_drop_all]]
+import std::mman { alloc };
+import std { fios::{fileReadAll, fileOpen, fileWrite, fileClose, FileHandle}, fs::{IoError}, cmd::commandLine };
+
+pub Result<str, str> writeString(str path, str data)
+{
+    Result<FileHandle, IoError> fw = fileOpen(path, "w");
+    if (fw.isErr()) return Result<str, str>::Err { .error = "cannot open file for writing" };
+    FileHandle fh = fw.unwrap();
+    if (fileWrite(fh, data).isErr()) { fileClose(fh); return Result<str, str>::Err { .error = "cannot write file" }; }
+    fileClose(fh);
+    return Result<str, str>::Ok { .value = "" };
+}
+
+pub Result<str, str> readFile(str path)
+{
+    String out = String::new();
+    if (!fileReadAll(path, &out).unwrapOr(false))
+    {
+        out.free();
+        return Result<str, str>::Err { .error = "cannot open file" };
+    }
+    return Result<str, str>::Ok { .value = out.asView() };
+}
+
+Option<u8*> sliceCStr(str s)
+{
+    u8* p = alloc<u8>(s.len + 1);
+    if (p == null) return Option<u8*>::None;
+    usize i = 0;
+    while (i < s.len)
+    {
+        p[i] = s.ptr[i];
+        i++;
+    }
+    p[s.len] = 0;
+    return Option<u8*>::Some { .value = p };
+}

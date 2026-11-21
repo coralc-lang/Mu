@@ -1,0 +1,122 @@
+// ---- module ----
+
+module "tests/pass/p17_strings_positive.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs12: "x";
+
+string @.Lcs25: "y";
+
+string @.Lcs35: "!";
+
+string @.Lcs65: "cmp";
+
+string @.Lcs90: "eq";
+
+// ---- funcs ----
+
+func @strings(%2: struct @anon.1) {
+entry:
+    %4 = alloca struct @anon.1
+    store struct @anon.1 %2, %4
+    %6 = alloca struct @anon.1
+    %7 = load struct @anon.1 %4
+    %8 = load struct @anon.1 %4
+    %9 = add struct @anon.1 %7, %8
+    store struct @anon.1 %9, %6
+    %11 = alloca struct @anon.1
+    %14 = gep @.Lcs12, 0
+    %15 = alloca struct @anon.1
+    %16 = gep %15, 0
+    store ptr i8 %14, %16
+    %20 = gep %15, 1
+    store i64 1, %20
+    %22 = load struct @anon.1 %15
+    store struct @anon.1 %22, %11
+    %24 = load struct @anon.1 %11
+    %26 = gep @.Lcs25, 0
+    %27 = alloca struct @anon.1
+    %28 = gep %27, 0
+    store ptr i8 %26, %28
+    %30 = gep %27, 1
+    store i64 1, %30
+    %32 = load struct @anon.1 %27
+    %33 = add struct @anon.1 %24, %32
+    store struct @anon.1 %33, %11
+    %36 = gep @.Lcs35, 0
+    %37 = alloca struct @anon.1
+    %38 = gep %37, 0
+    store ptr i8 %36, %38
+    %40 = gep %37, 1
+    store i64 1, %40
+    %42 = load struct @anon.1 %37
+    %43 = load struct @anon.1 %11
+    %44 = add struct @anon.1 %43, %42
+    store struct @anon.1 %44, %11
+    %46 = load struct @anon.1 %4
+    %47 = load struct @anon.1 %11
+    %48 = icmp slt struct @anon.1 %46, %47
+    %49 = load struct @anon.1 %4
+    %50 = load struct @anon.1 %11
+    %51 = icmp sle struct @anon.1 %49, %50
+    %52 = or i1 %48, %51
+    %53 = load struct @anon.1 %4
+    %54 = load struct @anon.1 %11
+    %55 = icmp sgt struct @anon.1 %53, %54
+    %56 = or i1 %52, %55
+    %57 = load struct @anon.1 %4
+    %58 = load struct @anon.1 %11
+    %59 = icmp sge struct @anon.1 %57, %58
+    %60 = or i1 %56, %59
+    cond_br %60, then, else
+
+else:
+    br merge
+
+then:
+    %66 = gep @.Lcs65, 0
+    %67 = alloca struct @anon.1
+    %68 = gep %67, 0
+    store ptr i8 %66, %68
+    %71 = gep %67, 1
+    store i64 3, %71
+    %73 = load struct @anon.1 %67
+    %76 = call i64 @print(struct @anon.1 %73)
+    br merge
+
+merge:
+    %79 = load struct @anon.1 %4
+    %80 = load struct @anon.1 %11
+    %81 = icmp eq struct @anon.1 %79, %80
+    %82 = load struct @anon.1 %4
+    %83 = load struct @anon.1 %11
+    %84 = icmp ne struct @anon.1 %82, %83
+    %85 = and i1 %81, %84
+    cond_br %85, then.1, else.1
+
+else.1:
+    br merge.1
+
+then.1:
+    %91 = gep @.Lcs90, 0
+    %92 = alloca struct @anon.1
+    %93 = gep %92, 0
+    store ptr i8 %91, %93
+    %96 = gep %92, 1
+    store i64 2, %96
+    %98 = load struct @anon.1 %92
+    %101 = call i64 @print(struct @anon.1 %98)
+    br merge.1
+
+merge.1:
+    ret
+}
+
+func @print() i64 extern "c" "print";
+
+func @print() i64 extern "c" "print";

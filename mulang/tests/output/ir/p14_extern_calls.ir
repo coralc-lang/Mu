@@ -1,0 +1,43 @@
+// ---- module ----
+
+module "tests/pass/p14_extern_calls.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs16: "done";
+
+string @.Lcs28: "offline";
+
+// ---- funcs ----
+
+func @log_error(%2: struct @anon.1) extern "c" "log_error";
+
+func @set_score(%6: i32, %7: struct @anon.1) extern "c" "set_score";
+
+func @run(%11: i32) {
+entry:
+    %13 = alloca i32
+    store i32 %11, %13
+    %15 = load i32 %13
+    %18 = gep @.Lcs16, 0
+    %19 = alloca struct @anon.1
+    %20 = gep %19, 0
+    store ptr i8 %18, %20
+    %24 = gep %19, 1
+    store i64 4, %24
+    %26 = load struct @anon.1 %19
+    call void @set_score(i32 %15, struct @anon.1 %26)
+    %29 = gep @.Lcs28, 0
+    %30 = alloca struct @anon.1
+    %31 = gep %30, 0
+    store ptr i8 %29, %31
+    %34 = gep %30, 1
+    store i64 7, %34
+    %36 = load struct @anon.1 %30
+    call void @log_error(struct @anon.1 %36)
+    ret
+}

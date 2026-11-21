@@ -1,0 +1,53 @@
+schema = 1;
+strict = true;
+
+build "muc" {
+    root       = "src/";
+    entry      = "mu-frontend/muc.crl";
+    target     = "x86_64";
+    opt        = "debug";
+    output     = "build/muc";
+    module_map = ".coral/modules.map";
+    cache_dir  = ".coral/cache";
+
+    flags = ["--strict", "-w"];
+
+    modules = [
+        "mu-core",
+        "mu-common",
+        "mu-diagnostics",
+        "mu-lexer",
+        "mu-ast",
+        "mu-parser",
+        "mu-frontend",
+        "mu-sema",
+        "mu-json",
+        "mu-backend",
+    ];
+}
+
+alias core   = "mu-core";
+alias common = "mu-common";
+alias diag   = "mu-diagnostics";
+alias lexer  = "mu-lexer";
+alias ast    = "mu-ast";
+alias parser = "mu-parser";
+alias sema   = "mu-sema";
+alias backend = "mu-backend";
+alias json   = "mu-json";
+alias buf    = "mu-json";
+alias lsp    = "mu-json";
+alias frontend = "mu-frontend";
+
+task "run" {
+    after = ["build"];
+    exec  = "build/muc";
+}
+
+task "test" {
+    exec = "build/muc --emit-ir /home/cerie/Projects/mulang/tests/pass/p12_control_flow_scalars.mu -o generics.mull";
+}
+
+task "add" {
+    exec = "git add .";
+}

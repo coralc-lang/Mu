@@ -1,0 +1,20 @@
+// ---- module ----
+
+module "tests/pass/p11_widening_literals.mu"
+
+// ---- funcs ----
+
+func @widening() {
+entry:
+    %3 = alloca i64
+    store i32 1000000, %3
+    %6 = alloca i64
+    store i32 255, %6
+    %9 = alloca i32
+    store i32 42, %9
+    %12 = alloca i8
+    store i8 5, %12
+    %15 = alloca i64
+    store i8 5, %15
+    ret
+}

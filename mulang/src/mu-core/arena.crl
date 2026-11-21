@@ -1,0 +1,81 @@
+#[[no_drop_all]]
+// Compiler arena: a chunked bump allocator over std::mman's default allocator.
+//
+// The block used to be a single ArenaAllocator buffer grown with realloc;
+// realloc may move the buffer, which dangles every pointer the parser and
+// checker already handed out (AST nodes, symbols, PtrList headers). Blocks
+// are therefore never moved: growth allocates a fresh block and links it on.
+//
+//   std/lib.crl → pub mod mman = use memory::mman
+
+import std::mman { defaultAllocator, ensureDefaultAllocator };
+
+struct ArenaBlock
+{
+    ArenaBlock* next;
+    usize cap;
+    usize used;
+}
+
+pub struct Arena
+{
+    ArenaBlock* first;
+    ArenaBlock* cur;
+    usize chunk;
+
+    void init(usize size)
+    {
+        ensureDefaultAllocator();
+        self.first = null;
+        self.cur = null;
+        self.chunk = size;
+        if (size == 0) self.chunk = 65536;
+    }
+
+    rawptr alloc(usize size, usize align)
+    {
+        (void)align; // blocks hand out 8-byte-aligned words; every call site passes 8
+        usize need = (size + 7) & ~(usize)7;
+        if (self.cur != null && self.cur->used + need <= self.cur->cap)
+        {
+            u8* base = (u8*)self.cur + @sizeof(ArenaBlock);
+            rawptr p = (rawptr)(base + self.cur->used);
+            self.cur->used = self.cur->used + need;
+            return p;
+        }
+        
+        if (defaultAllocator == null) return null;
+        
+        usize cap = self.chunk;
+        if (cap < need) cap = need;
+        
+        rawptr mem = defaultAllocator->alloc(defaultAllocator->ctx, @sizeof(ArenaBlock) + cap);
+        if (mem == null) return null;
+        
+        ArenaBlock* b = (ArenaBlock*)mem;
+        b->next = null;
+        b->cap = cap;
+        b->used = 0;
+        
+        if (self.first == null) self.first = b;
+        else self.cur->next = b;
+        
+        self.cur = b;
+        rawptr p = (rawptr)((u8*)b + @sizeof(ArenaBlock));
+        b->used = need;
+        return p;
+    }
+
+    void freeAll()
+    {
+        ArenaBlock* b = self.first;
+        while (b != null)
+        {
+            ArenaBlock* next = b->next;
+            if (defaultAllocator != null) defaultAllocator->free(defaultAllocator->ctx, (rawptr)b);
+            b = next;
+        }
+        self.first = null;
+        self.cur = null;
+    }
+}

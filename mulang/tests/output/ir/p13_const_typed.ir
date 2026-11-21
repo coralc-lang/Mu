@@ -1,0 +1,10 @@
+// ---- module ----
+
+module "tests/pass/p13_const_typed.mu"
+
+// ---- funcs ----
+
+func @done() {
+entry:
+    ret
+}

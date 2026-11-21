@@ -1,0 +1,25 @@
+// ---- module ----
+
+module "tests/pass/return_strng_literal.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs3: "abc";
+
+// ---- funcs ----
+
+func @f() struct @anon.1 {
+entry:
+    %5 = gep @.Lcs3, 0
+    %6 = alloca struct @anon.1
+    %7 = gep %6, 0
+    store ptr i8 %5, %7
+    %11 = gep %6, 1
+    store i64 3, %11
+    %13 = load struct @anon.1 %6
+    ret struct @anon.1 %13
+}

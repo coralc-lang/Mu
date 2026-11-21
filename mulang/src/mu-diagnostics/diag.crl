@@ -1,0 +1,296 @@
+#[[no_drop_all]]
+usize width(usize n)
+{
+    usize w = 1;
+    while (n >= 10)
+    {
+        n /= 10;
+        w++;
+    }
+    return w;
+}
+
+// display columns of text[0, byteEnd): one utf-8 sequence counts as one
+// column, a tab advances to the next multiple of 4
+usize dispCols(str text, usize byteEnd)
+{
+    if (byteEnd > text.len) byteEnd = text.len;
+    usize i = 0;
+    usize col = 0;
+    while (i < byteEnd)
+    {
+        u8 b = text.ptr[i];
+        if (b == (u8)'\t')
+        {
+            col += 4 - (col % 4);
+            i += 1;
+            continue;
+        }
+        if (b >= (u8)0x80 && b <= (u8)0xBF)
+        {
+            i += 1;
+            continue;
+        }
+        col += 1;
+        i += 1;
+    }
+    return col;
+}
+
+// `NN | source` with tabs expanded so the caret below lines up
+void printLine(usize lineNo, str text)
+{
+    print("{} | ", lineNo);
+    usize i = 0;
+    usize run = 0;
+    usize col = 0;
+    while (i < text.len)
+    {
+        if (text.ptr[i] == (u8)'\t')
+        {   
+            if (i > run) print("{}", text.slice(run, i));
+            usize tab = 4 - (col % 4);
+            print("{}", _spaces((u64)tab));
+            col += tab;
+            i += 1;
+            run = i;
+            continue;
+        }
+        if (!(text.ptr[i] >= (u8)0x80 && text.ptr[i] <= (u8)0xBF)) col += 1;
+        i += 1;
+    }
+    if (text.len > run) print("{}", text.slice(run, text.len));
+    print("\n");
+}
+
+// one diagnostic, kept so machine consumers (IDE, engine editor) can read it
+// instead of parsing the caret output
+pub struct DiagRec
+{
+    bool isError;
+    str code;
+    usize line;
+    usize col;
+    usize len;
+    str title;
+    Vec<str> notes;
+}
+
+pub struct Diags
+{
+    str file;
+    str src;
+    usize errors;
+    usize warnings;
+    usize limit;
+    bool limitHit;
+    bool quiet;            // suppress the human caret output (machine modes)
+    Vec<DiagRec> recs;     // structured mirror of everything emitted
+    usize gut;             // line-number width of the last printed snippet
+    bool printed;          // human output already on screen (blank-line control)
+
+    void init(str file, str src)
+    {
+        self.file = file;
+        self.src = src;
+        self.errors = 0;
+        self.warnings = 0;
+        self.limit = 100;
+        self.limitHit = false;
+        self.quiet = false;
+        self.recs = Vec<DiagRec>::new();
+        self.gut = 0;
+        self.printed = false;
+    }
+
+    bool shouldStop()
+    {
+        return self.limitHit;
+    }
+
+    bool ok()
+    {
+        return self.errors == 0;
+    }
+
+    // ---- structured access (for the json / lsp / buf serializers) ----
+
+    usize recCount()
+    {
+        return self.recs.count();
+    }
+
+    DiagRec* recAt(usize i)
+    {
+        return self.recs.atPtr(i);
+    }
+
+    DiagRec* lastRec()
+    {
+        if (self.recs.isEmpty()) return null;
+        return self.recs.atPtr(self.recs.count() - 1);
+    }
+
+    void pushRec(bool isError, str code, usize line, usize col, usize len, str title)
+    {
+        self.recs.push(DiagRec {
+            .isError = isError,
+            .code = code,
+            .line = line,
+            .col = col,
+            .len = len,
+            .title = title,
+            .notes = Vec<str>::new()
+        });
+    }
+
+    // drop everything recorded; keeps counters so a caller can reset cheaply
+    void clearRecs()
+    {
+        usize i = 0;
+        while (i < self.recs.count())
+        {
+            self.recs.atPtr(i)->notes.dispose();
+            i++;
+        }
+        self.recs.dispose();
+        self.recs = Vec<DiagRec>::new();
+    }
+
+    // ---- emission ----
+
+    void error(usize line, usize col, usize len, str code, str title)
+    {
+        if (self.errors >= self.limit)
+        {
+            if (!self.limitHit)
+            {
+                self.limitHit = true;
+                if (!self.quiet)
+                {
+                    if (self.printed) print("\n");
+                    print("error[E0000]: too many errors, aborting after {}\n", self.limit);
+                    self.printed = true;
+                }
+            }
+            return;
+        }
+        self.emit("error", code, line, col, len, title);
+        self.pushRec(true, code, line, col, len, title);
+        self.errors += 1;
+    }
+
+    void warn(usize line, usize col, usize len, str code, str title)
+    {
+        self.emit("warning", code, line, col, len, title);
+        self.pushRec(false, code, line, col, len, title);
+        self.warnings += 1;
+    }
+
+    void why(str msg)
+    {
+        self.note("why", msg);
+    }
+
+    void help(str msg)
+    {
+        self.note("help", msg);
+    }
+
+    void note(str kind, str msg)
+    {
+        DiagRec* r = self.lastRec();
+        if (r != null) r->notes.push(msg);
+        if (self.quiet) return;
+        print("{}= {}: {}\n", _spaces((u64)(self.gut + 1)), kind, msg);
+        self.printed = true;
+    }
+
+    // secondary location: `also at` line + snippet, message inline on the
+    // caret line (there is no header for it to hang off)
+    void also(usize line, usize col, usize len, str msg)
+    {
+        DiagRec* r = self.lastRec();
+        if (r != null) r->notes.push(msg);
+        if (self.quiet) return;
+        usize w = width(line);
+        str text = self.lineOf(line).trimEnd();
+        print("{}also at {}:{}:{}\n", _spaces((u64)(w + 1)), self.file, line, col);
+        printLine(line, text);
+        self.gut = w;
+        self.caret(w, text, col, len, msg);
+        self.printed = true;
+    }
+
+    // error[E0200]: title
+    //    at file:line:col
+    // 33 | source line
+    //    |      ^~~~~
+    //    = why: ...
+    // blank line only between diagnostics
+    void emit(str kind, str code, usize line, usize col, usize len, str title)
+    {
+        if (self.quiet) return;
+        if (self.printed) print("\n");
+        usize w = width(line);
+        print("{}[{}]: {}\n", kind, code, title);
+        print("{}at {}:{}:{}\n", _spaces((u64)(w + 1)), self.file, line, col);
+        str text = self.lineOf(line).trimEnd();
+        printLine(line, text);
+        self.gut = w;
+        self.caret(w, text, col, len, str::empty());
+        self.printed = true;
+    }
+
+    // caret gutter: `spaces(w) + " | "` so `|` sits under the source's `|`
+    // col/len are byte positions; tabs expand to the next multiple of 4 and
+    // utf-8 sequences count as one column; `tail` rides after the carets
+    void caret(usize w, str text, usize col, usize len, str tail)
+    {
+        print("{} | ", _spaces((u64)w));
+        print("{}^", _spaces((u64)dispCols(text, col > 0 ? col - 1 : 0)));
+        // print("^");
+        usize start = col > 0 ? col - 1 : 0;
+        usize tw = dispCols(text, start + len) - dispCols(text, start);
+        if (tw == 0) tw = 1;
+        usize extra = tw - 1;
+        while (extra > 0)
+        {
+            print("~");
+            extra--;
+        }
+        if (tail.len > 0) println(" {}", tail);
+        else print("\n");
+    }
+
+    str lineOf(usize line)
+    {
+        usize i = 0;
+        usize cur = 1;
+        while (i < self.src.len && cur < line)
+        {
+            if (self.src.ptr[i] == (u8)'\n') cur = cur + 1;
+            i++;
+        }
+        usize start = i;
+        while (i < self.src.len && self.src.ptr[i] != (u8)'\n') i = i + 1;
+        return self.src.slice(start, i);
+    }
+
+    // start a fresh human-output block: blank line if something is already
+    // on screen, and any diagnostic printed after this gets one too
+    void gap()
+    {
+        if (self.quiet) return;
+        if (self.printed) print("\n");
+        self.printed = true;
+    }
+
+    void summary()
+    {
+        if (self.quiet) return;
+        if (self.errors == 0 && self.warnings == 0) return;
+        if (self.printed) print("\n");
+        print("  {} error(s), {} warning(s) in {}\n", self.errors, self.warnings, self.file);
+    }
+}

@@ -1,0 +1,19 @@
+// ---- module ----
+
+module "tests/pass/w02_float_width_mix.mu"
+
+// ---- funcs ----
+
+func @fmix(%2: f32, %3: f64) {
+entry:
+    %5 = alloca f32
+    store f32 %2, %5
+    %7 = alloca f64
+    store f64 %3, %7
+    %9 = alloca f64
+    %10 = load f32 %5
+    %11 = load f64 %7
+    %12 = fadd f32 %10, %11
+    store f32 %12, %9
+    ret
+}

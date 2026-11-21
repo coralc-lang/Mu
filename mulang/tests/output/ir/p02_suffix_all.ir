@@ -1,0 +1,38 @@
+// ---- module ----
+
+module "tests/pass/p02_suffix_all.mu"
+
+// ---- funcs ----
+
+func @suffixes() {
+entry:
+    %3 = alloca i8
+    store i8 42, %3
+    %6 = alloca i16
+    store i16 300, %6
+    %9 = alloca i32
+    store i32 42, %9
+    %12 = alloca i64
+    store i64 42, %12
+    %15 = alloca i64
+    store i64 42, %15
+    %17 = alloca i8
+    store i8 -1, %17
+    %20 = alloca i16
+    store i16 500, %20
+    %23 = alloca i32
+    store i32 700, %23
+    %26 = alloca i64
+    store i64 42, %26
+    %28 = alloca i64
+    store i64 42, %28
+    %30 = alloca f32
+    store f32 1.5, %30
+    %33 = alloca f64
+    store f64 1.5, %33
+    %36 = alloca i64
+    store i8 42, %36
+    %38 = alloca i64
+    store i64 42, %38
+    ret
+}

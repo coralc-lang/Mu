@@ -1,0 +1,57 @@
+// ---- module ----
+
+module "tests/pass/p04_scalar_positions.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs24: "ok";
+
+// ---- funcs ----
+
+func @compute(%2: i8, %3: i64, %4: f32) f64 {
+entry:
+    %14 = alloca i8
+    store i8 %2, %14
+    %16 = alloca i64
+    store i64 %3, %16
+    %18 = alloca f32
+    store f32 %4, %18
+    ret f32 1.5
+}
+
+func @classify(%7: i1) struct @anon.1 {
+entry:
+    %22 = alloca i1
+    store i1 %7, %22
+    %26 = gep @.Lcs24, 0
+    %27 = alloca struct @anon.1
+    %28 = gep %27, 0
+    store ptr i8 %26, %28
+    %32 = gep %27, 1
+    store i64 2, %32
+    %34 = load struct @anon.1 %27
+    ret struct @anon.1 %34
+}
+
+func @sibling(%10: struct @anon.1) struct @anon.1 {
+entry:
+    %36 = alloca struct @anon.1
+    store struct @anon.1 %10, %36
+    %38 = load struct @anon.1 %36
+    ret struct @anon.1 %38
+}
+
+func @alias() {
+entry:
+    %40 = alloca f32
+    store f32 3.25, %40
+    %43 = alloca i32
+    store i32 7, %43
+    %46 = alloca i64
+    store i32 1000000, %46
+    ret
+}

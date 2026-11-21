@@ -1,0 +1,107 @@
+// ---- module ----
+
+module "tests/pass/p12_control_flow_scalars.mu"
+
+// ---- types ----
+
+type @anon.1 = struct { f0: ptr i8, f1: i64 };
+
+// ---- strings ----
+
+string @.Lcs76: "ok";
+
+// ---- funcs ----
+
+func @control(%2: i32, %3: i1) {
+entry:
+    %5 = alloca i32
+    store i32 %2, %5
+    %7 = alloca i1
+    store i1 %3, %7
+    %9 = alloca i32
+    store i32 0, %9
+    %12 = alloca i32
+    store i32 0, %12
+    br while_header
+
+while_header:
+    %17 = load i32 %12
+    %18 = load i32 %5
+    %19 = icmp slt i32 %17, %18
+    cond_br %19, while_body, while_exit
+
+while_exit:
+    %27 = load i1 %7
+    cond_br %27, then, else
+
+else:
+    %36 = load i32 %9
+    %38 = add.u i32 %36, 2
+    store i32 %38, %9
+    br merge
+
+then:
+    %32 = load i32 %9
+    %33 = add.u i32 %32, 1
+    store i32 %33, %9
+    br merge
+
+merge:
+    %41 = alloca i32
+    store i32 0, %41
+    br for_header
+
+for_header:
+    %47 = load i32 %41
+    %49 = icmp slt i32 %47, 10
+    cond_br %49, for_body, for_exit
+
+for_exit:
+    %61 = load i32 %12
+    %62 = icmp eq i32 %61, 0
+    %63 = load i1 %7
+    %64 = and i1 %62, %63
+    %65 = load i1 %7
+    %67 = xor i1 %65, true
+    %68 = or i1 %64, %67
+    cond_br %68, then.1, else.1
+
+else.1:
+    br merge.1
+
+then.1:
+    store i32 0, %9
+    br merge.1
+
+merge.1:
+    %77 = gep @.Lcs76, 0
+    %78 = alloca struct @anon.1
+    %79 = gep %78, 0
+    store ptr i8 %77, %79
+    %82 = gep %78, 1
+    store i64 2, %82
+    %84 = load struct @anon.1 %78
+    %87 = call i64 @print(struct @anon.1 %84)
+    ret
+
+for_body:
+    %52 = load i32 %9
+    %53 = load i32 %41
+    %54 = add.u i32 %52, %53
+    store i32 %54, %9
+    br for_inc
+
+for_inc:
+    %57 = load i32 %41
+    %58 = add i32 %57, 1
+    store i32 %58, %41
+    br for_header
+
+while_body:
+    %23 = load i32 %12
+    %24 = add.u i32 %23, 1
+    store i32 %24, %12
+    br while_header
+}
+
+func @print() i64 extern "c" "print";

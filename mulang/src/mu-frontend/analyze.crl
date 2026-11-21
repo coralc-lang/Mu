@@ -1,0 +1,29 @@
+#[[no_drop_all]]
+use core::arena { Arena };
+use common::token { Token, TokenKind, kindName };
+use lexer::lexer { Lexer, newLexer };
+use parser::base { Parser }; // to pull in the extend blocks
+use ast::ast { PtrList };
+use diag::diag { Diags };
+use sema::sema { Checker };
+
+// run the whole front end over one buffer: lex -> parse -> check.
+// the caller owns `d` and reuses it across calls (see the lsp loop).
+pub void analyze(str path, str src, Diags* d)
+{
+    Lexer lx = newLexer(src.ptr, src.len, d);
+    Arena arena;
+    arena.init(65536);
+
+    Parser p;
+    p.init(&lx, d, &arena);
+    PtrList* decls = p.parseFile();
+
+    // a broken AST lies about types — report parse errors and stop
+    if (d->errors == 0)
+    {
+        Checker chk;
+        chk.init(&arena, d, decls);
+        chk.checkAll();
+    }
+}

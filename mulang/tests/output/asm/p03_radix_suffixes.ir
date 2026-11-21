@@ -1,0 +1,21 @@
+module "tests/pass/p03_radix_suffixes.mu"
+
+func @radix() {
+    %3  = alloca i8
+    store i8 -1, %3
+    %6  = alloca i16
+    store i16 4256, %6
+    %9  = alloca i32
+    store i32 10, %9
+    %12 = alloca i32
+    store i32 493, %12
+    %15 = alloca i64
+    store i64 240, %15
+    %18 = alloca i64
+    store i64 171, %18
+    %21 = alloca i16
+    store i16 1000, %21
+    %24 = alloca i32
+    store i32 1000000, %24
+    ret
+}
