@@ -2,6 +2,8 @@
    pointer, not SDL's wrapper, so this module hides the per-platform property
    names and reports the handle type bgfx expects. */
 
+import std::ios { println };
+import core::cchar { cchar };
 use sdl::types { SDL_Window, SDL_PropertiesID };
 use sdl::window {
     SDL_Init, SDL_Quit, SDL_GetError, SDL_CreateWindow, SDL_DestroyWindow,

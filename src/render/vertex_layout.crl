@@ -14,9 +14,11 @@ use bgfx::vertex_layout {
     bgfx_vertex_layout_begin, bgfx_vertex_layout_add, bgfx_vertex_layout_end
 };
 use render::resources { _handleIndex, _makeHandle };
-use render::bgfx { bgfxIsReady };
+use render::bgfx_device { bgfxIsReady };
 use alloc::alloc { gameAllocator };
 import std::allocators { allocator::Allocator };
+import std::ios { println };
+
 
 pub typedef VertexLayoutHandle = u32;
 pub const VertexLayoutHandle INVALID_LAYOUT = 0xFFFFFFFF;
@@ -44,7 +46,7 @@ pub struct VertexLayoutResources
     u32 capacity;
     u32 count;
 
-    static VertexLayoutResources new(VertexLayoutRecord* layouts, u32 capacity)
+    VertexLayoutResources new(VertexLayoutRecord* layouts, u32 capacity)
     {
         VertexLayoutResources res = {
             .layouts = layouts,
@@ -70,8 +72,8 @@ pub struct VertexLayoutResources
 // Default static table for the engine
 pub const u32 DEFAULT_LAYOUT_CAPACITY = 256;
 
-static VertexLayoutResources MuVertexLayouts;
-static bool MuVertexLayoutsReady = false;
+VertexLayoutResources MuVertexLayouts;
+bool MuVertexLayoutsReady = false;
 
 /// Initializes the default vertex-layout table once.
 pub void vertexLayoutInit(u32 capacity)

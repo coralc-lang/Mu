@@ -29,6 +29,8 @@ use render::bgfx {
     bgfxStart, bgfxRenderer, bgfxRendererType, bgfxRendererName,
     bgfxRendererTypeFromName
 };
+use render::bgfx_device { bgfxIsReady };
+use engine::demo { demoStart, demoUpdate, demoShutdown };
 use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
 use scene::scene { Scene, Entity };
 use scene::components { componentsInit };
@@ -37,22 +39,23 @@ use script::loader { ScriptHost, scriptSystem };
 use script::bindings { ScriptBinding, ScriptBindings };
 import std::env { get };
 import std::string { String };
+import std::ios { println };
 
 // Engine singletons: caller-owned backing storage for every subsystem.
 // Capacities are the engine's soft caps for one run; subsystems never
 // allocate beyond them.
 
-static Entity[4096] MuSceneStorage;
-static Scene MuScene;
-static Renderer MuRenderer;
-static Loop MuLoop;
-static BindingEntry[128] MuBindingEntries;
-static BindingTable MuBindings;
-static ScriptHost MuHost;
-static ScriptBinding[64] MuBindingSlots;
-static ScriptBindings MuScripts;
-static BodyRecord[4096] MuPhysicsBodies;
-static PhysicsWorld MuPhysics;
+Entity[4096] MuSceneStorage;
+Scene MuScene;
+Renderer MuRenderer;
+Loop MuLoop;
+BindingEntry[128] MuBindingEntries;
+BindingTable MuBindings;
+ScriptHost MuHost;
+ScriptBinding[64] MuBindingSlots;
+ScriptBindings MuScripts;
+BodyRecord[4096] MuPhysicsBodies;
+PhysicsWorld MuPhysics;
 
 /// Boots the engine and returns a process exit code. GUI runs choose bgfx
 /// first and fall back to the SDL presenter.
@@ -182,13 +185,30 @@ pub i32 main()
         logInfo("renderer: null");
     }
 
+    // First playable scene: cooked lit shader + primitive cube/ground on the
+    // default camera. Only meaningful when a bgfx device is up; the null/SDL
+    // fallback still runs the bare loop.
+    bool demoStarted = false;
+    if (bgfxIsReady())
+    {
+        demoStarted = demoStart(&MuScene, platformWidth(), platformHeight());
+        if (demoStarted) logInfo("demo: lit cube scene started");
+        else logError("demo: scene start failed");
+    }
+
     // Wire the loop: the renderer's draw hook fires per frame (extract
     // rebuilds the draw list inside it), physicsSystem steps the Jolt world,
-    // and scriptSystem ticks the script host.
+    // and scriptSystem ticks the script host. The demo prepares camera +
+    // global uniforms before each extract/draw when it started.
     MuLoop = Loop::new(
         &MuScene, &MuRenderer, (rawptr)&MuPhysics, physicsSystem);
     MuLoop.scriptCtx = (rawptr)&MuHost;
     MuLoop.scriptUpdate = scriptSystem;
+    if (demoStarted)
+    {
+        MuLoop.presentCtx = null;
+        MuLoop.presentUpdate = demoUpdate;
+    }
 
     println("[mu] loop: dt={} hz={}", MuLoop.dt, 60);
     logInfo("engine running");
@@ -204,6 +224,7 @@ pub i32 main()
     stop(&MuPhysics);
     MuHost.free();
     println("[mu] engine: script host released");
+    demoShutdown();
     cameraShutdown();
     vertexLayoutShutdown();
     renderResourcesShutdown();

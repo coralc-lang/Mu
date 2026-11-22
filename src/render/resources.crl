@@ -1,9 +1,10 @@
 /* Render resource manager: explicit mesh, material, texture, shader, and
    program handles with ownership, lifetime tracking, slot reuse, and safe
    bgfx cleanup. */
+import std::ios { println };
 
 use math::math { Vec4 };
-use render::bgfx { bgfxIsReady };
+use render::bgfx_device { bgfxIsReady };
 use bgfx::types {
     bgfx_vertex_buffer_handle_t, bgfx_index_buffer_handle_t,
     bgfx_texture_handle_t, bgfx_shader_handle_t, bgfx_program_handle_t,
@@ -134,7 +135,7 @@ pub struct RenderResources
     u32 programCapacity;
     u32 programCount;
 
-    static RenderResources new(
+    RenderResources new(
         MeshRecord* meshes, u32 meshCapacity,
         MaterialRecord* materials, u32 materialCapacity,
         TextureRecord* textures, u32 textureCapacity,
@@ -643,13 +644,13 @@ const u32 DEFAULT_TEXTURE_CAPACITY = 1024;
 const u32 DEFAULT_SHADER_CAPACITY = 256;
 const u32 DEFAULT_PROGRAM_CAPACITY = 256;
 
-static MeshRecord[1024] MuMeshes;
-static MaterialRecord[1024] MuMaterials;
-static TextureRecord[1024] MuTextures;
-static ShaderRecord[256] MuShaders;
-static ProgramRecord[256] MuPrograms;
-static RenderResources MuDefaultResources;
-static bool MuResourcesReady = false;
+MeshRecord[1024] MuMeshes;
+MaterialRecord[1024] MuMaterials;
+TextureRecord[1024] MuTextures;
+ShaderRecord[256] MuShaders;
+ProgramRecord[256] MuPrograms;
+RenderResources MuDefaultResources;
+bool MuResourcesReady = false;
 
 /// Initializes the default render resources table once.
 pub void renderResourcesInit()

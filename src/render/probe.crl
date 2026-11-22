@@ -44,23 +44,27 @@ use render::camera {
     Camera, cameraInit, cameraInitDefault, cameraShutdown, cameraCreate, cameraDestroy,
     cameraViewMatrix, cameraProjMatrix, cameraApply, cameraResize
 };
+
+import std::ios { println };
 import std::math { F32 };
+
 use std::fios { FileHandle, fileOpen, fileClose, fileRead };
 use std::fs { IoError };
 use std::result { Result };
-use render::bgfx { bgfxStart, bgfxShutdown, bgfxIsReady };
+use render::bgfx { bgfxStart, bgfxShutdown };
+use render::bgfx_device { bgfxIsReady };
 
-static MeshRecord[8] ProbeMeshes;
-static MaterialRecord[8] ProbeMaterials;
-static TextureRecord[8] ProbeTextures;
-static ShaderRecord[8] ProbeShaders;
-static ProgramRecord[8] ProbePrograms;
-static f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
-static u16[3] ProbeMeshIndices;
-static u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
-static u8[4096] ProbeVertBlob;       // cooked lit_cube.vert SPIR-V
-static u8[4096] ProbeFragBlob;       // cooked lit_cube.frag SPIR-V
-static Camera[8] ProbeCameras;
+MeshRecord[8] ProbeMeshes;
+MaterialRecord[8] ProbeMaterials;
+TextureRecord[8] ProbeTextures;
+ShaderRecord[8] ProbeShaders;
+ProgramRecord[8] ProbePrograms;
+f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
+u16[3] ProbeMeshIndices;
+u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
+u8[4096] ProbeVertBlob;       // cooked lit_cube.vert SPIR-V
+u8[4096] ProbeFragBlob;       // cooked lit_cube.frag SPIR-V
+Camera[8] ProbeCameras;
 
 pub bool runRenderResourceProbe()
 {
@@ -411,8 +415,8 @@ pub bool runRenderResourceProbe()
     // Cooked shader binaries (GLSL -> shaderc SPIR-V -> bgfx CSO): load from the
     // file and register through the real path. bgfx validates binary content;
     // a valid handle means the cooked blob was accepted.
-    static u8[4096] ProbeVertBlob;
-    static u8[4096] ProbeFragBlob;
+    u8[4096] ProbeVertBlob;
+    u8[4096] ProbeFragBlob;
     Result<FileHandle, IoError> vOpen = fileOpen("assets/shaders/lighting/lit_cube.vert.sc", "rb");
     if (vOpen.isErr())
     {

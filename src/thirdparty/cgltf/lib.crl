@@ -7,6 +7,7 @@
 // - options may be null (cgltf fills defaults); navigation of cgltf_data
 // (meshes/accessors/views) is added here when the asset layer (M5) lands.
 
+import core::cchar { cchar };
 pub const i32 CGLTF_RESULT_SUCCESS = 0;
 
 // options: null for defaults. out_data receives an owned handle. M5's

@@ -15,6 +15,7 @@
 // include/ktx.h before adding more. numLevels lives in the public
 // struct, not in a function - revisit when the engine reads it.
 
+import core::cchar { cchar };
 pub const i32 KTX_SUCCESS = 0;
 pub const u32 KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT = 0x01;
 

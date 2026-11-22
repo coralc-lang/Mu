@@ -20,7 +20,7 @@ use bgfx::resources {
 use render::resources {
     MeshHandle, MeshRecord, RenderResources, defaultRenderResources
 };
-use render::bgfx { bgfxIsReady };
+use render::bgfx_device { bgfxIsReady };
 use render::vertex_layout {
     VertexLayoutHandle, vertexLayoutIsValid, vertexLayoutGet, vertexLayoutStride
 };

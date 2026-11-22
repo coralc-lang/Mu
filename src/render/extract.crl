@@ -25,7 +25,7 @@ pub struct DrawList
     u32 capacity;
     u32 count;
 
-    static DrawList new(DrawItem* storage, u32 capacity)
+    DrawList new(DrawItem* storage, u32 capacity)
     {
         return DrawList { .items = storage, .capacity = capacity, .count = 0 };
     }
@@ -75,12 +75,14 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
         Transform world;
         if (!scene->worldTransform(id, &world)) continue;
         MeshRenderer* source = (MeshRenderer*)found.unwrap();
-        DrawItem item = DrawItem {
+        
+        DrawItem item = {
             .entity = id,
             .mesh = (MeshHandle)source->mesh,
             .material = (MaterialHandle)source->material,
             .transform = Mat4::trs(world.position, world.rotation, world.scale)
         };
+        
         if (!list->push(item)) break;
     }
     return list->count;

@@ -9,15 +9,15 @@ use platform::window {
     platformWindowBackendName, platformWindowWidth, platformWindowHeight,
     PLATFORM_DEFAULT_WIDTH, PLATFORM_DEFAULT_HEIGHT
 };
-
+import std::ios { println };
 use platform::input { InputState, inputPump };
 
-static bool MuQuitRequested = false;
-static bool MuResizePending = false;
-static i32 MuResizeWidth = 0;
-static i32 MuResizeHeight = 0;
-static PlatformWindow MuWindow;
-static InputState MuInput;
+bool MuQuitRequested = false;
+bool MuResizePending = false;
+i32 MuResizeWidth = 0;
+i32 MuResizeHeight = 0;
+PlatformWindow MuWindow;
+InputState MuInput;
 
 /// Creates the main window. Safe to call twice; returns true when ready.
 pub bool platformInit()

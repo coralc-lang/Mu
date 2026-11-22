@@ -7,6 +7,7 @@
 // Engine-facing simulation code lives in sim.crl, so the binding surface can
 // grow without turning into a monolith.
 
+import core::cchar { cchar };
 use math::math { Vec3, Quat, RVec3 };
 
 pub typedef PhysicsSystem = rawptr;

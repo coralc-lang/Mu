@@ -15,7 +15,7 @@ pub struct ScriptBindings
     u32 capacity;
     u32 count;
 
-    static ScriptBindings new(Scene* scene, ScriptBinding* entries, u32 capacity)
+    ScriptBindings new(Scene* scene, ScriptBinding* entries, u32 capacity)
     {
         return ScriptBindings {
             .scene = scene,

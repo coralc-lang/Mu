@@ -13,6 +13,7 @@
 // LoadEXR covers single-frame RGBA load for now (deprecated upstream but
 // still supported - revisit at M5).
 
+import core::cchar { cchar };
 import platform::libc;
 
 pub const i32 TINYEXR_SUCCESS = 0;

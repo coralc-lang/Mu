@@ -3,6 +3,7 @@
 // stb_vorbis.c with VORBIS__no_error = 0. Implementation TU: stb_vorbis.c
 // compiled directly into libmualibs.a. Handles are opaque (rawptr).
 
+import core::cchar { cchar };
 pub const i32 VORBIS_NO_ERROR = 0;
 
 pub extern i32 stb_vorbis_decode_filename(const cchar* filename, i32* channels, i32* sample_rate, i16** output);

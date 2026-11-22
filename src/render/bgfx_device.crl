@@ -1,0 +1,16 @@
+/* bgfx device readiness seam. The full backend (bgfx.crl) imports resource
+   tables for the draw path; resource/shader/camera modules only need to know
+   whether a device is live. Keeping that bit here avoids an import cycle. */
+bool MuBgfxDeviceReady = false;
+
+/// True once bgfx_init succeeded and until bgfx_shutdown runs.
+pub bool bgfxIsReady()
+{
+    return MuBgfxDeviceReady;
+}
+
+/// Set by the backend on successful init and on shutdown.
+pub void bgfxSetReady(bool ready)
+{
+    MuBgfxDeviceReady = ready;
+}

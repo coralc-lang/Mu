@@ -8,6 +8,7 @@
 // auto-registration (DESIGN §16) and script-side get/set resolve by name;
 // scripts attach to entities through script::ScriptBindings (§4/§5).
 
+import std::ios { println };
 use math::math { Vec3, Quat };
 
 pub typedef EntityId = u32;
@@ -20,7 +21,7 @@ pub struct Transform
     Quat rotation;
     Vec3 scale;
 
-    static Transform zero()
+    Transform zero()
     {
         return Transform {
             .position = Vec3::zero(),
@@ -45,7 +46,7 @@ pub struct Scene
     u32 capacity;
     u32 count;           // bump cursor: ids 0..count-1 have been created
 
-    static Scene new(Entity* storage, u32 capacity)
+    Scene new(Entity* storage, u32 capacity)
     {
         println("[mu] scene: created capacity={}", capacity);
         return Scene { .entities = storage, .capacity = capacity, .count = 0 };
@@ -99,6 +100,15 @@ pub struct Scene
         e->local = Transform::zero();
         e->world = Transform::zero();
         return Option<EntityId>::Some { .value = id };
+    }
+
+    /// Replaces an entity's local transform; false for dead or invalid ids.
+    bool setLocal(EntityId id, Transform transform)
+    {
+        if (id >= self.count) return false;
+        if (!self.entities[id].alive) return false;
+        self.entities[id].local = transform;
+        return true;
     }
 
     // Mark dead and detach children (they become roots). Ids are not recycled.
@@ -178,7 +188,7 @@ pub struct ComponentStore
     u32 capacity;
     u32 used;
 
-    static ComponentStore new(rawptr data, u8* present, u32 capacity, u32 stride)
+    ComponentStore new(rawptr data, u8* present, u32 capacity, u32 stride)
     {
         var store = ComponentStore {
             .data = data, .present = present, .stride = stride,
@@ -249,7 +259,7 @@ pub struct ComponentRegistry
     u32 capacity;
     u32 count;
 
-    static ComponentRegistry new(ComponentType* types, u32 capacity)
+    ComponentRegistry new(ComponentType* types, u32 capacity)
     {
         println("[mu] scene: component registry capacity={}", capacity);
         return ComponentRegistry { .types = types, .capacity = capacity, .count = 0 };
@@ -297,7 +307,7 @@ pub struct ComponentRegistry
     }
 }
 
-static bool _nameEq(str a, str b)
+bool _nameEq(str a, str b)
 {
     if (a.len != b.len) return false;
     for (usize i = 0; i < a.len; i++)

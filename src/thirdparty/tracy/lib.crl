@@ -14,6 +14,7 @@
 // zone_end must receive; zones nest per-thread like Tracy's C macros.
 // Callstack variants and dynamic source locations stay unported for now.
 
+import core::cchar { cchar };
 pub extern rawptr ___tracy_emit_zone_begin(rawptr srcloc, i32 active);
 pub extern void ___tracy_emit_zone_end(rawptr ctx);
 pub extern void ___tracy_emit_frame_mark(cchar* name);

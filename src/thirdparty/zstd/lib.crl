@@ -10,6 +10,7 @@
 // Streaming (ZSTD_CCtx / ZSTD_DStream) is deferred until a call site needs
 // it; one-shots cover saves and whole-buffer pack entries.
 
+import core::cchar { cchar };
 pub extern usize ZSTD_compress(rawptr dst, usize dstCapacity, const rawptr src, usize srcSize, i32 compressionLevel);
 pub extern usize ZSTD_decompress(rawptr dst, usize dstCapacity, const rawptr src, usize compressedSize);
 pub extern usize ZSTD_compressBound(usize srcSize);

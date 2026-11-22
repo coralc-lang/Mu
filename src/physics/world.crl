@@ -1,7 +1,9 @@
 /* Jolt-backed physics world. Jolt owns the simulation state; after every
    fixed step we copy root-body transforms back into the scene so the normal
    transform pass can handle children. The raw JoltC surface stays in
-   thirdparty/jolt; this file is the engine-facing wrapper. */
+   thirdparty/jolt; this file is the engine-facing wrapper.
+*/
+import std::ios { println };
 
 use math::math { Vec3, Quat, RVec3 };
 use physics::layers {

@@ -1,3 +1,5 @@
+import std::ios { println };
+
 use scene::scene { ComponentRegistry, ComponentStore, ComponentType };
 use math::math { Vec3 };
 
@@ -56,28 +58,28 @@ pub struct Character
 
 const u32 COMPONENT_CAPACITY = 4096;
 
-static Camera[4096] MuCameras;
-static u8[4096] MuCameraPresent;
-static MeshRenderer[4096] MuMeshes;
-static u8[4096] MuMeshPresent;
-static Light[4096] MuLights;
-static u8[4096] MuLightPresent;
-static RigidBody[4096] MuBodies;
-static u8[4096] MuBodyPresent;
-static Collider[4096] MuColliders;
-static u8[4096] MuColliderPresent;
-static Character[4096] MuCharacters;
-static u8[4096] MuCharacterPresent;
+Camera[4096] MuCameras;
+u8[4096] MuCameraPresent;
+MeshRenderer[4096] MuMeshes;
+u8[4096] MuMeshPresent;
+Light[4096] MuLights;
+u8[4096] MuLightPresent;
+RigidBody[4096] MuBodies;
+u8[4096] MuBodyPresent;
+Collider[4096] MuColliders;
+u8[4096] MuColliderPresent;
+Character[4096] MuCharacters;
+u8[4096] MuCharacterPresent;
 
-static ComponentType[16] MuComponentTypes;
-static ComponentRegistry MuRegistry;
-static ComponentStore MuCameraStore;
-static ComponentStore MuMeshStore;
-static ComponentStore MuLightStore;
-static ComponentStore MuBodyStore;
-static ComponentStore MuColliderStore;
-static ComponentStore MuCharacterStore;
-static bool MuComponentsReady = false;
+ComponentType[16] MuComponentTypes;
+ComponentRegistry MuRegistry;
+ComponentStore MuCameraStore;
+ComponentStore MuMeshStore;
+ComponentStore MuLightStore;
+ComponentStore MuBodyStore;
+ComponentStore MuColliderStore;
+ComponentStore MuCharacterStore;
+bool MuComponentsReady = false;
 
 bool _addComponent(ComponentRegistry* registry, str name, ComponentStore* store)
 {

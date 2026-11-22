@@ -1,6 +1,7 @@
 // stb_image: decode (M5 asset load). ABI: stbi_uc = u8, int = i32,
 // pointers = rawptr on the Coral side.
 
+import core::cchar { cchar };
 pub extern rawptr stbi_load(const cchar* filename, i32* x, i32* y, i32* comp, i32 desired_channels);
 pub extern rawptr stbi_load_from_memory(const rawptr buffer, i32 len, i32* x, i32* y, i32* comp, i32 desired_channels);
 pub extern void stbi_image_free(rawptr retval_from_stbi_load);

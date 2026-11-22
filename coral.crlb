@@ -15,7 +15,7 @@ build "MuEngine" {
     module_map = ".coral/modules.map";
     cache_dir  = ".coral/cache";
 
-    flags = ["--strict", "--warn-unused"];
+    flags = ["--strict"];
 
     modules = [
         "alloc",
@@ -43,38 +43,130 @@ build "MuEngine" {
         # "thirdparty/zstd",
     ];
 
-    link {
-        libs = [
-            "build/native/libmualibs.a",
-            "build/native/joltc/libJoltC.a",
-            "build/native/joltc/libJolt.a",
-            "packaged/linux-x86_64/lib/libbgfx.a",
-            "packaged/linux-x86_64/lib/libbimg.a",
-            "packaged/linux-x86_64/lib/libbx.a",
-            "packaged/linux-x86_64/lib/libSDL3.so",
-            "stdc++",
-            "m",
-            "pthread",
-            "dl",
-        ];
-        flags = [
-            "-Wl,-rpath,$ORIGIN/../packaged/linux-x86_64/lib",
-        ];
+    target "x86_64" {
+        platform "linux" {
+            link {
+                libs = [
+                    "packaged/linux-x86_64/lib/libmualibs.a",
+                    "build/native/joltc/libJoltC.a",
+                    "build/native/joltc/libJolt.a",
+                    "packaged/linux-x86_64/lib/libbgfx.a",
+                    "packaged/linux-x86_64/lib/libbimg.a",
+                    "packaged/linux-x86_64/lib/libbx.a",
+                    "packaged/linux-x86_64/lib/libSDL3.so",
+                    "stdc++",
+                    "m",
+                    "pthread",
+                    "dl",
+                ];
+                flags = [
+                    "-Wl,-rpath,$ORIGIN/../packaged/linux-x86_64/lib",
+                ];
+            }
+        }
+        platform "windows" {
+            link {
+                libs = [
+                    "packaged/windows-x64/lib/mualibs.lib",
+                    "packaged/windows-x64/lib/bgfx.lib",
+                    "packaged/windows-x64/lib/bimg.lib",
+                    "packaged/windows-x64/lib/bx.lib",
+                    "packaged/windows-x64/lib/joltc.dll",
+                    "packaged/windows-x64/lib/SDL3.dll",
+                ];
+                flags = [
+                    "-Lpackaged/windows-x64/lib",
+                ];
+            }
+        }
+    }
+
+    target "arm64" {
+        platform "linux" {
+            link {
+                libs = [
+                    "packaged/linux-arm64/lib/libmualibs.a",
+                    "packaged/linux-arm64/lib/libjoltc.so",
+                    "packaged/linux-arm64/lib/libbgfx.a",
+                    "packaged/linux-arm64/lib/libbimg.a",
+                    "packaged/linux-arm64/lib/libbx.a",
+                    "packaged/linux-arm64/lib/libSDL3.so",
+                    "stdc++",
+                    "m",
+                    "pthread",
+                    "dl",
+                ];
+                flags = [
+                    "-Wl,-rpath,$ORIGIN/../packaged/linux-arm64/lib",
+                ];
+            }
+        }
+        platform "macos" {
+            link {
+                libs = [
+                    "packaged/macos-arm64/lib/libmualibs.a",
+                    "packaged/macos-arm64/lib/libjoltc.dylib",
+                    "packaged/macos-arm64/lib/libbgfx.a",
+                    "packaged/macos-arm64/lib/libbimg.a",
+                    "packaged/macos-arm64/lib/libbx.a",
+                    "packaged/macos-arm64/lib/libSDL3.dylib",
+                ];
+                flags = [
+                    "-Wl,-rpath,@executable_path/../packaged/macos-arm64/lib",
+                    "-framework Cocoa",
+                    "-framework IOKit",
+                    "-framework CoreVideo",
+                    "-framework ForceFeedback",
+                    "-framework GameController",
+                    "-framework Metal",
+                    "-framework QuartzCore",
+                    "-framework UIKit",
+                    "-framework CoreHaptics",
+                    "-liconv",
+                ];
+            }
+        }
+        platform "windows" {
+            link {
+                libs = [
+                    "packaged/windows-arm64/lib/mualibs.lib",
+                    "packaged/windows-arm64/lib/bgfx.lib",
+                    "packaged/windows-arm64/lib/bimg.lib",
+                    "packaged/windows-arm64/lib/bx.lib",
+                    "packaged/windows-arm64/lib/SDL3.dll",
+                ];
+                flags = [
+                    "-Lpackaged/windows-arm64/lib",
+                ];
+            }
+        }
+        platform "android" {
+            link {
+                libs = [
+                    "packaged/android-arm64/lib/libmualibs.a",
+                    "packaged/android-arm64/lib/libjoltc.so",
+                    "packaged/android-arm64/lib/libbgfx.a",
+                    "packaged/android-arm64/lib/libbimg.a",
+                    "packaged/android-arm64/lib/libbx.a",
+                    "packaged/android-arm64/lib/libSDL3.so",
+                ];
+                flags = [
+                    "-Wl,-rpath,$ORIGIN/../packaged/android-arm64/lib",
+                    "-landroid",
+                    "-llog",
+                ];
+            }
+        }
+    }
+
+    target "wasm32" {
+        link {
+            libs = [
+                "packaged/wasm/lib/libmualibs.a",
+            ];
+        }
     }
 }
-
-# deps {
-#     "jolt"  = { path = "third_party/jolt"; };
-#     "joltc" = { path = "third_party/JoltPhysicsC"; };
-#     "sdl"   = { path = "third_party/SDL"; };
-#     "stb"   = { path = "third_party/stb"; };
-#     "cgltf" = { path = "third_party/cgltf"; };
-#     "miniz"   = { path = "third_party/miniz"; };
-#     "tinyexr" = { path = "third_party/tinyexr"; };
-#     "drlibs"  = { path = "third_party/dr_libs"; };
-#     "fastnoise" = { path = "third_party/FastNoiseLite"; };
-#    "mikktspace" = { path = "third_party/MikkTSpace"; };
-# }
 
 task "run" {
     after = ["build"];

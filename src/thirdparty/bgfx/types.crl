@@ -12,6 +12,7 @@
 //    the exact numeric values from the header's inline comments.
 //  * Struct layouts below mirror the header field-for-field; do NOT reorder.
 
+import core::cchar { cchar };
 pub typedef bgfx_view_id_t = u16;
 
 pub typedef bgfx_renderer_type_t = i32;
@@ -224,6 +225,23 @@ pub const u16 BGFX_CLEAR_STENCIL = 0x0004;
 // tunes them.
 pub const u32 BGFX_RESET_NONE = 0;
 pub const u32 BGFX_RESET_VSYNC = 0x00000080;
+
+// Render state bits (bgfx_defines.h BGFX_STATE_*): the subset the draw path
+// maps from engine material flags. Values are the public bgfx bit layout.
+pub const u64 BGFX_STATE_WRITE_R = 0x0000000000000001;
+pub const u64 BGFX_STATE_WRITE_G = 0x0000000000000002;
+pub const u64 BGFX_STATE_WRITE_B = 0x0000000000000004;
+pub const u64 BGFX_STATE_WRITE_A = 0x0000000000000008;
+pub const u64 BGFX_STATE_WRITE_RGB = 0x0000000000000007;
+pub const u64 BGFX_STATE_WRITE_Z = 0x0000004000000000;
+pub const u64 BGFX_STATE_DEPTH_TEST_LESS = 0x0000000000000010;
+pub const u64 BGFX_STATE_CULL_CW = 0x0000001000000000;
+pub const u64 BGFX_STATE_CULL_CCW = 0x0000002000000000;
+pub const u64 BGFX_STATE_MSAA = 0x0100000000000000;
+
+// Submit discard flags (bgfx_defines.h BGFX_DISCARD_*): ALL resets every
+// binding after the draw so the next submit starts clean.
+pub const u8 BGFX_DISCARD_ALL = 0xff;
 
 // --- handles (by-value u16; 0xFFFF == invalid) ---
 

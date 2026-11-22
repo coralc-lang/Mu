@@ -25,11 +25,12 @@ use render::vertex_layout {
 use render::resources {
     MeshHandle, INVALID_MESH, defaultRenderResources
 };
+import std::ios { println };
 
-static f32[512] PrimV;
-static u16[1024] PrimI;
-static u32 PrimVCnt;
-static u32 PrimICnt;
+f32[512] PrimV;
+u16[1024] PrimI;
+u32 PrimVCnt;
+u32 PrimICnt;
 
 MeshHandle _primUpload(u32 vcount, u32 icount)
 {
@@ -56,18 +57,18 @@ void _quad(Vec3 n, Vec3 c0, Vec3 c1, Vec3 c2, Vec3 c3, Vec2 uv0, Vec2 uv1, Vec2 
     u32 vi = PrimVCnt;
     PrimVCnt = PrimVCnt + 4;
     f32* v = &PrimV[vi * 8];
-    v[0] = c0.x;  v[1] = c0.y;  v[2] = c0.z;  v[3] = 1.0f;
-    v[4] = n.x;    v[5] = n.y;    v[6] = n.z;    v[7] = 0.0f;
-    v[8] = uv0.x;  v[9] = uv0.y;
-    v[10] = c1.x;  v[11] = c1.y;  v[12] = c1.z;  v[13] = 1.0f;
-    v[14] = n.x;    v[15] = n.y;    v[16] = n.z;    v[17] = 0.0f;
-    v[18] = uv1.x;  v[19] = uv1.y;
-    v[20] = c2.x;  v[21] = c2.y;  v[22] = c2.z;  v[23] = 1.0f;
-    v[24] = n.x;    v[25] = n.y;    v[26] = n.z;    v[27] = 0.0f;
-    v[28] = uv2.x;  v[29] = uv2.y;
-    v[30] = c3.x;  v[31] = c3.y;  v[32] = c3.z;  v[33] = 1.0f;
-    v[34] = n.x;    v[35] = n.y;    v[36] = n.z;    v[37] = 0.0f;
-    v[38] = uv3.x;  v[39] = uv3.y;
+    v[0] = c0.x;  v[1] = c0.y;  v[2] = c0.z;
+    v[3] = n.x;   v[4] = n.y;   v[5] = n.z;
+    v[6] = uv0.x; v[7] = uv0.y;
+    v[8] = c1.x;  v[9] = c1.y;  v[10] = c1.z;
+    v[11] = n.x;  v[12] = n.y;  v[13] = n.z;
+    v[14] = uv1.x; v[15] = uv1.y;
+    v[16] = c2.x; v[17] = c2.y; v[18] = c2.z;
+    v[19] = n.x;  v[20] = n.y;  v[21] = n.z;
+    v[22] = uv2.x; v[23] = uv2.y;
+    v[24] = c3.x; v[25] = c3.y; v[26] = c3.z;
+    v[27] = n.x;  v[28] = n.y;  v[29] = n.z;
+    v[30] = uv3.x; v[31] = uv3.y;
 
     PrimI[PrimICnt] = (u16)vi;         
     PrimICnt += 1;
@@ -118,9 +119,9 @@ void _fillSphere(u32 baseV, u32 baseI)
                 uv = Vec2::new((f32)j / 12.0f, (f32)i / 6.0f);
             }
             f32* o = &PrimV[vi * 8];
-            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z; o[3] = 1.0f;
-            o[4] = n.x; o[5] = n.y; o[6] = n.z; o[7] = 0.0f;
-            o[8] = uv.x; o[9] = uv.y;
+            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z;
+            o[3] = n.x; o[4] = n.y; o[5] = n.z;
+            o[6] = uv.x; o[7] = uv.y;
         }
     }
     for (u32 i = 0; i < 6; i++)
@@ -181,9 +182,9 @@ pub MeshHandle primitiveCapsule()
             Vec3 n = Vec3::new(F32::cos(theta), F32::sin(theta), 0.0f);
             Vec2 uv = Vec2::new((f32)j / 12.0f, (f32)k / 4.0f);
             f32* o = &PrimV[vi * 8];
-            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z; o[3] = 1.0f;
-            o[4] = n.x; o[5] = n.y; o[6] = n.z; o[7] = 0.0f;
-            o[8] = uv.x; o[9] = uv.y;
+            o[0] = pos.x; o[1] = pos.y; o[2] = pos.z;
+            o[3] = n.x; o[4] = n.y; o[5] = n.z;
+            o[6] = uv.x; o[7] = uv.y;
         }
     }
     PrimICnt = 0;

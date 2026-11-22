@@ -4,8 +4,8 @@
 
 import std::allocators { mimalloc::MiAlloc, allocator::Allocator };
 
-static MiAlloc MuAlloc;
-static bool MuAllocReady = false;
+MiAlloc MuAlloc;
+bool MuAllocReady = false;
 
 /// The allocator engine and game allocations should go through. Returns the
 /// shared mimalloc instance, initializing it exactly once.

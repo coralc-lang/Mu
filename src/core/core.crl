@@ -9,6 +9,7 @@ use platform::platform {
     platformPump, platformQuitRequested, platformConsumeResize
 };
 import std::time { nowMonotonic, timespecToF64 };
+import std::ios { println };
 
 /// Simulation step used by the fixed-timestep loop.
 pub const f32 FIXED_DT = 1.0f / 60.0f;
@@ -32,7 +33,12 @@ void _nullScriptUpdate(rawptr ctx, f32 dt)
     // no script host wired (M1 default) - engine/main swaps in scriptSystem
 }
 
-static DrawItem[4096] MuDrawItems;
+void _nullPresentUpdate(rawptr ctx, f32 dt)
+{
+    // no per-frame prepare hook wired - engine/main may swap in a demo
+}
+
+DrawItem[4096] MuDrawItems;
 
 /// Drives one scene and renderer pair in a fixed order every frame.
 pub struct Loop
@@ -45,6 +51,8 @@ pub struct Loop
     rawptr physicsCtx;               // PhysicsWorld* - supplied by the caller
     void(rawptr, f32) physicsUpdate; // physics.step(dt)
     rawptr ui;            // null until M6, passed through to the renderer
+    rawptr presentCtx;    // per-frame prepare hook context (camera, demo)
+    void(rawptr, f32) presentUpdate;
     u64 frameCount;
     u64 statsFrame;
     u64 simTicks;
@@ -57,7 +65,7 @@ pub struct Loop
 
     /// Builds a loop with a required physics slot and a no-op script slot
     /// until a script host is wired.
-    static Loop new(Scene* scene, Renderer* renderer,
+    Loop new(Scene* scene, Renderer* renderer,
         rawptr physicsCtx, void(rawptr, f32) physicsUpdate)
     {
         f64 start = timespecToF64(nowMonotonic());
@@ -70,6 +78,8 @@ pub struct Loop
             .physicsCtx = physicsCtx,
             .physicsUpdate = physicsUpdate,
             .ui = null,
+            .presentCtx = null,
+            .presentUpdate = _nullPresentUpdate,
             .frameCount = 0,
             .statsFrame = 0,
             .simTicks = 0,
@@ -118,6 +128,7 @@ pub struct Loop
 
     void _present()
     {
+        self.presentUpdate(self.presentCtx, self.dt);
         extractScene(self.scene, &self.drawList);
         self.renderer->draw(
             self.renderer->ctx, (rawptr)&self.drawList, self.ui);

@@ -12,7 +12,7 @@ pub struct Vec2
     f32 y;
 
     /// Creates a vector from its components.
-    static Vec2 new(f32 x, f32 y)
+    Vec2 new(f32 x, f32 y)
     {
         return Vec2 { .x = x, .y = y };
     }
@@ -91,19 +91,19 @@ pub struct Vec3
     f32 z;
 
     /// Creates a vector from its components.
-    static Vec3 new(f32 x, f32 y, f32 z)
+    Vec3 new(f32 x, f32 y, f32 z)
     {
         return Vec3 { .x = x, .y = y, .z = z };
     }
 
     /// Returns the zero vector.
-    static Vec3 zero()
+    Vec3 zero()
     {
         return Vec3 { .x = 0.0f, .y = 0.0f, .z = 0.0f };
     }
 
     /// Returns the vector with every component equal to 1.
-    static Vec3 one()
+    Vec3 one()
     {
         return Vec3 { .x = 1.0f, .y = 1.0f, .z = 1.0f };
     }
@@ -206,7 +206,7 @@ pub struct Vec4
     f32 w;
 
     /// Creates a vector from its components.
-    static Vec4 new(f32 x, f32 y, f32 z, f32 w)
+    Vec4 new(f32 x, f32 y, f32 z, f32 w)
     {
         return Vec4 { .x = x, .y = y, .z = z, .w = w };
     }
@@ -312,20 +312,20 @@ pub struct Quat
     f32 w;
 
     /// Returns the identity (no rotation) quaternion.
-    static Quat identity()
+    Quat identity()
     {
         return Quat { .x = 0.0f, .y = 0.0f, .z = 0.0f, .w = 1.0f };
     }
 
     /// Components in order (x, y, z, w) - w is the scalar part; for an
     /// axis-angle rotation w = cos(theta/2), xyz = axis * sin(theta/2).
-    static Quat new(f32 x, f32 y, f32 z, f32 w)
+    Quat new(f32 x, f32 y, f32 z, f32 w)
     {
         return Quat { .x = x, .y = y, .z = z, .w = w };
     }
 
     /// Builds a rotation of `radians` around `axis`; zero axes give identity.
-    static Quat fromAxisAngle(Vec3 axis, f32 radians)
+    Quat fromAxisAngle(Vec3 axis, f32 radians)
     {
         Vec3 n = axis.normalize();
         if (n.lengthSq() < 1e-15f) return Quat::identity();
@@ -340,7 +340,7 @@ pub struct Quat
     }
 
     /// Builds a quaternion from a rotation matrix.
-    static Quat fromMat3(Mat3 m)
+    Quat fromMat3(Mat3 m)
     {
         return m.toQuat();
     }
@@ -487,7 +487,7 @@ pub struct Mat3
     Vec3 col2;
 
     /// Returns the identity matrix.
-    static Mat3 identity()
+    Mat3 identity()
     {
         return Mat3 {
             .col0 = Vec3::new(1.0f, 0.0f, 0.0f),
@@ -497,13 +497,13 @@ pub struct Mat3
     }
 
     /// Builds a matrix from three column vectors.
-    static Mat3 new(Vec3 col0, Vec3 col1, Vec3 col2)
+    Mat3 new(Vec3 col0, Vec3 col1, Vec3 col2)
     {
         return Mat3 { .col0 = col0, .col1 = col1, .col2 = col2 };
     }
 
     /// Converts a unit quaternion to a column-major rotation matrix.
-    static Mat3 fromQuat(Quat q)
+    Mat3 fromQuat(Quat q)
     {
         f32 xx = q.x * q.x;
         f32 yy = q.y * q.y;
@@ -641,7 +641,7 @@ pub struct Mat4
     Vec4 col3;
 
     /// Returns the identity matrix.
-    static Mat4 identity()
+    Mat4 identity()
     {
         return Mat4 {
             .col0 = Vec4::new(1.0f, 0.0f, 0.0f, 0.0f),
@@ -652,13 +652,13 @@ pub struct Mat4
     }
 
     /// Builds a matrix from four column vectors.
-    static Mat4 new(Vec4 col0, Vec4 col1, Vec4 col2, Vec4 col3)
+    Mat4 new(Vec4 col0, Vec4 col1, Vec4 col2, Vec4 col3)
     {
         return Mat4 { .col0 = col0, .col1 = col1, .col2 = col2, .col3 = col3 };
     }
 
     /// Lifts a 3x3 matrix into the upper-left of an identity 4x4.
-    static Mat4 fromMat3(Mat3 m)
+    Mat4 fromMat3(Mat3 m)
     {
         return Mat4 {
             .col0 = Vec4::new(m.col0.x, m.col0.y, m.col0.z, 0.0f),
@@ -669,7 +669,7 @@ pub struct Mat4
     }
 
     /// Builds a translation * rotation * scale transform.
-    static Mat4 trs(Vec3 translation, Quat rotation, Vec3 scale)
+    Mat4 trs(Vec3 translation, Quat rotation, Vec3 scale)
     {
         Vec3 x = rotation.rotate(Vec3::new(scale.x, 0.0f, 0.0f));
         Vec3 y = rotation.rotate(Vec3::new(0.0f, scale.y, 0.0f));
@@ -683,7 +683,7 @@ pub struct Mat4
     }
 
     /// Right-handed perspective projection; clip depth maps to 0..1.
-    static Mat4 perspective(f32 fovYRadians, f32 aspect, f32 near, f32 far)
+    Mat4 perspective(f32 fovYRadians, f32 aspect, f32 near, f32 far)
     {
         if (aspect <= 0.0f || near <= 0.0f || far <= near)
             return Mat4::identity();
@@ -697,7 +697,7 @@ pub struct Mat4
     }
 
     /// Right-handed perspective projection; clip depth maps to -1..1.
-    static Mat4 perspectiveGL(f32 fovYRadians, f32 aspect, f32 near, f32 far)
+    Mat4 perspectiveGL(f32 fovYRadians, f32 aspect, f32 near, f32 far)
     {
         if (aspect <= 0.0f || near <= 0.0f || far <= near)
             return Mat4::identity();
@@ -711,7 +711,7 @@ pub struct Mat4
     }
 
     /// Right-handed orthographic projection; clip depth maps to 0..1.
-    static Mat4 ortho(f32 left, f32 right, f32 bottom, f32 top,
+    Mat4 ortho(f32 left, f32 right, f32 bottom, f32 top,
         f32 near, f32 far)
     {
         if (right <= left || top <= bottom || far <= near)
@@ -729,7 +729,7 @@ pub struct Mat4
     }
 
     /// Right-handed orthographic projection; clip depth maps to -1..1.
-    static Mat4 orthoGL(f32 left, f32 right, f32 bottom, f32 top,
+    Mat4 orthoGL(f32 left, f32 right, f32 bottom, f32 top,
         f32 near, f32 far)
     {
         if (right <= left || top <= bottom || far <= near)
@@ -747,7 +747,7 @@ pub struct Mat4
     }
 
     /// Right-handed view matrix looking from eye toward target.
-    static Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up)
+    Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up)
     {
         Vec3 f = target.sub(eye).normalize();
         if (f.lengthSq() < 1e-15f) return Mat4::identity();
@@ -844,7 +844,7 @@ pub struct Plane
     f32 distance;
 
     /// Builds and normalizes a plane from four coefficients.
-    static Plane fromVec4(Vec4 v)
+    Plane fromVec4(Vec4 v)
     {
         f32 len = F32::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
         if (len < 1e-15f)
@@ -877,7 +877,7 @@ pub struct Frustum
     Plane far;
 
     /// Extracts planes from a right-handed 0..1 depth view-projection matrix.
-    static Frustum fromViewProj(Mat4 m)
+    Frustum fromViewProj(Mat4 m)
     {
         Vec4 r0 = Vec4::new(m.col0.x, m.col1.x, m.col2.x, m.col3.x);
         Vec4 r1 = Vec4::new(m.col0.y, m.col1.y, m.col2.y, m.col3.y);

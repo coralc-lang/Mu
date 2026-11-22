@@ -46,7 +46,7 @@ pub struct BindingTable
     u32 capacity;
     u32 count;
 
-    static BindingTable new(BindingEntry* entries, u32 capacity)
+    BindingTable new(BindingEntry* entries, u32 capacity)
     {
         BindingTable table = {
             .entries = entries,

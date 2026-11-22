@@ -4,13 +4,16 @@
 
 use bgfx::types {
     bgfx_init_t, bgfx_swap_chain_t, bgfx_renderer_type_t,
-    bgfx_callback_t, bgfx_callback_vtbl_t,
+    bgfx_callback_t, bgfx_callback_vtbl_t, bgfx_uniform_handle_t,
     BGFX_RENDERER_TYPE_NOOP, BGFX_RENDERER_TYPE_DIRECT3D11,
     BGFX_RENDERER_TYPE_DIRECT3D12, BGFX_RENDERER_TYPE_METAL,
     BGFX_RENDERER_TYPE_OPENGLES, BGFX_RENDERER_TYPE_OPENGL,
     BGFX_RENDERER_TYPE_VULKAN, BGFX_RENDERER_TYPE_WEBGPU,
     BGFX_RENDERER_TYPE_COUNT, BGFX_RESET_VSYNC, BGFX_CLEAR_COLOR,
-    BGFX_CLEAR_DEPTH
+    BGFX_CLEAR_DEPTH, BGFX_INVALID_HANDLE, BGFX_UNIFORM_TYPE_MAT4,
+    BGFX_UNIFORM_TYPE_VEC4, BGFX_STATE_WRITE_RGB, BGFX_STATE_WRITE_A,
+    BGFX_STATE_WRITE_Z, BGFX_STATE_DEPTH_TEST_LESS, BGFX_STATE_CULL_CW,
+    BGFX_STATE_CULL_CCW, BGFX_DISCARD_ALL
 };
 use bgfx::init {
     bgfx_init_ctor, bgfx_init, bgfx_reset, bgfx_shutdown, bgfx_frame,
@@ -19,12 +22,44 @@ use bgfx::init {
 use bgfx::views {
     bgfx_set_view_name, bgfx_set_view_rect, bgfx_set_view_clear, bgfx_touch
 };
+use bgfx::resources { bgfx_create_uniform, bgfx_destroy_uniform };
+use bgfx::draw {
+    bgfx_set_vertex_buffer, bgfx_set_index_buffer, bgfx_set_uniform,
+    bgfx_set_state, bgfx_submit
+};
 use render::render { Renderer, customRenderer };
+use render::bgfx_device { bgfxIsReady, bgfxSetReady };
+use render::extract { DrawList, DrawItem };
+use render::resources {
+    RenderResources, MeshRecord, MaterialRecord, ProgramRecord,
+    defaultRenderResources
+};
+use render::material {
+    MU_STATE_CULL_MASK, MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE,
+    MU_CULL_BACK, MU_CULL_FRONT
+};
+import core::cchar { cchar };
+import std::ios { println };
 
-static bool MuBgfxReady = false;
-static bgfx_swap_chain_t MuBgfxSwapChain;
-static bgfx_callback_t MuBgfxCallback;
-static bgfx_callback_vtbl_t MuBgfxCallbackVtbl;
+
+bgfx_swap_chain_t MuBgfxSwapChain;
+bgfx_callback_t MuBgfxCallback;
+bgfx_callback_vtbl_t MuBgfxCallbackVtbl;
+bgfx_uniform_handle_t MuUniformModel = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t MuUniformBaseColor = BGFX_INVALID_HANDLE;
+bool MuDrawUniformsReady = false;
+
+void _bgfxDrawUniformsInit()
+{
+    if (MuDrawUniformsReady) return;
+    MuUniformModel = bgfx_create_uniform(C"uModel", BGFX_UNIFORM_TYPE_MAT4, 1);
+    MuUniformBaseColor = bgfx_create_uniform(
+        C"uBaseColor", BGFX_UNIFORM_TYPE_VEC4, 1);
+    MuDrawUniformsReady = true;
+    if (MuUniformModel == BGFX_INVALID_HANDLE
+        || MuUniformBaseColor == BGFX_INVALID_HANDLE)
+        println("[mu:error] renderer: draw uniform creation failed");
+}
 
 void _bgfxFatal(rawptr userData, const cchar* filePath, u16 line,
     i32 code, const cchar* message)
@@ -123,7 +158,7 @@ pub i32 bgfxRendererTypeFromName(str name)
 pub bool bgfxStart(i32 width, i32 height, rawptr nativeWindow,
     rawptr nativeDisplay, i32 nativeType, i32 rendererType, i32 fallback)
 {
-    if (MuBgfxReady) return true;
+    if (bgfxIsReady()) return true;
     if (width <= 0 || height <= 0)
     {
         println("[mu:error] renderer: invalid framebuffer size {}x{}", width, height);
@@ -156,42 +191,75 @@ pub bool bgfxStart(i32 width, i32 height, rawptr nativeWindow,
         return false;
     }
 
-    MuBgfxReady = true;
+    bgfxSetReady(true);
+    _bgfxDrawUniformsInit();
     println("[mu] renderer: bgfx initialized type={}", bgfx_get_renderer_type());
     bgfx_set_view_name(0, C"main", 4);
     bgfx_set_view_rect(0, 0, 0, (u16)width, (u16)height);
-    bgfx_set_view_clear(
-        0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
+    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
     bgfx_touch(0);
     bgfx_frame(0);
     println("[mu] renderer: view 0 configured; first frame submitted");
     return true;
 }
 
-/// Returns true if bgfx has been successfully initialized and not shut down.
-pub bool bgfxIsReady()
-{
-    return MuBgfxReady;
-}
-
 /// Releases the bgfx device. Safe to call when init never succeeded.
 pub void bgfxShutdown()
 {
-    if (!MuBgfxReady) return;
+    if (!bgfxIsReady()) return;
     println("[mu] renderer: bgfx shutdown");
     bgfx_shutdown();
-    MuBgfxReady = false;
+    bgfxSetReady(false);
 }
 
 void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
 {
-    bgfx_touch(0);
-    bgfx_frame(0);
+    if (bgfxIsReady())
+    {
+        DrawList* list = (DrawList*)drawList;
+        RenderResources* res = defaultRenderResources();
+        if (list != null && res != null && MuDrawUniformsReady)
+        {
+            for (u32 i = 0; i < list->count; i++)
+            {
+                DrawItem* item = list->at(i);
+                if (item == null) continue;
+                MeshRecord* mesh = res->getMesh(item->mesh);
+                MaterialRecord* mat = res->getMaterial(item->material);
+                if (mesh == null || mat == null) continue;
+                if (mesh->vbh == BGFX_INVALID_HANDLE
+                    || mesh->ibh == BGFX_INVALID_HANDLE)
+                    continue;
+                ProgramRecord* program = res->getProgram(mat->program);
+                if (program == null) continue;
+
+                u64 state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+                if ((mat->stateFlags & MU_STATE_DEPTH_WRITE) != 0)
+                    state = state | BGFX_STATE_WRITE_Z;
+                if ((mat->stateFlags & MU_STATE_DEPTH_TEST) != 0)
+                    state = state | BGFX_STATE_DEPTH_TEST_LESS;
+                i32 cull = (i32)(mat->stateFlags & MU_STATE_CULL_MASK);
+                if (cull == MU_CULL_BACK)
+                    state = state | BGFX_STATE_CULL_CW;
+                else if (cull == MU_CULL_FRONT)
+                    state = state | BGFX_STATE_CULL_CCW;
+
+                bgfx_set_state(state, 0xffffffff);
+                bgfx_set_vertex_buffer(0, mesh->vbh, 0, mesh->vertexCount);
+                bgfx_set_index_buffer(mesh->ibh, 0, mesh->indexCount);
+                bgfx_set_uniform(MuUniformModel, (rawptr)&item->transform, 1);
+                bgfx_set_uniform(MuUniformBaseColor, (rawptr)&mat->baseColorFactor, 1);
+                bgfx_submit(0, program->bgfxHandle, 0, BGFX_DISCARD_ALL);
+            }
+        }
+        bgfx_touch(0);
+        bgfx_frame(0);
+    }
 }
 
 void _bgfxResize(rawptr ctx, i32 width, i32 height)
 {
-    if (!MuBgfxReady || width <= 0 || height <= 0) return;
+    if (!bgfxIsReady() || width <= 0 || height <= 0) return;
 
     MuBgfxSwapChain.width = (u32)width;
     MuBgfxSwapChain.height = (u32)height;
@@ -202,6 +270,16 @@ void _bgfxResize(rawptr ctx, i32 width, i32 height)
 
 void _bgfxRendererShutdown(rawptr ctx)
 {
+    if (bgfxIsReady() && MuDrawUniformsReady)
+    {
+        if (MuUniformModel != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(MuUniformModel);
+        if (MuUniformBaseColor != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(MuUniformBaseColor);
+        MuUniformModel = BGFX_INVALID_HANDLE;
+        MuUniformBaseColor = BGFX_INVALID_HANDLE;
+        MuDrawUniformsReady = false;
+    }
     bgfxShutdown();
 }
 

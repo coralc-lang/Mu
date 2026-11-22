@@ -7,6 +7,8 @@
 // The binding table is available now so natives can be resolved by hash.
 
 use script::abi { Binding, BindingTable, Native };
+import std::ios { println };
+
 
 pub struct ScriptHost
 {
@@ -15,7 +17,7 @@ pub struct ScriptHost
     bool loaded;
     u64 updateCalls;      // diagnostics: frames ticked (survives free)
 
-    static ScriptHost new(BindingTable* bindings)
+    ScriptHost new(BindingTable* bindings)
     {
         return ScriptHost {
             .bindings = bindings,

@@ -16,10 +16,10 @@ use render::resources {
     SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT, SHADER_STAGE_COMPUTE,
     defaultRenderResources, RenderResources
 };
-use render::bgfx { bgfxIsReady };
+use render::bgfx_device { bgfxIsReady };
 
 /// Stage must be one of the SHADER_STAGE_* constants.
-static bool _validStage(i32 stage)
+bool _validStage(i32 stage)
 {
     return stage == SHADER_STAGE_VERTEX
         || stage == SHADER_STAGE_FRAGMENT

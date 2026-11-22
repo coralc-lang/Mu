@@ -545,7 +545,7 @@ pub struct Lowering
     }
 
     // decides the icmp predicate for ==, !=, <, <=, >, >=
-    static u32 cmpPredKind(RType* t) { return t == null ? 0 : (t->kind == RtKind::RtUInt ? 1 : 0); }
+    u32 cmpPredKind(RType* t) { return t == null ? 0 : (t->kind == RtKind::RtUInt ? 1 : 0); }
 
     IrValue* lowerBinary(Expr* e)
     {
@@ -828,7 +828,7 @@ pub struct Lowering
         }
     }
 
-    static usize parseIntText(str text, u64* out)
+    usize parseIntText(str text, u64* out)
     {
         u64 v = 0;
         usize i = 0;

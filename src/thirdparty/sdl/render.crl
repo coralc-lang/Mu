@@ -3,6 +3,7 @@
 // surface, so its renderer is the one that can always attach a buffer and
 // map the window. bgfx stays available for the full 3D backend later.
 
+import core::cchar { cchar };
 use types { SDL_Window };
 
 pub typedef SDL_Renderer = rawptr;

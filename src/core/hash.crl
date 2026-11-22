@@ -4,6 +4,7 @@
  * and hot reloads.
  */
 
+import core::cchar { cchar };
 /// Starting value for FNV-1a 64. Also used as the hash of a null string.
 pub const u64 FNV1A_OFFSET_BASIS = 0xcbf29ce484222325;
 

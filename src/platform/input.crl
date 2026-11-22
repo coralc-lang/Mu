@@ -9,12 +9,12 @@ use sdl::events {
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
     SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_WHEEL
 };
+import std::ios { println };
 
 /// SDL scancodes fit in this many slots; indexes outside are ignored.
 pub const i32 INPUT_KEY_COUNT = 512;
 
-// Common scancodes. SDL orders these by physical key position, not ASCII.
-
+// Common scancodes. SDL orders these by physical key position, not ASCI
 pub const i32 KEY_A = 4;
 pub const i32 KEY_D = 7;
 pub const i32 KEY_S = 22;

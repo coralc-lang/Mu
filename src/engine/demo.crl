@@ -1,0 +1,223 @@
+/* First playable demo scene: cooked lit shader, primitive meshes, materials,
+ * two MeshRenderer entities, and an orbiting camera. It owns only the demo
+ * uniform plumbing (view/projection/light); generic per-draw uniforms live in
+ * render/bgfx.crl. Started after bgfx is up; safe to skip headless. */
+
+use math::math { Vec3, Vec4, Quat, Mat4, F32 };
+use scene::scene { Scene, EntityId, Transform, NIL };
+use scene::components { MeshRenderer, meshRendererStore };
+use platform::platform { platformWidth, platformHeight };
+use render::resources {
+    MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
+    INVALID_MESH, INVALID_MATERIAL, INVALID_PROGRAM, INVALID_SHADER,
+    SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT
+};
+use render::shader { shaderRegister, programLink };
+use render::primitives { primitiveCube };
+use render::material { materialCreate, materialSetBaseColor };
+use render::camera {
+    Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
+};
+use render::bgfx_device { bgfxIsReady };
+use bgfx::types {
+    bgfx_uniform_handle_t, BGFX_INVALID_HANDLE,
+    BGFX_UNIFORM_TYPE_MAT4, BGFX_UNIFORM_TYPE_VEC4
+};
+use bgfx::resources { bgfx_create_uniform, bgfx_destroy_uniform };
+use bgfx::draw { bgfx_set_uniform };
+import std::fios { FileHandle, fileOpen, fileClose, fileRead };
+import std::fs { IoError };
+import std::result { Result };
+import core::cchar { cchar };
+import std::ios { println };
+
+u8[4096] DemoVertBlob;
+u8[4096] DemoFragBlob;
+Camera* DemoCamera;
+bgfx_uniform_handle_t DemoUProj = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t DemoUView = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t DemoULightDir = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t DemoUViewDir = BGFX_INVALID_HANDLE;
+bool DemoUniformsCreated = false;
+bool DemoReady = false;
+f32 DemoTime = 0.0f;
+
+u32 _demoLoad(str path, u8* out, u32 capacity)
+{
+    Result<FileHandle, IoError> open = fileOpen(path, "rb");
+    if (open.isErr()) return 0;
+    FileHandle fh = open.unwrap();
+    Result<usize, IoError> read = fileRead(fh, out, (usize)capacity);
+    fileClose(fh);
+    if (read.isErr()) return 0;
+    return (u32)read.unwrap();
+}
+
+EntityId _demoSpawn(Scene* scene, MeshHandle mesh, MaterialHandle material,
+    Vec3 position, Vec3 scale)
+{
+    Option<EntityId> created = scene->create();
+    if (created.isNone()) return NIL;
+    EntityId id = created.unwrap();
+    Transform local = Transform {
+        .position = position,
+        .rotation = Quat::identity(),
+        .scale = scale
+    };
+    if (!scene->setLocal(id, local)) return NIL;
+    if (meshRendererStore()->add(id).isErr()) return NIL;
+    Option<rawptr> slot = meshRendererStore()->get(id);
+    if (slot.isNone()) return NIL;
+    MeshRenderer* renderer = (MeshRenderer*)slot.unwrap();
+    renderer->mesh = (u32)mesh;
+    renderer->material = (u32)material;
+    return id;
+}
+
+/// Creates the demo scene once. Returns false when shaders, resources, or the
+/// camera cannot be created; teardown stays with renderResourcesShutdown.
+pub bool demoStart(Scene* scene, i32 width, i32 height)
+{
+    if (DemoReady) return true;
+    if (scene == null || width <= 0 || height <= 0) return false;
+
+    u32 vertSize = _demoLoad(
+        "assets/shaders/lighting/lit_cube.vert.sc", DemoVertBlob, 4096);
+    u32 fragSize = _demoLoad(
+        "assets/shaders/lighting/lit_cube.frag.sc", DemoFragBlob, 4096);
+    if (vertSize == 0 || fragSize == 0)
+    {
+        println("[mu:error] demo: cooked shader load failed");
+        return false;
+    }
+
+    ShaderHandle vsh = shaderRegister(
+        SHADER_STAGE_VERTEX, DemoVertBlob, vertSize);
+    ShaderHandle fsh = shaderRegister(
+        SHADER_STAGE_FRAGMENT, DemoFragBlob, fragSize);
+    if (vsh == INVALID_SHADER || fsh == INVALID_SHADER)
+    {
+        println("[mu:error] demo: shader registration failed");
+        return false;
+    }
+    ProgramHandle program = programLink(vsh, fsh);
+    if (program == INVALID_PROGRAM)
+    {
+        println("[mu:error] demo: shader link failed");
+        return false;
+    }
+
+    DemoUProj = bgfx_create_uniform(C"uProj", BGFX_UNIFORM_TYPE_MAT4, 1);
+    DemoUView = bgfx_create_uniform(C"uView", BGFX_UNIFORM_TYPE_MAT4, 1);
+    DemoULightDir = bgfx_create_uniform(
+        C"uLightDir", BGFX_UNIFORM_TYPE_VEC4, 1);
+    DemoUViewDir = bgfx_create_uniform(
+        C"uViewDir", BGFX_UNIFORM_TYPE_VEC4, 1);
+    DemoUniformsCreated = true;
+    if (DemoUProj == BGFX_INVALID_HANDLE || DemoUView == BGFX_INVALID_HANDLE
+        || DemoULightDir == BGFX_INVALID_HANDLE
+        || DemoUViewDir == BGFX_INVALID_HANDLE)
+    {
+        println("[mu:error] demo: uniform creation failed");
+        return false;
+    }
+
+    MeshHandle cubeMesh = primitiveCube();
+    if (cubeMesh == INVALID_MESH)
+    {
+        println("[mu:error] demo: primitive cube failed");
+        return false;
+    }
+    MaterialHandle cubeMaterial = materialCreate(program);
+    MaterialHandle groundMaterial = materialCreate(program);
+    if (cubeMaterial == INVALID_MATERIAL || groundMaterial == INVALID_MATERIAL)
+    {
+        println("[mu:error] demo: material creation failed");
+        return false;
+    }
+    materialSetBaseColor(cubeMaterial, Vec4::new(1.0f, 0.55f, 0.2f, 1.0f));
+    materialSetBaseColor(groundMaterial, Vec4::new(0.25f, 0.28f, 0.34f, 1.0f));
+
+    if (_demoSpawn(scene, cubeMesh, cubeMaterial,
+            Vec3::new(0.0f, 0.8f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f)) == NIL)
+    {
+        println("[mu:error] demo: cube entity failed");
+        return false;
+    }
+    if (_demoSpawn(scene, cubeMesh, groundMaterial,
+            Vec3::new(0.0f, -0.25f, 0.0f), Vec3::new(6.0f, 0.25f, 6.0f)) == NIL)
+    {
+        println("[mu:error] demo: ground entity failed");
+        return false;
+    }
+
+    DemoCamera = cameraCreate(0, 1.0471976f, 0.1f, 100.0f,
+        (u16)width, (u16)height);
+    if (DemoCamera == null)
+    {
+        println("[mu:error] demo: camera creation failed");
+        return false;
+    }
+    DemoCamera->position = Vec3::new(0.0f, 3.2f, 7.0f);
+    DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
+    scene->update(0.0f);
+
+    DemoReady = true;
+    demoUpdate(null, 0.0f);
+    println("[mu] demo: lit cube on ground, view=0");
+    return true;
+}
+
+/// Per-frame prepare hook: refresh camera aspect/orbit and global uniforms.
+pub void demoUpdate(rawptr ctx, f32 dt)
+{
+    if (!DemoReady || DemoCamera == null) return;
+
+    DemoTime = DemoTime + dt;
+    f32 angle = DemoTime * 0.35f;
+    DemoCamera->position = Vec3::new(
+        F32::sin(angle) * 7.0f, 3.2f, F32::cos(angle) * 7.0f);
+    DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
+    DemoCamera->viewportWidth = (u16)platformWidth();
+    DemoCamera->viewportHeight = (u16)platformHeight();
+    if (DemoCamera->viewportWidth > 0 && DemoCamera->viewportHeight > 0)
+        DemoCamera->aspect = (f32)DemoCamera->viewportWidth
+            / (f32)DemoCamera->viewportHeight;
+
+    if (cameraApply(DemoCamera))
+    {
+        Mat4 view = cameraViewMatrix(DemoCamera);
+        Mat4 proj = cameraProjMatrix(DemoCamera);
+        Vec3 eye = DemoCamera->position.normalize();
+        Vec4 viewDir = Vec4::new(eye.x, eye.y, eye.z, 0.0f);
+        Vec4 lightDir = Vec4::new(0.371f, 0.743f, 0.557f, 0.0f);
+        bgfx_set_uniform(DemoUView, (rawptr)&view, 1);
+        bgfx_set_uniform(DemoUProj, (rawptr)&proj, 1);
+        bgfx_set_uniform(DemoUViewDir, (rawptr)&viewDir, 1);
+        bgfx_set_uniform(DemoULightDir, (rawptr)&lightDir, 1);
+    }
+}
+
+/// Releases demo-owned uniform handles; demo meshes/materials/program belong
+/// to the render resource tables and are destroyed by renderResourcesShutdown.
+pub void demoShutdown()
+{
+    if (DemoUniformsCreated && bgfxIsReady())
+    {
+        if (DemoUProj != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DemoUProj);
+        if (DemoUView != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DemoUView);
+        if (DemoULightDir != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DemoULightDir);
+        if (DemoUViewDir != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DemoUViewDir);
+    }
+    DemoUProj = BGFX_INVALID_HANDLE;
+    DemoUView = BGFX_INVALID_HANDLE;
+    DemoULightDir = BGFX_INVALID_HANDLE;
+    DemoUViewDir = BGFX_INVALID_HANDLE;
+    DemoUniformsCreated = false;
+    DemoReady = false;
+    DemoCamera = null;
+}

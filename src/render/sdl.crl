@@ -4,6 +4,8 @@
    presentation are alive. The 3D path plugs into the same Renderer seam. */
 
 use render::render { Renderer, customRenderer };
+import std::ios { println };
+
 use sdl::types { SDL_Window };
 use sdl::window { SDL_GetError };
 use sdl::render {
@@ -19,8 +21,8 @@ pub struct SdlRenderer
     u64 frames;
 }
 
-static SdlRenderer MuSdl;
-static bool MuSdlReady = false;
+SdlRenderer MuSdl;
+bool MuSdlReady = false;
 
 /// Creates SDL's renderer for an SDL_Window pointer.
 pub bool sdlStart(rawptr window)

@@ -10,6 +10,7 @@
 // mz_zip_archive is opaque here: give it rawptr storage of at least 512
 // 8-aligned bytes, zero it with mz_zip_zero_struct first.
 
+import core::cchar { cchar };
 pub const i32 MZ_DEFAULT_COMPRESSION = -1;
 pub const i32 MZ_NO_ERROR = 0;
 
