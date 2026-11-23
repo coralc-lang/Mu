@@ -1,4 +1,4 @@
-I'm going only by this doc, not the code, so treat the specifics as things to check. Here's what in it affects your plan, in the order I'd hit it.
+These things are mostly stale, as there is no use of wallvm again, it is muvm. make sure you check these against the current muvm. the things that exist need to be fixed.
 
 **Bounds checks**
 - `irPassSafety` is gated to O0 and runs before the pipeline. Make the gate its own `SafetyMode` instead of tying it to the opt level, but keep it running *first*. Then your existing `range`, `range_br_elim`, `branchprop` and `gvn` passes remove provably redundant checks, so you get bounds-check elimination without writing a new pass.

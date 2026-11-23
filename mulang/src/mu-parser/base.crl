@@ -52,7 +52,7 @@ pub extend Parser
 {
     void init(Lexer* lx, Diags* dg, Arena* ar)
     {
-        self = Parser {
+        *self = Parser {
             .lexer = lx,
             .diags = dg,
             .arena = ar,
@@ -2950,7 +2950,7 @@ pub extend Parser
 // {
 //     void init(Lexer* lx, Diags* dg, Arena* ar)
 //     {
-//         self = Parser {
+//         *self = Parser {
 //             .lexer = lx,
 //             .diags = dg,
 //             .arena = ar,

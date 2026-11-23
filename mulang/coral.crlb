@@ -4,13 +4,12 @@ strict = true;
 build "muc" {
     root       = "src/";
     entry      = "mu-frontend/muc.crl";
-    target     = "x86_64";
     opt        = "debug";
     output     = "build/muc";
     module_map = ".coral/modules.map";
     cache_dir  = ".coral/cache";
 
-    flags = ["--strict", "-w"];
+    flags = ["--strict"];
 
     modules = [
         "mu-core",
@@ -42,10 +41,6 @@ alias frontend = "mu-frontend";
 task "run" {
     after = ["build"];
     exec  = "build/muc";
-}
-
-task "test" {
-    exec = "build/muc --emit-ir /home/cerie/Projects/mulang/tests/pass/p12_control_flow_scalars.mu -o generics.mull";
 }
 
 task "add" {

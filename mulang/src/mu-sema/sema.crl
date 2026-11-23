@@ -149,7 +149,7 @@ struct SliceLive
     SliceLive* next;
 }
 
-// escape summary of one function's parameters (self = param 0)
+// escape summary of one function's parameters (*self = param 0)
 struct FnSum
 {
     Decl* decl;
@@ -195,7 +195,7 @@ pub struct Checker
 
     void init(Arena* a, Diags* d, PtrList* decls)
     {
-        self = Checker {
+        *self = Checker {
             .arena = a,
             .diags = d,
             .decls = decls,
