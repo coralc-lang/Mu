@@ -1,0 +1,187 @@
+#[[no_drop_all]]
+// Named-type resolution and aggregate IR types. Struct layout mirrors
+// coral-ir (compiler/coral-ir/types.crl): declaration-order fields through
+// createStructTypeAlign; variant = { i32 tag; union { case structs } payload }
+// with case structs overlapping at offset 0 via IrTypeKind::Union.
+import muvm::irtypes { IrContext, IrType, IrTypeKind, IrStructType };
+import std::mman { alloc };
+
+use backend::base { Backend };
+use backend::irtype { muType };
+use ast::ast {
+    Loc, Type, TypeKind, Expr, ExprKind, Decl, DeclKind, FieldDecl, VariantCase,
+    RtKind, RType, mkType, PtrList, newList, listPush
+};
+use common::token { BuiltinKind, parseLiteralU64 };
+use core::arena { Arena };
+
+pub extend Backend
+{
+    // last `::`-separated segment of a possibly-qualified name
+    str lastSeg(str path)
+    {
+        usize cut = 0;
+        usize i = 0;
+        while (i + 1 < path.len)
+        {
+            if (path.ptr[i] == ':' && path.ptr[i + 1] == ':') cut = i + 2;
+            i = i + 1;
+        }
+        return str::fromParts(path.ptr + cut, path.len - cut);
+    }
+
+    // first decl whose name matches `name` (exact, then last-segment match
+    // so `mod::Type` annotations resolve to the local `Type` decl for now —
+    // real module qualification lands with the module system)
+    Decl* findDecl(str name)
+    {
+        str want = self.lastSeg(name);
+        usize i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d != null && d->name.len > 0 && d->name.equals(name)) return d;
+            i++;
+        }
+        i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d != null && d->name.len > 0 && self.lastSeg(d->name).equals(want)) return d;
+            i++;
+        }
+        return null;
+    }
+
+    // the bare type name a Type* annotation refers to (Name kind only)
+    str typeNameOf(Type* t)
+    {
+        if (t == null) return str::empty();
+        if (t->kind == TypeKind::Name) return self.lastSeg(t->text);
+        return str::empty();
+    }
+
+    Decl* findTypeDecl(str name)
+    {
+        Decl* d = self.findDecl(name);
+        u32 guard = 0;
+        while (d != null && guard++ < 16)
+        {
+            if (d->kind == DeclKind::DcStruct || d->kind == DeclKind::DcVariant) return d;
+            if (d->kind == DeclKind::DcTypeAlias && d->target != null)
+            {
+                str tn = self.typeNameOf(d->target);
+                if (tn.len == 0) return null;
+                d = self.findDecl(tn);
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    RType* builtinRt(BuiltinKind b)
+    {
+        switch (b)
+        {
+            BuiltinKind::I8 => { return mkType(self.arena, RtKind::RtInt, 8, "i8", null, null); },
+            BuiltinKind::I16 => { return mkType(self.arena, RtKind::RtInt, 16, "i16", null, null); },
+            BuiltinKind::I32 => { return mkType(self.arena, RtKind::RtInt, 32, "i32", null, null); },
+            BuiltinKind::I64 => { return mkType(self.arena, RtKind::RtInt, 64, "i64", null, null); },
+            BuiltinKind::Isize => { return mkType(self.arena, RtKind::RtInt, 64, "isize", null, null); },
+            BuiltinKind::U8 => { return mkType(self.arena, RtKind::RtUInt, 8, "u8", null, null); },
+            BuiltinKind::U16 => { return mkType(self.arena, RtKind::RtUInt, 16, "u16", null, null); },
+            BuiltinKind::U32 => { return mkType(self.arena, RtKind::RtUInt, 32, "u32", null, null); },
+            BuiltinKind::U64 => { return mkType(self.arena, RtKind::RtUInt, 64, "u64", null, null); },
+            BuiltinKind::Usize => { return mkType(self.arena, RtKind::RtUInt, 64, "usize", null, null); },
+            BuiltinKind::F32 => { return mkType(self.arena, RtKind::RtFloat, 32, "f32", null, null); },
+            BuiltinKind::F64 => { return mkType(self.arena, RtKind::RtFloat, 64, "f64", null, null); },
+            BuiltinKind::Bool => { return mkType(self.arena, RtKind::RtBool, 0, "bool", null, null); },
+            BuiltinKind::Char => { return mkType(self.arena, RtKind::RtChar, 0, "char", null, null); },
+            BuiltinKind::Str => { return mkType(self.arena, RtKind::RtStr, 0, "str", null, null); },
+            BuiltinKind::String => { return mkType(self.arena, RtKind::RtStr, 0, "string", null, null); },
+            else => { return null; }
+        }
+    }
+
+    // fixed-array length from `T[N]` — literal ints only for now
+    u64 arrayLenOf(Type* t)
+    {
+        if (t == null || t->len == null) return 0;
+        if (t->len->kind != ExprKind::Int) return 0;
+        u64 v = 0;
+        parseLiteralU64(t->len->text, &v);
+        return v;
+    }
+
+    // Deep type resolution — mirrors sema::resolveType but keeps the fixed
+    // array length (width) and distinguishes `T[N]` from `Array<T>`.
+    // Returns null on unresolvable input; callers fall back or error.
+    RType* resolveTypeDeep(Type* t, u32 depth)
+    {
+        if (t == null || depth > 24) return null;
+        switch (t->kind)
+        {
+            TypeKind::Name => {
+                if (t->builtin != BuiltinKind::None)
+                {
+                    return self.builtinRt(t->builtin);
+                }
+                str n = self.lastSeg(t->text);
+                if (n.equals("void")) return mkType(self.arena, RtKind::RtVoid, 0, n, null, null);
+                if (n.equals("Array"))
+                {
+                    RType* e = null;
+                    if (t->args != null && t->args->len > 0)
+                        e = self.resolveTypeDeep((Type*)t->args->data[0], depth + 1);
+                    // dynamic Array<T> stays RtNamed so the backend can give
+                    // it the owning {ptr,len,cap} layout
+                    PtrList* args = newList(self.arena);
+                    if (e != null) listPush(args, (rawptr)e);
+                    return mkType(self.arena, RtKind::RtNamed, 0, "Array", e, args);
+                }
+                // transparent alias: resolve through to the target type
+                Decl* al = self.findDecl(n);
+                if (al != null && al->kind == DeclKind::DcTypeAlias && al->target != null)
+                    return self.resolveTypeDeep(al->target, depth + 1);
+                PtrList* args = null;
+                if (t->args != null && t->args->len > 0)
+                {
+                    args = newList(self.arena);
+                    usize i = 0;
+                    while (i < t->args->len)
+                    {
+                        listPush(args, (rawptr)self.resolveTypeDeep((Type*)t->args->data[i], depth + 1));
+                        i++;
+                    }
+                }
+                return mkType(self.arena, RtKind::RtNamed, 0, n, null, args);
+            },
+            TypeKind::Array => {
+                return mkType(self.arena, RtKind::RtArray, self.arrayLenOf(t), str::empty(),
+                              self.resolveTypeDeep(t->elem, depth + 1), null);
+            },
+            TypeKind::Slice => {
+                return mkType(self.arena, RtKind::RtSlice, 0, str::empty(),
+                              self.resolveTypeDeep(t->elem, depth + 1), null);
+            },
+            TypeKind::Tuple => {
+                PtrList* items = newList(self.arena);
+                if (t->items != null)
+                {
+                    usize i = 0;
+                    while (i < t->items->len)
+                    {
+                        listPush(items, (rawptr)self.resolveTypeDeep((Type*)t->items->data[i], depth + 1));
+                        i++;
+                    }
+                }
+                return mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, items);
+            },
+            TypeKind::Dyn => {
+                return mkType(self.arena, RtKind::RtDyn, 0, self.lastSeg(t->text), null, null);
+            },
+        }
+        return null;
+    }
+}

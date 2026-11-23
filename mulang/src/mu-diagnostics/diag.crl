@@ -1,4 +1,9 @@
 #[[no_drop_all]]
+
+import std::ios { print, println, _spaces };
+import std::string { String };
+import std::vec { Vec };
+
 usize width(usize n)
 {
     usize w = 1;

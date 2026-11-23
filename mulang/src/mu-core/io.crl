@@ -1,5 +1,7 @@
 #[[no_drop_all]]
 import std::mman { alloc };
+import std::string { String };
+import std::ios { print };
 import std { fios::{fileReadAll, fileOpen, fileWrite, fileClose, FileHandle}, fs::{IoError}, cmd::commandLine };
 
 pub Result<str, str> writeString(str path, str data)

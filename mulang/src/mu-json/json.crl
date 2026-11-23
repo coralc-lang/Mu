@@ -1,4 +1,6 @@
 #[[no_drop_all]]
+import std::string { String };
+import std::ios { println };
 import std::json { JsonValue, JsonPair, serialize, JsonType };
 use diag::diag { Diags, DiagRec };
 

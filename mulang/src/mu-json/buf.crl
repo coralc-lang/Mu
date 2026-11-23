@@ -1,4 +1,6 @@
 #[[no_drop_all]]
+import std::string { String };
+import std::ios { print };
 use diag::diag { Diags, DiagRec };
 
 // The engine's in-game test editor reads diagnostics through this format

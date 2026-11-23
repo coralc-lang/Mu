@@ -1,5 +1,6 @@
 #[[no_drop_all]]
 import std { cmd::commandLine };
+import std::ios { print };
 import std::fs { statPath, getFileType, createDir, Stat, FileType, IoError };
 import muvm::irPrinter { IrPrinter };
 import muvm::irtypes { IrContext, IrModule };
