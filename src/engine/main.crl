@@ -37,10 +37,9 @@ use scene::components { componentsInit };
 use script::abi { BindingEntry, BindingTable };
 use script::loader { ScriptHost, scriptSystem };
 use script::bindings { ScriptBinding, ScriptBindings };
-use script::mualloc { __mu_alloc, __mu_realloc, __mu_free, __mu_memcpy, __mu_memset };
+use script::mualloc { __mu_alloc, __mu_realloc, __mu_free, __mu_memcpy, __mu_memset, __mu_trap };
 use script::abi { Native };
 import std::env { get };
-import std::hash { fnv1aStr };
 import std::string { String };
 import std::ios { println };
 
@@ -91,13 +90,14 @@ pub i32 main()
     // script slots hang off the scene. Nothing runs until the loop calls
     // scriptSystem each tick.
     MuBindings = BindingTable::new(MuBindingEntries, 128);
-    // __mu_* runtime bridge: keyed by FNV-1a of the canonical symbol name,
-    // matching what the Mu compiler emits for extern calls.
-    MuBindings.addFunction(fnv1aStr("__mu_alloc"),   Native::AllocFn   { .f = __mu_alloc });
-    MuBindings.addFunction(fnv1aStr("__mu_realloc"), Native::ReallocFn { .f = __mu_realloc });
-    MuBindings.addFunction(fnv1aStr("__mu_free"),    Native::FreeFn    { .f = __mu_free });
-    MuBindings.addFunction(fnv1aStr("__mu_memcpy"),  Native::MemCpyFn  { .f = __mu_memcpy });
-    MuBindings.addFunction(fnv1aStr("__mu_memset"),  Native::MemSetFn  { .f = __mu_memset });
+    // __mu_* runtime bridge: keys are FNV-1a-64 of the canonical symbol
+    // name, computed at compile time (see core/hash.crl).
+    MuBindings.addFunction(13900922427759179383, Native::AllocFn   { .f = __mu_alloc });
+    MuBindings.addFunction(15658739354731702640, Native::ReallocFn { .f = __mu_realloc });
+    MuBindings.addFunction(16945746050097918036, Native::FreeFn    { .f = __mu_free });
+    MuBindings.addFunction(1256632633371454811,  Native::MemCpyFn  { .f = __mu_memcpy });
+    MuBindings.addFunction(9798132637355408465,  Native::MemSetFn  { .f = __mu_memset });
+    MuBindings.addFunction(14383532703630422997, Native::TrapFn    { .f = __mu_trap });
     MuHost = ScriptHost::new(&MuBindings);
     MuScripts = ScriptBindings::new(&MuScene, MuBindingSlots, 64);
     println("[mu] script: bindings={} bindingCapacity={} slots={}",

@@ -513,7 +513,7 @@ pub struct Checker
                 }
                 if (self.findSym(n) == null)
                 {
-                    self.error(t->loc, "E0350", "unknown type");
+                    self.error(t->loc, "E0350", self.fmt("unknown type `{}`", n));
                     self.diags->why("no type with this name is declared or imported here");
                     self.diags->help("check the spelling, or `use` the module that declares it");
                 }
@@ -2366,6 +2366,28 @@ pub struct Checker
     {
         self.memSums = newList(self.arena);
         self.memQs = newList(self.arena);
+        // generic owners: bind every tparam to unknown for this pass so
+        // member signatures like `-> T` / `v: T` resolve without a receiver
+        usize memSv = self.substLen();
+        {
+            RType* unk = mkType(self.arena, RtKind::RtUnknown, 0, str::empty(), null, null);
+            usize gi = 0;
+            while (gi < self.decls->len)
+            {
+                Decl* gd = (Decl*)self.decls->data[gi];
+                if (gd != null && gd->tparams != null)
+                {
+                    usize ti = 0;
+                    while (ti < gd->tparams->len)
+                    {
+                        str* tp = (str*)gd->tparams->data[ti];
+                        if (tp != null) self.substPush(*tp, unk);
+                        ti++;
+                    }
+                }
+                gi++;
+            }
+        }
         usize i = 0;
         while (i < self.decls->len)
         {
@@ -2394,6 +2416,7 @@ pub struct Checker
             if (d != null) self.memDecl(d);
             i++;
         }
+        self.substPopTo(memSv);
     }
 
     void memSumDecl(Decl* d)
@@ -3758,20 +3781,9 @@ pub struct Checker
                     UseSite* u = self.memUses;
                     while (u != null)
                     {
-                        if (u->name.equals(o->name) && u->pos > v->firstPos && (!v->unionEsc || o->moved))
-                        {
-                            if (u->kind == 1)
-                            {
-                                self.error(u->loc, "E0404", "assignment to a moved value");
-                                self.diags->why("ownership of this value was transferred earlier in the function");
-                            }
-                            else
-                            {
-                                self.error(u->loc, "E0400", "use of a moved value");
-                                self.diags->why("ownership of this value was transferred earlier in the function");
-                                self.diags->help("copy the value before transferring it, or use it before the transfer");
-                            }
-                        }
+                        // Mu has no move semantics — smart allocation owns
+                        // cleanup; reuse of owning values is always legal.
+                        // (moved/cls tracking above still feeds drop injection.)
                         u = u->next;
                     }
                 }

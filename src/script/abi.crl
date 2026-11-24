@@ -31,6 +31,7 @@ pub variant Native
     FreeFn { void(usize, usize) f; }            // fn(usize, usize)
     MemCpyFn { void(usize, usize, usize) f; }   // fn(usize, usize, usize)
     MemSetFn { void(usize, usize, usize) f; }   // fn(usize, usize, usize)
+    TrapFn { void(u64, u64, u64, usize, u64, usize) f; } // _trap(kind,a,b,file,line,fn)
 }
 
 pub variant Binding

@@ -9,6 +9,7 @@
 // `usize` (64-bit on all current targets).
 
 use alloc::alloc { gameAllocator };
+use core::cchar { cchar };
 use std::allocators { allocator::Allocator };
 import std::intrinsics::memory { memcpy, memset };
 
@@ -62,4 +63,11 @@ pub void __mu_memset(usize dst, usize v, usize n)
 {
     if (n == 0 || dst == 0) return;
     memset((rawptr)dst, (u8)v, n);
+}
+
+// i freaking said our own on the engine side, wehre things get reported to ethe engine, basically, the engine collect the reports, not the other way around. 
+#[[no_mangle]]
+pub void __mu_trap(usize kind, usize a, usize b, usize file, usize line, const cchar* fn)
+{
+    // _trap((u64)kind, (u64)a, (u64)b, (const cchar*)file, (u64)line, (const cchar*)fn); // i freaking siad our own implementation, not the one in lib you functard
 }

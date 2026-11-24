@@ -29,6 +29,7 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
     be.out = be.ctx->createModule(moduleName);
     be.decls = decls;
     be.funcSyms = null;
+    be.externSyms = null;
     be.func = null;
     be.curBlock = null;
     be.builder = IrBuilder::new(be.ctx);

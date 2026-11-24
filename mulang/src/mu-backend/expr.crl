@@ -24,6 +24,10 @@ pub extend Backend
     RType* rtOfExpr(Expr* e)
     {
         if (e == null) return null;
+        // `self` inside a member body takes the instantiated owner type so
+        // generic calls mangle with concrete args (Array<i32>, not Array<T>)
+        if (e->kind == ExprKind::Name && e->name.equals("self") && self.memberSelfRt != null)
+            return self.memberSelfRt;
         if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown) return e->rtype;
         if (e->kind == ExprKind::Name)
         {
@@ -32,6 +36,26 @@ pub extend Backend
         }
         if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown && e->rtype->kind != RtKind::RtVoid)
             return e->rtype;
+        // field access: resolve the member's declared type through the owner
+        if (e->kind == ExprKind::Field && e->a != null)
+        {
+            RType* brt2 = self.rtOfExpr(e->a);
+            if (brt2 != null && brt2->kind == RtKind::RtNamed)
+            {
+                Decl* td = self.findTypeDecl(brt2->name);
+                if (td != null && td->fields != null)
+                {
+                    usize fi = 0;
+                    while (fi < td->fields->len)
+                    {
+                        FieldDecl* fd = (FieldDecl*)td->fields->data[fi];
+                        if (fd != null && fd->name.equals(e->name) && fd->type != null)
+                            return self.resolveTypeDeep(fd->type, 0);
+                        fi++;
+                    }
+                }
+            }
+        }
         return null;
     }
 
@@ -174,7 +198,7 @@ pub extend Backend
     // payloads index is within the case struct — caller handles the union)
     bool fieldLookup(RType* baseRt, str fname, i32* idxOut, IrType** tyOut, Decl** declOut, u32* caseOut)
     {
-        if ((baseRt->kind == RtKind::RtSlice || baseRt->kind == RtKind::RtArray) && fname.equals("len"))
+        if (baseRt != null && (baseRt->kind == RtKind::RtSlice || baseRt->kind == RtKind::RtArray) && fname.equals("len"))
         {
             *idxOut = 1;
             *tyOut = self.ctx->tyInt(64);
@@ -841,9 +865,95 @@ pub extend Backend
     // extern/native call: params typed from lowered args, ret from e->rtype
     IrValue* lowerExternNamed(Expr* e, str name)
     {
-        IrFunc* f = self.externShellFor(name);
+        // type the extern signature from the call site's argument types so
+        // injected/runtime calls (__mu_free etc.) get the right arity
+        usize n = e->list != null ? e->list->len : 0;
+        IrType** pts = (IrType**)self.arena->alloc((usize)(n == 0 ? 1 : n) * @sizeof(IrType*), 8);
+        usize i = 0;
+        while (i < n)
+        {
+            RType* art = self.rtOfExpr((Expr*)e->list->data[i]);
+            IrType* ait = art != null ? self.irOf(art) : null;
+            pts[i] = ait != null ? ait : self.ctx->tyInt(64);
+            i++;
+        }
+        // `__mu_free(agg)` / `__mu_realloc(agg)` — the mem pass hands over the
+        // whole slice/array/string aggregate; the engine ABI is (data ptr,
+        // byte size), so expand field0/field1 here.
+        if ((name.equals("__mu_free") || name.equals("__mu_realloc")) && n == 1)
+        {
+            Expr* a0 = (Expr*)e->list->data[0];
+            RType* art = self.rtOfExpr(a0);
+            if (art != null && (art->kind == RtKind::RtSlice || art->kind == RtKind::RtArray || art->kind == RtKind::RtStr))
+                return self.lowerExternSliceCall(e, name, a0, art);
+        }
+        IrFunc* f = self.externShellForTy(name, self.ctx->tyInt(64), pts, (u32)n);
         if (f == null) return null;
         return self.emitCallTo(f, e);
+    }
+
+    // sentinel for handled-but-void builtin methods (null means unhandled)
+    IrValue* voidVal() { return self.ctx->constInt(self.ctx->tyInt(64), 0); }
+
+    // byte size of an IR type (no tail padding — realloc only needs >= live bytes)
+    usize irTypeSize(IrType* t)
+    {
+        if (t == null) return 8;
+        switch (t->kind)
+        {
+            IrTypeKind::Int => { return (usize)(t->width / 8); },
+            IrTypeKind::Float => { return (usize)(t->width / 8); },
+            IrTypeKind::Ptr => { return 8; },
+            IrTypeKind::Array => { return self.irTypeSize(t->elem) * (usize)t->count; },
+            IrTypeKind::Struct =>
+            {
+                usize s = 0;
+                u32 i = 0;
+                while (i < t->nparams)
+                {
+                    s = s + self.irTypeSize(t->params[i]);
+                    i++;
+                }
+                return s;
+            },
+            else => { return 8; }
+        }
+    }
+
+    IrValue* lowerExternSliceCall(Expr* e, str name, Expr* argExpr, RType* art)
+    {
+        IrValue* av = self.lowerExpr(argExpr);
+        if (av == null) return null;
+        // element IR type for the data pointer + byte size
+        RType* et = null;
+        if (art->kind == RtKind::RtSlice || art->kind == RtKind::RtArray) et = art->elem;
+        IrType* eit = et != null ? self.irOf(et) : self.ctx->tyInt(8);
+        if (eit == null) eit = self.ctx->tyInt(8);
+        IrType* pty = self.ctx->tyPtr(eit);
+        IrValue* fp = self.gepField(av, 0);
+        IrValue* lp = self.gepField(av, 1);
+        IrInst* pv = self.builder.load(pty, fp);
+        IrInst* lv = self.builder.load(self.ctx->tyInt(64), lp);
+        if (pv == null || lv == null) return null;
+        // byte size = len * elemsize
+        usize esz = self.irTypeSize(eit);
+        IrValue* sv = &lv->base;
+        if (esz != 1)
+        {
+            IrValue* c = self.ctx->constInt(self.ctx->tyInt(64), (u64)esz);
+            IrInst* m = self.builder.mul(&lv->base, c);
+            if (m != null) sv = &m->base;
+        }
+        IrType*[2] dpts;
+        dpts[0] = pty;
+        dpts[1] = self.ctx->tyInt(64);
+        IrFunc* f = self.externShellForTy(name, self.ctx->tyInt(64), dpts, 2);
+        if (f == null) return null;
+        IrValue*[2] cargs;
+        cargs[0] = &pv->base;
+        cargs[1] = sv;
+        IrInst* call = self.builder.call(&f->base, cargs, 2);
+        return call != null ? &call->base : null;
     }
 
     // shared arg lowering + call emission for fn/extern targets
@@ -1274,8 +1384,12 @@ pub extend Backend
         // Option/Result helpers
         if (rr->kind == RtKind::RtNamed && self.isBuiltinVariant(rr->name))
             return self.lowerVariantMethod(e, recv, mname, rr);
-        // engine containers: opaque handles -> extern calls
-        if (rr->kind == RtKind::RtNamed && rr->args != null)
+        // engine containers: opaque handles -> extern calls (only the
+        // builtin container names — generic library structs like Array<T>
+        // have real member fns and must not be externed)
+        if (rr->kind == RtKind::RtNamed && rr->args != null &&
+            (rr->name.equals("Map") || rr->name.equals("Set") || rr->name.equals("Queue") ||
+             rr->name.equals("Pool") || rr->name.equals("Bitset")))
             return self.lowerContainerMethod(e, recv, mname, rr);
         return null;
     }
@@ -1721,6 +1835,52 @@ pub extend Backend
             IrValue* z = self.ctx->constInt(self.ctx->tyInt(64), 0);
             return self.emitBinaryOp(Op::Eq, lv, z, e->loc);
         }
+        if (slice)
+        {
+            // slice primitives the library builds on: reserve(cap) reallocs
+            // the data pointer through the game allocator; setLen(n) writes
+            // the length. Capacity itself lives in the owning Array<T>.
+            IrValue* sfp = self.gepField(ra, 0);
+            IrValue* sfl = self.gepField(ra, 1);
+            if (sfp == null || sfl == null) return null;
+            if (mname.equals("reserve"))
+            {
+                if (e->list == null || e->list->len == 0) return null;
+                IrValue* cv = self.lowerExpr((Expr*)e->list->data[0]);
+                if (cv == null) return null;
+                IrInst* pl = self.builder.load(self.ctx->tyPtr(et), sfp);
+                if (pl == null) return null;
+                u32 esz = self.ctx->irTypeSizeOf(et);
+                if (esz == 0) esz = 1;
+                IrValue* nb = self.emitBinaryOp(Op::Mul, cv, self.ctx->constInt(self.ctx->tyInt(64), (u64)esz), e->loc);
+                if (nb == null) return null;
+                IrFunc* rf = self.externShellForTy("__mu_realloc", self.ctx->tyInt(64), null, 2);
+                if (rf == null) return null;
+                IrValue** ra2 = (IrValue**)alloc<IrValue*>(2);
+                ra2[0] = self.asI64(&pl->base); ra2[1] = nb;
+                IrInst* rc = self.builder.call(&rf->base, ra2, 2);
+                dealloc<IrValue*>(ra2);
+                if (rc == null) return null;
+                IrInst* bc = self.builder.bitcast(&rc->base, self.ctx->tyPtr(et));
+                if (bc != null) self.builder.store(&bc->base, sfp);
+                return self.voidVal();
+            }
+            if (mname.equals("setLen"))
+            {
+                if (e->list == null || e->list->len == 0) return null;
+                IrValue* nv = self.lowerExpr((Expr*)e->list->data[0]);
+                if (nv == null) return null;
+                self.builder.store(nv, sfl);
+                return self.voidVal();
+            }
+            if (mname.equals("clear"))
+            {
+                self.builder.store(self.ctx->constInt(self.ctx->tyInt(64), 0), sfl);
+                return self.voidVal();
+            }
+            self.error(e->loc, "E0411", self.fmt("no slice method `{}`", mname));
+            return null;
+        }
         if (!dynamic)
         {
             self.error(e->loc, "E0411", "method needs a dynamic array");
@@ -1783,7 +1943,7 @@ pub extend Backend
             // len+1
             IrValue* nl = self.emitBinaryOp(Op::Add, len, self.ctx->constInt(self.ctx->tyInt(64), 1), e->loc);
             if (nl != null) self.builder.store(nl, fl);
-            return null; // push returns void
+            return self.voidVal(); // push returns void
         }
         if (mname.equals("pop"))
         {

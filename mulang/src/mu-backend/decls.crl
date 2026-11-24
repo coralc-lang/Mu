@@ -296,11 +296,6 @@ pub extend Backend
             *a = IrValue { IrValueKind::Arg, pt[k], self.ctx->nextValueId(), 0, str::empty(), null, 0, 0 };
             f->addArg(a);
         }
-        IrBlock* entry = self.ctx->createBlock("entry");
-        f->addBlock(entry);
-        IrBuilder b = IrBuilder::new(self.ctx);
-        b.pos(entry, null);
-        b.noret();
         self.out->addFunc(f);
         FuncSym* fs = (FuncSym*)self.arena->alloc(@sizeof(FuncSym), 8);
         fs->declIndex = ~(usize)0;
