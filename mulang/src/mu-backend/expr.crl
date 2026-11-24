@@ -10,7 +10,7 @@ use backend::types;
 use ast::ast {
     Loc, Op, Expr, ExprKind, Type, TypeKind, newExpr, Decl, DeclKind, VariantCase, FieldDecl, Param,
     Stmt, StmtKind, FieldInit, ArrayItem, Prong,
-    RtKind, RType, mkType,
+    RtKind, RType, mkType, typeTextParse,
     PtrList, newList, listPush
 , FL_SPREAD, FL_ELSE};
 use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64 };
@@ -825,10 +825,20 @@ pub extend Backend
                 Decl* vd = self.findVariantCaseDecl(cname, &caseName);
                 if (vd != null)
                     return self.lowerVariantCtor(e, vd, caseName, null);
-                // `Type::fn` assoc
-                Decl* td = self.findTypeDecl(owner);
+                // `Type::fn` assoc — owner may carry generic args `Array<i32>`
+                Type* ot = typeTextParse(self.arena, owner);
+                str ownerBase = ot != null && ot->args != null ? ot->text : owner;
+                Decl* td = self.findTypeDecl(ownerBase);
                 if (td != null)
-                    return self.lowerAssocCall(e, td, leaf, null);
+                {
+                    if (td->kind == DeclKind::DcVariant)
+                    {
+                        RType* ort = ot != null ? self.resolveTypeDeep(ot, 0) : null;
+                        return self.lowerVariantCtor(e, td, leaf, ort);
+                    }
+                    RType* ort = ot != null ? self.resolveTypeDeep(ot, 0) : null;
+                    return self.lowerAssocCall(e, td, leaf, ort);
+                }
                 // `Mu::native` / qualified extern -> extern symbol
                 return self.lowerExternNamed(e, cname);
             }

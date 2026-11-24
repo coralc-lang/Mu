@@ -547,3 +547,148 @@ pub UseSpec* newUseSpec(Arena* a)
     u->loc.col = 0;
     return u;
 }
+
+// ---------- type-from-text (generic args inside expression paths) ----------
+// `Array<i32>::new()` carries its generic args in the callee name text;
+// sema/backend re-parse them here into Type* trees for resolveType*.
+
+struct TPCur { str s; usize p; }
+
+void ttWs(TPCur* c) { while (c->p < c->s.len && (c->s.ptr[c->p] == ' ' || c->s.ptr[c->p] == '\t')) c->p++; }
+
+bool ttIdentCh(u8 ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'; }
+
+Type* ttType(Arena* a, TPCur* c);
+
+// path: ident (:: ident)*  — stops before '<', '[', '(', ',', '>', ')'
+Type* ttPath(Arena* a, TPCur* c)
+{
+    ttWs(c);
+    usize start = c->p;
+    while (c->p < c->s.len)
+    {
+        u8 ch = c->s.ptr[c->p];
+        if (ttIdentCh(ch) || ch == ':') { c->p++; continue; }
+        break;
+    }
+    str text = c->p > start ? str::fromParts(c->s.ptr + start, c->p - start) : str::empty();
+    Type* t = newType(a, TypeKind::Name, Loc { .line = 0, .col = 0 });
+    t->text = text;
+    // builtin scalar names resolve through the same path as parsed types
+    if (text.equals("i8")) t->builtin = BuiltinKind::I8;
+    else if (text.equals("i16")) t->builtin = BuiltinKind::I16;
+    else if (text.equals("i32")) t->builtin = BuiltinKind::I32;
+    else if (text.equals("i64")) t->builtin = BuiltinKind::I64;
+    else if (text.equals("isize")) t->builtin = BuiltinKind::Isize;
+    else if (text.equals("u8")) t->builtin = BuiltinKind::U8;
+    else if (text.equals("u16")) t->builtin = BuiltinKind::U16;
+    else if (text.equals("u32")) t->builtin = BuiltinKind::U32;
+    else if (text.equals("u64")) t->builtin = BuiltinKind::U64;
+    else if (text.equals("usize")) t->builtin = BuiltinKind::Usize;
+    else if (text.equals("f32")) t->builtin = BuiltinKind::F32;
+    else if (text.equals("f64")) t->builtin = BuiltinKind::F64;
+    else if (text.equals("bool")) t->builtin = BuiltinKind::Bool;
+    else if (text.equals("char")) t->builtin = BuiltinKind::Char;
+    else if (text.equals("str")) t->builtin = BuiltinKind::Str;
+    else if (text.equals("string")) t->builtin = BuiltinKind::String;
+    return t;
+}
+
+Type* ttType(Arena* a, TPCur* c)
+{
+    ttWs(c);
+    if (c->p >= c->s.len) return null;
+    Type* t = null;
+    u8 ch = c->s.ptr[c->p];
+    if (ch == '(')
+    {
+        // tuple `(A, B)`
+        c->p++;
+        PtrList* items = newList(a);
+        loop {
+            ttWs(c);
+            if (c->p < c->s.len && c->s.ptr[c->p] == ')') { c->p++; break; }
+            Type* it = ttType(a, c);
+            if (it != null) listPush(items, (rawptr)it);
+            ttWs(c);
+            if (c->p < c->s.len && c->s.ptr[c->p] == ',') { c->p++; continue; }
+            if (c->p < c->s.len && c->s.ptr[c->p] == ')') { c->p++; }
+            break;
+        }
+        if (items->len == 1) t = (Type*)items->data[0];
+        else { t = newType(a, TypeKind::Tuple, Loc { .line = 0, .col = 0 }); t->items = items; }
+    }
+    else
+    {
+        t = ttPath(a, c);
+        // generic args `<T, U>` — '>' may be doubled (`>>`) for nesting;
+        // recursion consumes one '>' per level so text scan stays simple
+        ttWs(c);
+        if (c->p < c->s.len && c->s.ptr[c->p] == '<')
+        {
+            c->p++;
+            PtrList* args = newList(a);
+            loop {
+                ttWs(c);
+                if (c->p < c->s.len && c->s.ptr[c->p] == '>') { c->p++; break; }
+                Type* at = ttType(a, c);
+                if (at != null) listPush(args, (rawptr)at);
+                ttWs(c);
+                if (c->p < c->s.len && c->s.ptr[c->p] == ',') { c->p++; continue; }
+                if (c->p < c->s.len && c->s.ptr[c->p] == '>') { c->p++; }
+                break;
+            }
+            t->args = args;
+        }
+    }
+    // suffixes: `[]` slice, `[n]` array, repeated
+    loop {
+        ttWs(c);
+        if (c->p >= c->s.len || c->s.ptr[c->p] != '[') break;
+        c->p++;
+        ttWs(c);
+        if (c->p < c->s.len && c->s.ptr[c->p] == ']')
+        {
+            c->p++;
+            Type* s = newType(a, TypeKind::Slice, Loc { .line = 0, .col = 0 });
+            s->elem = t; s->text = t->text;
+            t = s;
+            continue;
+        }
+        // `[expr]` fixed array — skip to ']' (len expr not recoverable here)
+        usize depth = 1;
+        while (c->p < c->s.len && depth > 0)
+        {
+            if (c->s.ptr[c->p] == '[') depth++;
+            else if (c->s.ptr[c->p] == ']') depth--;
+            c->p++;
+        }
+        Type* ar = newType(a, TypeKind::Array, Loc { .line = 0, .col = 0 });
+        ar->elem = t; ar->len = null; ar->text = t->text;
+        t = ar;
+    }
+    return t;
+}
+
+// entry: parse whole string as a type; null when nothing parses
+pub Type* typeTextParse(Arena* a, str s)
+{
+    if (s.len == 0) return null;
+    TPCur c = TPCur { .s = s, .p = 0 };
+    Type* t = ttType(a, &c);
+    ttWs(&c);
+    if (c.p != s.len) return null;   // trailing garbage -> not a type path
+    return t;
+}
+
+// strip generic args from a path owner: `a::B<T>` -> `a::B`
+pub str stripGenericArgs(str s)
+{
+    usize i = 0;
+    while (i < s.len)
+    {
+        if (s.ptr[i] == '<') return str::fromParts(s.ptr, i);
+        i++;
+    }
+    return s;
+}

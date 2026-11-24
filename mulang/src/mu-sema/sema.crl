@@ -21,7 +21,7 @@ use ast::ast {
     Decl, DeclKind, newDecl, Param, FieldDecl, VariantCase, newVariantCase, newType,
     FieldInit, ArrayItem, UseSpec,
     PtrList, newList, listPush,
-    RtKind, RType, mkType
+    RtKind, RType, mkType, typeTextParse, stripGenericArgs
 , RT_LIT_INT, RT_LIT_FLOAT, RT_LIT_NEG, FL_SPREAD, FL_REST, FL_LET, FL_ELSE, FL_EXTERN, FL_SELF};
 use diag::diag { Diags };
 use common::token { matchWord, BuiltinKind, parseLiteralU64, parseLiteralF64, suffixLen };
@@ -1860,7 +1860,7 @@ pub struct Checker
             {
                 Sym* s = self.findSymOrPath(e->a->a->name);
                 if (s != null && (s->kind == SymKind::SkStruct || s->kind == SymKind::SkVariant || s->kind == SymKind::SkAlias || s->kind == SymKind::SkTrait))
-                    return self.assocCall(s, e->a->name, e);
+                    return self.assocCall(s, e->a->name, e, null);
             }
             RType* obj = self.expr(e->a->a);
             return self.methodCall(obj, e->a->name, e);
@@ -1920,11 +1920,14 @@ pub struct Checker
             {
                 str owner = str::fromParts(name.ptr, cut);
                 str member = str::fromParts(name.ptr + cut + 2, name.len - cut - 2);
-                Sym* os = self.findSymOrPath(owner);
+                // `Array<i32>::new` — generic args ride in the owner text
+                Type* ot = typeTextParse(self.arena, owner);
+                str ownerBase = ot != null && ot->args != null ? ot->text : owner;
+                Sym* os = self.findSymOrPath(ownerBase);
                 if (os != null && (os->kind == SymKind::SkStruct || os->kind == SymKind::SkVariant ||
                     os->kind == SymKind::SkAlias || os->kind == SymKind::SkTrait))
                 {
-                    return self.assocCall(os, member, e);
+                    return self.assocCall(os, member, e, ot != null ? ot->args : null);
                 }
             }
         }
@@ -2106,7 +2109,7 @@ pub struct Checker
         return self.resolveType(d->ret);
     }
 
-    RType* assocCall(Sym* s, str method, Expr* e)
+    RType* assocCall(Sym* s, str method, Expr* e, PtrList* gargs)
     {
         Decl* d = s->decl;
         if (d == null) return self.unknown();
@@ -2139,7 +2142,14 @@ pub struct Checker
             while (ti < d->tparams->len)
             {
                 str* tp = (str*)d->tparams->data[ti];
-                if (tp != null) self.substPush(*tp, unk);
+                if (tp != null)
+                {
+                    // explicit `Type<A,B>::f` args pin the tparams concretely
+                    RType* argRt = null;
+                    if (gargs != null && ti < gargs->len)
+                        argRt = self.resolveType((Type*)gargs->data[ti]);
+                    self.substPush(*tp, argRt != null ? argRt : unk);
+                }
                 ti++;
             }
         }

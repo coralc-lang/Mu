@@ -2004,6 +2004,128 @@ pub extend Parser
         return e;
     }
 
+
+    // speculate: cur is '<' — scan for its matching '>' then require '::'.
+    // saves/restores lexer+cursor state; pure token scan, no diagnostics.
+    bool genericPathAhead()
+    {
+        u8* sL = self.lexer->src; usize sLen = self.lexer->len;
+        usize sPos = self.lexer->pos; usize sLine = self.lexer->line; usize sCol = self.lexer->col;
+        Token sCur = self.cur; Token sNxt = self.nxt;
+        bool sGt = self.hasGtRest; Token sGtR = self.gtRest;
+        usize depth = 1;
+        usize pdepth = 0;
+        bool ok = false;
+        bool done = false;
+        usize steps = 0;
+        Token pendA = self.hasGtRest ? self.gtRest : self.nxt;
+        Token pendB = self.nxt;
+        bool hasB = self.hasGtRest;
+        usize pi = 0;
+        while (!done && steps < 8192)
+        {
+            Token t;
+            if (pi == 0) t = pendA;
+            else if (pi == 1 && hasB) t = pendB;
+            else t = self.lexer->next();
+            pi++; steps++;
+            switch (t.kind)
+            {
+                TokenKind::Eof | TokenKind::Semicolon | TokenKind::LBrace |
+                TokenKind::RBrace | TokenKind::LBracket | TokenKind::RBracket => { done = true; },
+                TokenKind::LParen => { pdepth++; },
+                TokenKind::RParen =>
+                {
+                    if (pdepth == 0) { done = true; }
+                    else pdepth--;
+                },
+                TokenKind::Less => { depth++; },
+                TokenKind::Greater =>
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        Token nx = self.lexer->next();
+                        ok = (nx.kind == TokenKind::ColonColon);
+                        done = true;
+                    }
+                },
+                TokenKind::Shr =>
+                {
+                    depth -= 2;
+                    if (depth <= 0)
+                    {
+                        Token nx = self.lexer->next();
+                        ok = (depth == 0 && nx.kind == TokenKind::ColonColon);
+                        done = true;
+                    }
+                },
+                TokenKind::GreaterEqual | TokenKind::ShrEqual =>
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        Token nx = self.lexer->next();
+                        ok = (nx.kind == TokenKind::ColonColon);
+                        done = true;
+                    }
+                },
+                else => {},
+            }
+            if (depth < 0) { done = true; ok = false; }
+        }
+        self.lexer->src = sL; self.lexer->len = sLen; self.lexer->pos = sPos;
+        self.lexer->line = sLine; self.lexer->col = sCol;
+        self.cur = sCur; self.nxt = sNxt;
+        self.hasGtRest = sGt; self.gtRest = sGtR;
+        return ok;
+    }
+
+    // render a parsed type back to `<...>`-style text for path names
+    str typeText(Type* t)
+    {
+        if (t == null) return str::empty();
+        str acc = str::empty();
+        switch (t->kind)
+        {
+            TypeKind::Slice => { acc = self.cat3(self.typeText(t->elem), "[]", ""); },
+            TypeKind::Array => { acc = self.cat3(self.typeText(t->elem), "[]", ""); },
+            TypeKind::Tuple =>
+            {
+                acc = "(";
+                if (t->items != null)
+                {
+                    usize i = 0;
+                    while (i < t->items->len)
+                    {
+                        if (i > 0) acc = self.cat3(acc, ", ", "");
+                        acc = self.cat3(acc, self.typeText((Type*)t->items->data[i]), "");
+                        i++;
+                    }
+                }
+                acc = self.cat3(acc, ")", "");
+            },
+            TypeKind::Dyn => { acc = self.cat3("dyn ", t->text, ""); },
+            else => { acc = t->text; },
+        }
+        if (t->args != null && t->args->len > 0)
+            acc = self.cat3(acc, self.typeArgsText(t->args), "");
+        return acc;
+    }
+
+    str typeArgsText(PtrList* g)
+    {
+        str acc = "<";
+        usize i = 0;
+        while (i < g->len)
+        {
+            if (i > 0) acc = self.cat3(acc, ", ", "");
+            acc = self.cat3(acc, self.typeText((Type*)g->data[i]), "");
+            i++;
+        }
+        return self.cat3(acc, ">", "");
+    }
+
     Expr* parsePrimary()
     {
         Loc loc = self.here();
@@ -2067,11 +2189,23 @@ pub extend Parser
                 return self.parseStructLit(name, loc);
             }
             self.advance();
-            while (self.cur.kind == TokenKind::ColonColon && self.nxt.kind == TokenKind::Ident)
-            {
-                self.advance();
-                name = self.cat3(name, "::", self.cur.text);
-                self.advance();
+            loop {
+                // `Name<T>` generic segment — only a path when '>' is
+                // followed by '::' (otherwise '<' is the less-than operator)
+                if (self.cur.kind == TokenKind::Less && self.genericPathAhead())
+                {
+                    PtrList* g = self.parseTypeArgs();
+                    name = self.cat3(name, self.typeArgsText(g), "");
+                    continue;
+                }
+                if (self.cur.kind == TokenKind::ColonColon && self.nxt.kind == TokenKind::Ident)
+                {
+                    self.advance();
+                    name = self.cat3(name, "::", self.cur.text);
+                    self.advance();
+                    continue;
+                }
+                break;
             }
             if (!self.noStruct && self.cur.kind == TokenKind::LBrace)
             {
