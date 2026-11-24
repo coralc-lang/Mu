@@ -865,21 +865,43 @@ pub extend Parser
 
     Type* parseRetType()
     {
-        if (self.cur.kind == TokenKind::Arrow)
-        {
-            self.advance();
-            return self.parseType();
-        }
         if (self.cur.kind == TokenKind::LBrace || self.cur.kind == TokenKind::Semicolon) return null;
         if (self.isTypeStart()) return self.parseType();
-        self.perr("E0200", "expected a return type, `->`, `{`, or `;`");
+        self.perr("E0200", "expected a return type, `{`, or `;`");
         return null;
+    }
+
+    // `<T, U>` type parameter list on type declarations; null when absent.
+    // Entries are str* (arena-allocated) so Decl.tparams can share the list.
+    PtrList* parseTypeParams()
+    {
+        if (self.cur.kind != TokenKind::Less) return null;
+        self.advance();
+        PtrList* list = newList(self.arena);
+        while (self.cur.kind != TokenKind::Greater && !self.atEnd())
+        {
+            if (self.cur.kind == TokenKind::Ident)
+            {
+                str* p = (str*)self.arena->alloc(@sizeof(str), 8);
+                *p = self.cur.text;
+                listPush(list, (rawptr)p);
+                self.advance();
+            }
+            else
+            {
+                self.perr("E0226", "expected a type parameter name");
+                self.advance();
+            }
+            if (!self.match(TokenKind::Comma)) break;
+        }
+        self.expect(TokenKind::Greater);
+        return list;
     }
 
     void rejectGenerics()
     {
         if (self.cur.kind != TokenKind::Less) return;
-        self.perr("E0226", "user-defined generics are not supported; built-in containers such as `Array<T>` and `Map<K, V>` keep their type arguments");
+        self.perr("E0226", "generics are only supported on `struct` and `variant` declarations");
         self.advance();
         usize depth = 1;
         while (depth > 0 && !self.atEnd())
@@ -972,7 +994,7 @@ pub extend Parser
         Decl* d = newDecl(self.arena, DeclKind::DcStruct, loc);
         d->isPub = isPub;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
-        self.rejectGenerics();
+        d->tparams = self.parseTypeParams();
         self.expect(TokenKind::LBrace);
         d->fields = newList(self.arena);
         d->members = newList(self.arena);
@@ -1076,7 +1098,7 @@ pub extend Parser
         Decl* d = newDecl(self.arena, DeclKind::DcVariant, loc);
         d->isPub = isPub;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
-        self.rejectGenerics();
+        d->tparams = self.parseTypeParams();
         self.expect(TokenKind::LBrace);
         d->cases = newList(self.arena);
         while (self.cur.kind != TokenKind::RBrace && !self.atEnd())

@@ -18,6 +18,7 @@ use json::buf { printBufReport };
 use json::json { printJsonReport };
 use json::lsp { runLsp };
 use backend::emit { emitModule, BackendModule };
+use frontend::modules { loadModules, loadModuleFile };
 
 
 Option<str> nextArg(str all, usize* pos)
@@ -121,6 +122,12 @@ bool createDirAll(str path)
         }
     }
     return true;
+}
+
+bool fileExistsLocal(str path)
+{
+    Result<str, str> r = readFile(path);
+    return r.isOk();
 }
 
 str outPathFor(Arena* arena, str outDir, str input, str ext)
@@ -282,6 +289,21 @@ pub i32 main()
     Parser p;
     p.init(&lx, &diags, &arena);
     PtrList* decls = p.parseFile();
+
+    // always load the prelude (engine math types, Option/Result, Array<T>)
+    if (diags.errors == 0)
+    {
+        str prelude = "lib/prelude.mu";
+        if (!fileExistsLocal(prelude)) prelude = "../lib/prelude.mu";
+        if (!fileExistsLocal(prelude)) prelude = "/home/cerie/Documents/Mu/mulang/lib/prelude.mu";
+        if (!loadModuleFile(prelude, decls, &arena)) return 1;
+    }
+
+    // pull in `use`d modules before sema sees the unit
+    if (diags.errors == 0 && !loadModules(path, decls, &arena))
+    {
+        return 1;
+    }
 
     // a broken AST lies about types — report parse errors and stop
     if (diags.errors == 0)

@@ -54,7 +54,6 @@ pub fn run() {
         0     => "zero",
         1, 2  => "small",
         else  => {
-            countdown(2);
             "other"
         },
     };

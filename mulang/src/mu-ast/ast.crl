@@ -433,6 +433,7 @@ pub struct Decl
     PtrList* fields;
     PtrList* members;
     PtrList* cases;
+    PtrList* tparams;   // generic type parameter names (str* entries), null if none
     Type* target;
     Expr* value;
     PtrList* specs;
@@ -458,6 +459,7 @@ pub Decl* newDecl(Arena* a, DeclKind k, Loc loc)
     d->fields = null;
     d->members = null;
     d->cases = null;
+    d->tparams = null;
     d->target = null;
     d->value = null;
     d->specs = null;

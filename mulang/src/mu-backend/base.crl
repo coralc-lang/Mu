@@ -3,6 +3,7 @@ import muvm::irtypes { IrContext, IrModule, IrFunc, IrBlock, IrInst, IrValue };
 import muvm::irBuilder { IrBuilder };
 
 use core::arena { Arena };
+use std::mman { alloc };
 use diag::diag { Diags };
 use ast::ast {
     Loc, Op, Expr, ExprKind, Stmt,
@@ -25,6 +26,23 @@ pub struct FuncSym
 {
     usize declIndex;
     IrFunc* func;
+    str* key; // extern symbol name for externSyms entries; null otherwise
+}
+
+// cached shell for a monomorphized member fn (`Owner<args>_method`)
+pub struct MemberSym
+{
+    str symbol;
+    IrFunc* func;
+}
+
+// queued member-fn body to lower after the main pass
+pub struct MemberJob
+{
+    Decl* decl;
+    RType* ownerRt;
+    Decl* ownerDecl;
+    IrFunc* func;
 }
 
 // loop context chained through nested loops; break targets the loop block to
@@ -33,6 +51,7 @@ pub struct LoopCtx
 {
     IrBlock* breakTarget;
     IrBlock* continueTarget;
+    str label;        // "" = innermost-only; set for `@name:` loops
     LoopCtx* next;
 }
 
@@ -49,6 +68,14 @@ pub struct Backend
     IrBuilder builder;
     Binding* bindings; // binding stack — inner scope shadows outer
     LoopCtx* loops;    // break/continue targets for the innermost loops
+    RType* typeHint;   // contextual type for aggregate literals/ctors
+    RType* fnRetRt;    // resolved return type of the fn being lowered
+    PtrList* substNames; // str* — monomorphization subst (generic decls)
+    PtrList* substVals;  // RType* — parallel concrete args
+    PtrList* memberSyms; // MemberSym* — mangled member shells
+    PtrList* externSyms; // FuncSym* — engine/runtime extern shells
+    PtrList* pendingMembers; // MemberJob* — bodies to lower
+    RType* memberSelfRt;  // owner RType while lowering a member fn body
 
     void error(Loc loc, str code, str msg)
     {
@@ -59,6 +86,33 @@ pub struct Backend
     {
         return self.diags->errors > 0;
     }
+
+    // minimal `{}` substitution for diagnostics (up to two args)
+    str fmt2(str shape, str a, str b)
+    {
+        usize cap = shape.len + a.len + b.len + 8;
+        u8* buf = alloc<u8>(cap + 1);
+        usize o = 0;
+        usize i = 0;
+        u32 which = 0;
+        while (i + 1 < shape.len)
+        {
+            if (shape.ptr[i] == '{' && shape.ptr[i + 1] == '}')
+            {
+                str rep = which == 0 ? a : b;
+                for (usize j = 0; j < rep.len; j++) buf[o++] = rep.ptr[j];
+                which++;
+                i += 2;
+                continue;
+            }
+            buf[o++] = shape.ptr[i];
+            i++;
+        }
+        while (i < shape.len) { buf[o++] = shape.ptr[i]; i++; }
+        return str { .ptr = (const u8*)buf, .len = o };
+    }
+
+    str fmt(str shape, str a) { return self.fmt2(shape, a, str::empty()); }
 
     void pushBinding(str name, IrValue* slot, RType* ty, bool isLet)
     {

@@ -25,6 +25,12 @@ pub variant Native
     IdPairFn { bool(EntityId, EntityId) f; }    // fn(EntityId, EntityId) -> bool
     PaintFn { void(i32, i32, i32, i32, u32) f; }// fn(x, y, w, h, rgba)
     DeltaFn { u64(f32) f; }                     // fn(dt) -> count
+    // __mu_* runtime bridge (script/mualloc.crl): allocator + memory intrinsics
+    AllocFn { usize(usize) f; }                 // fn(usize) -> usize
+    ReallocFn { usize(usize, usize) f; }        // fn(usize, usize) -> usize
+    FreeFn { void(usize, usize) f; }            // fn(usize, usize)
+    MemCpyFn { void(usize, usize, usize) f; }   // fn(usize, usize, usize)
+    MemSetFn { void(usize, usize, usize) f; }   // fn(usize, usize, usize)
 }
 
 pub variant Binding

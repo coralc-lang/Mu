@@ -2,11 +2,12 @@
 // semantic analysis: symbol collection, name resolution, type checking
 
 use core::arena { Arena };
+use std::mman { alloc, dealloc };
 use ast::ast {
     Loc, Op, Expr, ExprKind, newExpr, MemClass,
     Type, TypeKind,
     Stmt, StmtKind, newStmt, Prong, Pattern, PatternKind,
-    Decl, DeclKind, newDecl, Param, FieldDecl, VariantCase, newVariantCase,
+    Decl, DeclKind, newDecl, Param, FieldDecl, VariantCase, newVariantCase, newType,
     FieldInit, ArrayItem, UseSpec,
     PtrList, newList, listPush,
     RtKind, RType, mkType
@@ -192,6 +193,9 @@ pub struct Checker
     bool memChanged;
     usize aliasDepth;   // recursion guard for `type A = B` chains
     PtrList* builtins;  // BuiltinKind ordinal -> RType* singleton (lazily filled)
+    PtrList* tparams;   // str* — type params of the generic decl being checked
+    PtrList* substNames;// str* — parallel to substVals: monomorphization subst
+    PtrList* substVals; // RType* — concrete args for the active subst
 
     void init(Arena* a, Diags* d, PtrList* decls)
     {
@@ -215,6 +219,9 @@ pub struct Checker
             .memChanged = false,
             .aliasDepth = 0,
             .builtins = newList(a),
+            .tparams = newList(a),
+            .substNames = newList(a),
+            .substVals = newList(a),
         };
     }
 
@@ -333,6 +340,112 @@ pub struct Checker
         return 1;
     }
 
+    // ---- generics: type params + monomorphization substitution ----
+
+    bool isTparam(str n)
+    {
+        usize i = 0;
+        while (i < self.tparams->len)
+        {
+            str* p = (str*)self.tparams->data[i];
+            if (p != null && (*p).equals(n)) return true;
+            i++;
+        }
+        return false;
+    }
+
+    bool rtIsTparam(RType* t)
+    {
+        return t != null && t->kind == RtKind::RtNamed && self.isTparam(t->name);
+    }
+
+    RType* substLookup(str n)
+    {
+        usize i = 0;
+        while (i < self.substNames->len)
+        {
+            str* p = (str*)self.substNames->data[i];
+            if (p != null && (*p).equals(n)) return (RType*)self.substVals->data[i];
+            i++;
+        }
+        return null;
+    }
+
+    void substPush(str name, RType* val)
+    {
+        str* p = (str*)self.arena->alloc(@sizeof(str), 8);
+        *p = name;
+        listPush(self.substNames, (rawptr)p);
+        listPush(self.substVals, (rawptr)val);
+    }
+
+    usize substLen() { return self.substNames->len; }
+
+    void substPopTo(usize n)
+    {
+        while (self.substNames->len > n)
+        {
+            self.substNames->len = self.substNames->len - 1;
+            self.substVals->len = self.substVals->len - 1;
+        }
+    }
+
+    void pushTparams(Decl* d)
+    {
+        if (d == null || d->tparams == null) return;
+        usize i = 0;
+        while (i < d->tparams->len)
+        {
+            str* p = (str*)d->tparams->data[i];
+            if (p != null) listPush(self.tparams, (rawptr)p);
+            i++;
+        }
+    }
+
+    void popTparams(Decl* d)
+    {
+        if (d == null || d->tparams == null) return;
+        usize i = 0;
+        while (i < d->tparams->len && self.tparams->len > 0)
+        {
+            self.tparams->len = self.tparams->len - 1;
+            i++;
+        }
+    }
+
+    // bind a generic owner's tparams to the receiver's concrete args
+    void pushOwnerSubst(Decl* owner, RType* objRt)
+    {
+        if (owner == null || owner->tparams == null || objRt == null || objRt->args == null) return;
+        usize n = owner->tparams->len;
+        if (objRt->args->len < n) n = objRt->args->len;
+        usize i = 0;
+        while (i < n)
+        {
+            str* p = (str*)owner->tparams->data[i];
+            RType* a = (RType*)objRt->args->data[i];
+            if (p != null) self.substPush(*p, a);
+            i++;
+        }
+    }
+
+    // RtNamed args describing a generic decl's own params (self type inside
+    // member bodies: `self: Array<T>`)
+    PtrList* tparamRtArgs(Decl* d)
+    {
+        if (d == null || d->tparams == null) return null;
+        PtrList* args = newList(self.arena);
+        usize i = 0;
+        while (i < d->tparams->len)
+        {
+            str* p = (str*)d->tparams->data[i];
+            if (p != null)
+                listPush(args, (rawptr)mkType(self.arena, RtKind::RtNamed, 0, *p, null, null));
+            i++;
+        }
+        return args;
+    }
+
     RType* builtinContainerType(str name, Type* t)
     {
         usize want = self.builtinContainerArgs(name);
@@ -383,12 +496,9 @@ pub struct Checker
             TypeKind::Name => {
                 if (t->builtin != BuiltinKind::None) return self.builtinRType(t->builtin);
                 str n = baseOf(t->text);
-                if (n.equals("Array"))
-                {
-                    RType* e = null;
-                    if (t->args != null && t->args->len > 0) e = self.resolveType((Type*)t->args->data[0]);
-                    return mkType(self.arena, RtKind::RtArray, 0, str::empty(), e, null);
-                }
+                RType* srt = self.substLookup(n);
+                if (srt != null) return srt;
+                if (self.isTparam(n)) return mkType(self.arena, RtKind::RtNamed, 0, n, null, null);
                 if (self.isBuiltinContainer(n)) return self.builtinContainerType(n, t);
                 if (n.equals("void")) return mkType(self.arena, RtKind::RtVoid, 0, n, null, null);
                 // `type EntityId = u32` — use the aliased type, not the name,
@@ -426,6 +536,8 @@ pub struct Checker
 
     bool rtEq(RType* a, RType* b)
     {
+        // RtUnknown is the not-yet-inferred marker — compatible with anything
+        if (a->kind == RtKind::RtUnknown || b->kind == RtKind::RtUnknown) return true;
         if (a->kind != b->kind) return false;
         if (a->kind == RtKind::RtInt || a->kind == RtKind::RtUInt || a->kind == RtKind::RtFloat)
         {
@@ -436,8 +548,9 @@ pub struct Checker
         {
             RtKind::RtNamed => {
                 if (!a->name.equals(b->name)) return false;
-                if (!self.isBuiltinContainer(a->name)) return true;
-                if (a->args == null || b->args == null) return a->args == b->args;
+                // generic args: null on either side is lenient (bare `Option`
+                // gets pinned by context); otherwise every arg must match
+                if (a->args == null || b->args == null) return true;
                 if (a->args->len != b->args->len) return false;
                 usize gi = 0;
                 while (gi < a->args->len)
@@ -554,6 +667,8 @@ pub struct Checker
     bool elemCompat(RType* got, RType* want)
     {
         if (got == null || want == null) return true;
+        // RtUnknown is the not-yet-inferred marker — compatible with anything
+        if (got->kind == RtKind::RtUnknown || want->kind == RtKind::RtUnknown) return true;
         if (self.rtEq(got, want)) return true;
         if (got->isLitInt && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
         if (got->isLitFloat && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
@@ -570,6 +685,9 @@ pub struct Checker
     {
         if (got == null || want == null) return true;
         if (got->kind == RtKind::RtUnknown || want->kind == RtKind::RtUnknown) return true;
+        // inside a generic decl body a bare tparam accepts anything; at call
+        // sites the subst has already resolved params to concrete types
+        if (self.rtIsTparam(got) || self.rtIsTparam(want)) return true;
         if (self.rtEq(got, want)) return true;
         if (got->isLitInt && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
         if (got->isLitFloat && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
@@ -619,13 +737,22 @@ pub struct Checker
                 DeclKind::DcTrait => { self.addGlobal(SymKind::SkTrait, d->name, d); },
                 DeclKind::DcConst => { self.addGlobal(SymKind::SkConst, d->name, d); },
                 DeclKind::DcTypeAlias => { self.addGlobal(SymKind::SkAlias, d->name, d); },
-                DeclKind::DcUse => { self.addUseGlobals(d); },
+                DeclKind::DcUse => {},
                 DeclKind::DcExtend => {}
             }
             if (d->isExtern)
             {
                 self.addGlobal(SymKind::SkExtern, d->name, d);
             }
+            i++;
+        }
+        // second pass: `use` bindings resolve against the full global table —
+        // registering them earlier lets SkUse syms shadow the real decls
+        i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d != null && d->kind == DeclKind::DcUse) self.addUseGlobals(d);
             i++;
         }
     }
@@ -660,7 +787,12 @@ pub struct Checker
             return;
         }
         str name = s->alias->len > 0 ? s->alias : self.lastSegOf(s->name);
-        if (name->len > 0) self.addGlobal(SymKind::SkUse, name, d);
+        if (name->len == 0) return;
+        // a real decl with this name is already global — binding a SkUse on
+        // top would shadow it with the DcUse decl and break kind checks
+        Sym* ex = self.findSym(name);
+        if (ex != null && ex->kind != SymKind::SkUse) return;
+        self.addGlobal(SymKind::SkUse, name, d);
     }
 
     str lastSegOf(str path)
@@ -749,7 +881,7 @@ pub struct Checker
         listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkUse, name, null));
     }
 
-    void addPrelude()
+    void addPrelude() // no prelude for funtions.
     {
         self.addPreludeOne("print");
         self.addPreludeOne("info");
@@ -763,23 +895,46 @@ pub struct Checker
 
     // DESIGN §3 (used by §8): Result is built in — `Result.Ok(v)` / `Result.Err(e)` and
     // the `Ok(v)` / `Err(e)` patterns resolve without a declaration
-    void addBuiltinResult()
+    // bare type-param name as a Type* (`T`, `E`) for synthesized payloads
+    Type* tparamType(str name)
+    {
+        Type* t = newType(self.arena, TypeKind::Name, Loc { .line = 0, .col = 0 });
+        t->text = name;
+        t->builtin = BuiltinKind::None;
+        return t;
+    }
+
+    // compiler-synthesized generic variants — Option<T>/Result<T,E> are
+    // monomorphized at use sites like any user generic decl
+    void addBuiltinVariant(str name, str* tps, u32 ntps, str* caseNames, PtrList** payloads)
     {
         Loc bl = Loc { .line = 0, .col = 0 };
         Decl* d = newDecl(self.arena, DeclKind::DcVariant, bl);
-        d->name = "Result";
+        d->name = name;
+        d->tparams = newList(self.arena);
+        u32 i = 0;
+        while (i < ntps)
+        {
+            str* p = (str*)self.arena->alloc(@sizeof(str), 8);
+            *p = tps[i];
+            listPush(d->tparams, (rawptr)p);
+            i++;
+        }
         d->cases = newList(self.arena);
-        VariantCase* ok = newVariantCase(self.arena);
-        ok->name = "Ok";
-        ok->loc = bl;
-        listPush(d->cases, (rawptr)ok);
-        VariantCase* err = newVariantCase(self.arena);
-        err->name = "Err";
-        err->loc = bl;
-        listPush(d->cases, (rawptr)err);
+        u32 ci = 0;
+        while (ci < 2)
+        {
+            VariantCase* c = newVariantCase(self.arena);
+            c->name = caseNames[ci];
+            c->loc = bl;
+            if (payloads[ci] != null) c->payload = payloads[ci];
+            listPush(d->cases, (rawptr)c);
+            ci++;
+        }
         listPush(self.decls, (rawptr)d);
-        listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkVariant, "Result", d));
+        listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkVariant, name, d));
     }
+
 
     // builtin type names
 
@@ -805,7 +960,7 @@ pub struct Checker
         self.addBuiltin("Bitset");
         self.addBuiltin("Map");
         self.addPrelude();
-        self.addBuiltinResult();
+        // library provides Option/Result
         usize i = 0;
         while (i < self.decls->len)
         {
@@ -849,7 +1004,8 @@ pub struct Checker
 
     void checkStruct(Decl* d)
     {
-        if (d->members == null) return;
+        self.pushTparams(d);
+        if (d->members == null) { self.popTparams(d); return; }
         usize i = 0;
         while (i < d->members->len)
         {
@@ -857,11 +1013,13 @@ pub struct Checker
             if (m->kind == DeclKind::DcFn) self.checkFn(m, d);
             i++;
         }
+        self.popTparams(d);
     }
 
     void checkVariant(Decl* d)
     {
-        if (d->members == null) return;
+        self.pushTparams(d);
+        if (d->members == null) { self.popTparams(d); return; }
         usize i = 0;
         while (i < d->members->len)
         {
@@ -869,6 +1027,7 @@ pub struct Checker
             if (m->kind == DeclKind::DcFn) self.checkFn(m, d);
             i++;
         }
+        self.popTparams(d);
     }
 
     void checkTrait(Decl* d)
@@ -958,7 +1117,7 @@ pub struct Checker
                     {
                         if (owner->kind == DeclKind::DcStruct || owner->kind == DeclKind::DcVariant)
                         {
-                            pt = mkType(self.arena, RtKind::RtNamed, 0, owner->name, null, null);
+                            pt = mkType(self.arena, RtKind::RtNamed, 0, owner->name, null, self.tparamRtArgs(owner));
                         }
                         else if (owner->kind == DeclKind::DcExtend)
                         {
@@ -1331,6 +1490,8 @@ pub struct Checker
                         return mkType(self.arena, RtKind::RtNamed, 0, e->name, null, null);
                     }
                 }
+                RType* vt = self.variantCaseValue(e->name);
+                if (vt != null) return vt;
                 self.error(e->loc, "E0350", "unknown name");
                 self.diags->why("no binding with this name is in scope here");
                 self.diags->help("check the spelling, declare it with `let`/`var`/`fn`, or `use` the module it comes from");
@@ -1364,6 +1525,14 @@ pub struct Checker
                 if (obj->kind == RtKind::RtDyn)
                 {
                     // dyn only supports method calls; field access unknown
+                    return self.unknown();
+                }
+                if (obj->kind == RtKind::RtSlice || obj->kind == RtKind::RtArray)
+                {
+                    // builtin aggregates expose `len` (element count at idx 1)
+                    if (e->name.equals("len"))
+                        return self.builtinRType(BuiltinKind::Usize);
+                    self.error(e->loc, "E0361", "no such field");
                     return self.unknown();
                 }
                 if (obj->kind == RtKind::RtNamed)
@@ -1699,6 +1868,16 @@ pub struct Checker
 
     RType* directCall(str name, Expr* e)
     {
+        // scalar math builtins: sqrt/abs take one float, return same type
+        if (name.equals("sqrt") || name.equals("abs"))
+        {
+            if (e->list == null || e->list->len != 1)
+            {
+                self.error(e->loc, "E0391", self.fmt("`{}` takes exactly one argument", name));
+                return self.unknown();
+            }
+            return self.expr((Expr*)e->list->data[0]);
+        }
         // variant case constructor: Circle(r)
         usize i = 0;
         while (i < self.decls->len)
@@ -1710,8 +1889,10 @@ pub struct Checker
                 while (j < d->cases->len)
                 {
                     VariantCase* c = (VariantCase*)d->cases->data[j];
-                    if (c->name.equals(name))
+                    if (c->name.equals(name) || self.casePathMatches(d, name, c->name))
                     {
+                        if (d->tparams != null && d->tparams->len > 0)
+                            return self.variantCtorArgs(d, c, e);
                         self.checkArgs(e, c->payload, name);
                         return mkType(self.arena, RtKind::RtNamed, 0, d->name, null, null);
                     }
@@ -1719,6 +1900,28 @@ pub struct Checker
                 }
             }
             i++;
+        }
+        // `Type::assocFn(...)` — owner segment names a struct/variant/alias
+        if (self.nameHasSep(name))
+        {
+            usize cut = 0;
+            usize ci = 0;
+            while (ci + 1 < name.len)
+            {
+                if (name.ptr[ci] == ':' && name.ptr[ci + 1] == ':') cut = ci;
+                ci++;
+            }
+            if (cut > 0)
+            {
+                str owner = str::fromParts(name.ptr, cut);
+                str member = str::fromParts(name.ptr + cut + 2, name.len - cut - 2);
+                Sym* os = self.findSymOrPath(owner);
+                if (os != null && (os->kind == SymKind::SkStruct || os->kind == SymKind::SkVariant ||
+                    os->kind == SymKind::SkAlias || os->kind == SymKind::SkTrait))
+                {
+                    return self.assocCall(os, member, e);
+                }
+            }
         }
         Sym* s = self.findSymOrPath(name);
         if (s != null && (s->kind == SymKind::SkFn || s->kind == SymKind::SkExtern))
@@ -1736,10 +1939,116 @@ pub struct Checker
             }
             return self.unknown();
         }
-        self.error(e->loc, "E0390", "unknown function");
+        self.error(e->loc, "E0390", self.fmt("unknown function `{}`", name));
         self.diags->why("no function with this name is declared or imported in this file");
         self.diags->help("declare it here, `use` the module that provides it, or mark a foreign one `@extern fn ...;`");
         return self.unknown();
+    }
+
+    // `V::Case` path form: owner segment must name this variant decl
+    bool casePathMatches(Decl* d, str path, str caseName)
+    {
+        usize cut = 0;
+        usize i = 0;
+        while (i + 1 < path.len)
+        {
+            if (path.ptr[i] == ':' && path.ptr[i + 1] == ':') cut = i + 2;
+            i++;
+        }
+        if (cut == 0) return false;
+        if (!caseName.equals(str::fromParts(path.ptr + cut, path.len - cut))) return false;
+        str owner = str::fromParts(path.ptr, cut - 2);
+        return owner.equals(d->name) || self.lastSegOf(owner).equals(d->name);
+    }
+
+    // generic variant constructor: infer tparam bindings from the positional
+    // payload types that are bare tparam names, check args under that subst,
+    // and return the instantiated RtNamed (unbound params -> RtUnknown so a
+    // contextual annotation can still pin them down)
+    RType* variantCtorArgs(Decl* d, VariantCase* c, Expr* e)
+    {
+        usize na = e->list != null ? e->list->len : 0;
+        RType** arts = (RType**)alloc<RType*>((usize)(na == 0 ? 1 : na));
+        usize ai = 0;
+        while (ai < na)
+        {
+            arts[ai] = self.expr((Expr*)e->list->data[ai]);
+            ai++;
+        }
+        usize sv = self.substLen();
+        // bind bare-tparam payload slots to the arg types
+        ai = 0;
+        while (ai < na && c->payload != null && ai < c->payload->len)
+        {
+            Type* pt = (Type*)c->payload->data[ai];
+            if (pt != null && pt->kind == TypeKind::Name && pt->args == null && pt->builtin == BuiltinKind::None)
+            {
+                str pn = baseOf(pt->text);
+                bool isTp = false;
+                usize ti = 0;
+                while (ti < d->tparams->len)
+                {
+                    str* tp = (str*)d->tparams->data[ti];
+                    if (tp != null && (*tp).equals(pn)) { isTp = true; break; }
+                    ti++;
+                }
+                if (isTp && self.substLookup(pn) == null && arts[ai] != null)
+                    self.substPush(pn, arts[ai]);
+            }
+            ai++;
+        }
+        // check args against payload types under the inferred subst
+        ai = 0;
+        while (ai < na)
+        {
+            RType* want = null;
+            if (c->payload != null && ai < c->payload->len)
+                want = self.resolveType((Type*)c->payload->data[ai]);
+            if (want != null && arts[ai] != null && !self.assignable(arts[ai], want))
+            {
+                self.error(e->loc, "E0391", "argument type mismatch");
+            }
+            ai++;
+        }
+        // build the instantiated arg list: bound params -> their RType,
+        // unbound -> RtUnknown (a contextual type may still pin them)
+        PtrList* varArgs = newList(self.arena);
+        usize ti = 0;
+        while (ti < d->tparams->len)
+        {
+            str* tp = (str*)d->tparams->data[ti];
+            RType* bound = tp != null ? self.substLookup(*tp) : null;
+            if (bound == null) bound = self.unknown();
+            listPush(varArgs, (rawptr)bound);
+            ti++;
+        }
+        self.substPopTo(sv);
+        dealloc<RType*>(arts);
+        return mkType(self.arena, RtKind::RtNamed, 0, d->name, null, varArgs);
+    }
+
+    // bare variant case name (`None`, `Option::None`, `V::Case`) -> the
+    // variant's RtNamed; args stay null so a contextual annotation pins them
+    RType* variantCaseValue(str name)
+    {
+        usize i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d != null && d->kind == DeclKind::DcVariant && d->cases != null)
+            {
+                usize j = 0;
+                while (j < d->cases->len)
+                {
+                    VariantCase* c = (VariantCase*)d->cases->data[j];
+                    if (c != null && (c->name.equals(name) || self.casePathMatches(d, name, c->name)))
+                        return mkType(self.arena, RtKind::RtNamed, 0, d->name, null, null);
+                    j++;
+                }
+            }
+            i++;
+        }
+        return null;
     }
 
     RType* checkArgs(Expr* e, PtrList* payload, str name)
@@ -1815,13 +2124,29 @@ pub struct Checker
             return self.unknown();
         }
         if (d->members == null) return self.unknown();
+        // generic owner: bind its tparams to unknown so member signatures
+        // like `-> Array<T>` resolve; contextual types pin them later
+        usize sv = self.substLen();
+        if (d->tparams != null)
+        {
+            RType* unk = mkType(self.arena, RtKind::RtUnknown, 0, str::empty(), null, null);
+            usize ti = 0;
+            while (ti < d->tparams->len)
+            {
+                str* tp = (str*)d->tparams->data[ti];
+                if (tp != null) self.substPush(*tp, unk);
+                ti++;
+            }
+        }
         usize i = 0;
         while (i < d->members->len)
         {
             Decl* m = (Decl*)d->members->data[i];
             if (m->kind == DeclKind::DcFn && m->name.equals(method) && !self.memberHasSelf(m))
             {
-                return self.checkArgsDecl(d->members, m, e, false);
+                RType* r = self.checkArgsDecl(d->members, m, e, false);
+                self.substPopTo(sv);
+                return r;
             }
             i++;
         }
@@ -1841,7 +2166,9 @@ pub struct Checker
                         Decl* m = (Decl*)x->members->data[k];
                         if (m->kind == DeclKind::DcFn && m->name.equals(method) && !self.memberHasSelf(m))
                         {
-                            return self.checkArgsDecl(x->members, m, e, false);
+                            RType* r = self.checkArgsDecl(x->members, m, e, false);
+                            self.substPopTo(sv);
+                            return r;
                         }
                         k++;
                     }
@@ -1849,6 +2176,7 @@ pub struct Checker
             }
             j++;
         }
+        self.substPopTo(sv);
         return self.unknown();
     }
 
@@ -1922,7 +2250,11 @@ pub struct Checker
                     Decl* m = (Decl*)s->decl->members->data[i];
                     if (m->kind == DeclKind::DcFn && m->name.equals(name) && self.memberHasSelf(m))
                     {
-                        return self.checkArgsDecl(s->decl->members, m, e, true);
+                        usize sv = self.substLen();
+                        self.pushOwnerSubst(s->decl, obj);
+                        RType* r = self.checkArgsDecl(s->decl->members, m, e, true);
+                        self.substPopTo(sv);
+                        return r;
                     }
                     i++;
                 }
@@ -1943,7 +2275,11 @@ pub struct Checker
                             Decl* m = (Decl*)x->members->data[k];
                             if (m->kind == DeclKind::DcFn && m->name.equals(name) && self.memberHasSelf(m))
                             {
-                                return self.checkArgsDecl(x->members, m, e, true);
+                                usize sv = self.substLen();
+                                self.pushOwnerSubst(s->decl, obj);
+                                RType* r = self.checkArgsDecl(x->members, m, e, true);
+                                self.substPopTo(sv);
+                                return r;
                             }
                             k++;
                         }
@@ -1976,7 +2312,10 @@ pub struct Checker
         Decl* d = s->decl;
         if (d->kind != DeclKind::DcStruct)
         {
-            self.error(e->loc, "E0393", "not a struct");
+            if (s->kind == SymKind::SkUse) self.error(e->loc, "E0393", "not a struct (SkUse)");
+            else if (s->kind == SymKind::SkFn) self.error(e->loc, "E0393", "not a struct (SkFn)");
+            else if (s->kind == SymKind::SkExtern) self.error(e->loc, "E0393", "not a struct (SkExtern)");
+            else self.error(e->loc, "E0393", "not a struct (other)");
             return self.unknown();
         }
         usize i = 0;

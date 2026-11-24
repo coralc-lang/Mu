@@ -7,7 +7,6 @@ import muvm::irBuilder { IrBuilder };
 import std::mman { alloc };
 
 use backend::base { Backend, FuncSym };
-use backend::irtype { muType, resolveAnnType };
 use backend::decls;
 use backend::stmt;
 use backend::expr;
@@ -34,6 +33,12 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
     be.curBlock = null;
     be.builder = IrBuilder::new(be.ctx);
     be.bindings = null;
+    be.loops = null;
+    be.typeHint = null;
+    be.fnRetRt = null;
+    be.substNames = null;
+    be.substVals = null;
+    be.memberSelfRt = null;
 
     be.buildShells();
 
@@ -63,6 +68,9 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
         }
         i = i + 1;
     }
+
+    // member fn bodies discovered during lowering (monomorphized generics)
+    be.drainMembers();
 
     BackendModule out;
     out.ctx = be.ctx;

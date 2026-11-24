@@ -1,3 +1,4 @@
 #[[no_drop_all]]
 pub mod muc = use muc;
 pub mod analyze = use analyze;
+pub mod modules = use modules;

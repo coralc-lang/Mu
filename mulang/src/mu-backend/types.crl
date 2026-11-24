@@ -1,13 +1,15 @@
 #[[no_drop_all]]
-// Named-type resolution and aggregate IR types. Struct layout mirrors
-// coral-ir (compiler/coral-ir/types.crl): declaration-order fields through
-// createStructTypeAlign; variant = { i32 tag; union { case structs } payload }
-// with case structs overlapping at offset 0 via IrTypeKind::Union.
-import muvm::irtypes { IrContext, IrType, IrTypeKind, IrStructType };
-import std::mman { alloc };
+// Named-type resolution, builtin layouts, and coral-compatible aggregate
+// lowering. Layout rules mirror coral-ir (compiler/coral-ir/types.crl):
+//   struct  -> IrStructType in declaration order (createStructTypeAlign)
+//   variant -> { i32 tag; union { case structs } payload }, tag = case ordinal
+//   union   -> IrTypeKind::Union, all fields at offset 0, size=max, align=max
+// Aggregate values are ADDRESS-valued (muvAggSlot convention): an IrValue
+// whose type is Struct/Array/Union/Vector physically holds a pointer.
+import muvm::irtypes { IrContext, IrType, IrTypeKind, IrStructType, IrValue, IrInst, IrValueKind };
+import std::mman { alloc, dealloc };
 
 use backend::base { Backend };
-use backend::irtype { muType };
 use ast::ast {
     Loc, Type, TypeKind, Expr, ExprKind, Decl, DeclKind, FieldDecl, VariantCase,
     RtKind, RType, mkType, PtrList, newList, listPush
@@ -17,6 +19,8 @@ use core::arena { Arena };
 
 pub extend Backend
 {
+    // ---------- name helpers ----------
+
     // last `::`-separated segment of a possibly-qualified name
     str lastSeg(str path)
     {
@@ -30,8 +34,30 @@ pub extend Backend
         return str::fromParts(path.ptr + cut, path.len - cut);
     }
 
-    // first decl whose name matches `name` (exact, then last-segment match
-    // so `mod::Type` annotations resolve to the local `Type` decl for now —
+    // split `A::B::C` into owner `A::B` and leaf `C`; leaf==path when no `::`
+    void splitPath(str path, str* owner, str* leaf)
+    {
+        usize cut = 0;
+        usize i = 0;
+        while (i + 1 < path.len)
+        {
+            if (path.ptr[i] == ':' && path.ptr[i + 1] == ':') cut = i + 2;
+            i = i + 1;
+        }
+        if (cut == 0) { *owner = str::empty(); *leaf = path; return; }
+        *owner = str::fromParts(path.ptr, cut - 2);
+        *leaf = str::fromParts(path.ptr + cut, path.len - cut);
+    }
+
+    str typeNameOf(Type* t)
+    {
+        if (t == null) return str::empty();
+        if (t->kind == TypeKind::Name) return self.lastSeg(t->text);
+        return str::empty();
+    }
+
+    // first decl whose name matches `name` (exact match, then last-segment
+    // match so `mod::Type` annotations resolve to the local `Type` decl —
     // real module qualification lands with the module system)
     Decl* findDecl(str name)
     {
@@ -53,12 +79,43 @@ pub extend Backend
         return null;
     }
 
-    // the bare type name a Type* annotation refers to (Name kind only)
-    str typeNameOf(Type* t)
+    // member fn named `mname` inside decl `owner`'s members or in a DcExtend
+    // whose target names `owner`; returns the Decl* (not yet a shell)
+    Decl* findMemberFn(Decl* owner, str mname)
     {
-        if (t == null) return str::empty();
-        if (t->kind == TypeKind::Name) return self.lastSeg(t->text);
-        return str::empty();
+        if (owner == null) return null;
+        if (owner->members != null)
+        {
+            usize i = 0;
+            while (i < owner->members->len)
+            {
+                Decl* m = (Decl*)owner->members->data[i];
+                if (m != null && m->kind == DeclKind::DcFn && m->name.equals(mname)) return m;
+                i++;
+            }
+        }
+        // extends targeting this type name
+        usize j = 0;
+        while (j < self.decls->len)
+        {
+            Decl* x = (Decl*)self.decls->data[j];
+            if (x != null && x->kind == DeclKind::DcExtend && x->members != null)
+            {
+                str tn = self.typeNameOf(x->target);
+                if (tn.len > 0 && tn.equals(owner->name))
+                {
+                    usize k = 0;
+                    while (k < x->members->len)
+                    {
+                        Decl* m = (Decl*)x->members->data[k];
+                        if (m != null && m->kind == DeclKind::DcFn && m->name.equals(mname)) return m;
+                        k++;
+                    }
+                }
+            }
+            j++;
+        }
+        return null;
     }
 
     Decl* findTypeDecl(str name)
@@ -79,6 +136,161 @@ pub extend Backend
         }
         return null;
     }
+
+    // ---------- monomorphization substitution ----------
+
+    RType* substLookup(str n)
+    {
+        if (self.substNames == null) return null;
+        usize i = 0;
+        while (i < self.substNames->len)
+        {
+            str* p = (str*)self.substNames->data[i];
+            if (p != null && (*p).equals(n)) return (RType*)self.substVals->data[i];
+            i++;
+        }
+        return null;
+    }
+
+    void substPush(str name, RType* val)
+    {
+        if (self.substNames == null)
+        {
+            self.substNames = newList(self.arena);
+            self.substVals = newList(self.arena);
+        }
+        str* p = (str*)self.arena->alloc(@sizeof(str), 8);
+        *p = name;
+        listPush(self.substNames, (rawptr)p);
+        listPush(self.substVals, (rawptr)val);
+    }
+
+    usize substLen()
+    {
+        return self.substNames != null ? self.substNames->len : 0;
+    }
+
+    void substPopTo(usize n)
+    {
+        if (self.substNames == null) return;
+        while (self.substNames->len > n)
+        {
+            self.substNames->len = self.substNames->len - 1;
+            self.substVals->len = self.substVals->len - 1;
+        }
+    }
+
+    // bind decl tparams to the RType's concrete args for one resolution
+    usize pushRtSubst(Decl* d, PtrList* args)
+    {
+        usize sv = self.substLen();
+        if (d == null || d->tparams == null || args == null) return sv;
+        usize n = d->tparams->len;
+        if (args->len < n) n = args->len;
+        usize i = 0;
+        while (i < n)
+        {
+            str* p = (str*)d->tparams->data[i];
+            RType* a = (RType*)args->data[i];
+            if (p != null) self.substPush(*p, a);
+            i++;
+        }
+        return sv;
+    }
+
+    void popRtSubst(usize sv) { self.substPopTo(sv); }
+
+    // mangled type-arg signature for member symbols: `i32`, `Vec2`,
+    // `Array<i32>` -> `Array_i32`
+    str mangleTypeArg(RType* t)
+    {
+        if (t == null) return "u";
+        switch (t->kind)
+        {
+            RtKind::RtInt => {
+                if (t->width == 8) return "i8";
+                if (t->width == 16) return "i16";
+                if (t->width == 64) return "i64";
+                return "i32";
+            },
+            RtKind::RtUInt => {
+                if (t->width == 8) return "u8";
+                if (t->width == 16) return "u16";
+                if (t->width == 64) return "u64";
+                return "u32";
+            },
+            RtKind::RtFloat => { return t->width == 64 ? "f64" : "f32"; },
+            RtKind::RtBool => { return "bool"; },
+            RtKind::RtChar => { return "char"; },
+            RtKind::RtStr => { return "str"; },
+            RtKind::RtVoid => { return "void"; },
+            RtKind::RtArray => {
+                str e = t->elem != null ? self.mangleTypeArg(t->elem) : "u";
+                if (t->width > 0)
+                {
+                    // fixed array: arrN_elem
+                    u8[32] tmp;
+                    usize l = 0;
+                    const u8* p = (const u8*)"arr";
+                    while (l < 3) { tmp[l] = p[l]; l++; }
+                    // append width digits
+                    u64 w = t->width;
+                    u8[20] db;
+                    u32 dn = 0;
+                    if (w == 0) db[dn++] = (u8)48;
+                    while (w > 0) { db[dn++] = (u8)(48 + (w % 10)); w /= 10; }
+                    while (dn > 0) tmp[l++] = db[--dn];
+                    tmp[l++] = (u8)'_';
+                    for (usize i = 0; i < e.len && l < 30; i++) tmp[l++] = e.ptr[i];
+                    tmp[l] = 0;
+                    return str::fromParts((const u8*)tmp, l);
+                }
+                // dynamic: Array_elem
+                usize n = 5 + 1 + e.len;
+                u8* buf = alloc<u8>(n + 1);
+                buf[0] = 'A'; buf[1] = 'r'; buf[2] = 'r'; buf[3] = 'a'; buf[4] = 'y'; buf[5] = '_';
+                for (usize i = 0; i < e.len; i++) buf[6 + i] = e.ptr[i];
+                return str { .ptr = (const u8*)buf, .len = 6 + e.len };
+            },
+            RtKind::RtSlice => {
+                str e = t->elem != null ? self.mangleTypeArg(t->elem) : "u";
+                usize n = 5 + 1 + e.len;
+                u8* buf = alloc<u8>(n + 1);
+                buf[0] = 's'; buf[1] = 'l'; buf[2] = 'i'; buf[3] = 'c'; buf[4] = 'e'; buf[5] = '_';
+                for (usize i = 0; i < e.len; i++) buf[6 + i] = e.ptr[i];
+                return str { .ptr = (const u8*)buf, .len = 6 + e.len };
+            },
+            RtKind::RtTuple => { return "tuple"; },
+            RtKind::RtRange => { return "range"; },
+            RtKind::RtDyn => { return "dyn"; },
+            RtKind::RtNamed => {
+                if (t->args != null && t->args->len > 0)
+                {
+                    // Name_arg1_arg2
+                    usize total = t->name.len + 1;
+                    for (usize i = 0; i < t->args->len; i++)
+                    {
+                        str a = self.mangleTypeArg((RType*)t->args->data[i]);
+                        total += a.len + 1;
+                    }
+                    u8* buf = alloc<u8>(total + 1);
+                    usize o = 0;
+                    for (usize i = 0; i < t->name.len; i++) buf[o++] = t->name.ptr[i];
+                    for (usize i = 0; i < t->args->len; i++)
+                    {
+                        buf[o++] = '_';
+                        str a = self.mangleTypeArg((RType*)t->args->data[i]);
+                        for (usize j = 0; j < a.len; j++) buf[o++] = a.ptr[j];
+                    }
+                    return str { .ptr = (const u8*)buf, .len = o };
+                }
+                return t->name;
+            },
+            else => { return "u"; }
+        }
+    }
+
+    // ---------- RType construction ----------
 
     RType* builtinRt(BuiltinKind b)
     {
@@ -104,7 +316,6 @@ pub extend Backend
         }
     }
 
-    // fixed-array length from `T[N]` — literal ints only for now
     u64 arrayLenOf(Type* t)
     {
         if (t == null || t->len == null) return 0;
@@ -115,32 +326,25 @@ pub extend Backend
     }
 
     // Deep type resolution — mirrors sema::resolveType but keeps the fixed
-    // array length (width) and distinguishes `T[N]` from `Array<T>`.
-    // Returns null on unresolvable input; callers fall back or error.
+    // array length (width>0 = `T[N]`, width==0 = dynamic `Array<T>`/literal).
     RType* resolveTypeDeep(Type* t, u32 depth)
     {
         if (t == null || depth > 24) return null;
         switch (t->kind)
         {
             TypeKind::Name => {
-                if (t->builtin != BuiltinKind::None)
-                {
-                    return self.builtinRt(t->builtin);
-                }
+                if (t->builtin != BuiltinKind::None) return self.builtinRt(t->builtin);
                 str n = self.lastSeg(t->text);
+                RType* st = self.substLookup(n);
+                if (st != null) return st;
                 if (n.equals("void")) return mkType(self.arena, RtKind::RtVoid, 0, n, null, null);
                 if (n.equals("Array"))
                 {
                     RType* e = null;
                     if (t->args != null && t->args->len > 0)
                         e = self.resolveTypeDeep((Type*)t->args->data[0], depth + 1);
-                    // dynamic Array<T> stays RtNamed so the backend can give
-                    // it the owning {ptr,len,cap} layout
-                    PtrList* args = newList(self.arena);
-                    if (e != null) listPush(args, (rawptr)e);
-                    return mkType(self.arena, RtKind::RtNamed, 0, "Array", e, args);
+                    return mkType(self.arena, RtKind::RtArray, 0, str::empty(), e, null);
                 }
-                // transparent alias: resolve through to the target type
                 Decl* al = self.findDecl(n);
                 if (al != null && al->kind == DeclKind::DcTypeAlias && al->target != null)
                     return self.resolveTypeDeep(al->target, depth + 1);
@@ -183,5 +387,681 @@ pub extend Backend
             },
         }
         return null;
+    }
+
+    // ---------- aggregate classification ----------
+
+    bool irIsAgg(IrType* t)
+    {
+        return t != null && (t->kind == IrTypeKind::Struct || t->kind == IrTypeKind::Array ||
+                             t->kind == IrTypeKind::Union || t->kind == IrTypeKind::Vector);
+    }
+
+    // value type carried by an RType — aggregates are address-valued
+    bool rtIsAgg(RType* t)
+    {
+        if (t == null) return false;
+        switch (t->kind)
+        {
+            RtKind::RtNamed => { return true; },
+            RtKind::RtArray => { return true; },
+            RtKind::RtSlice => { return true; },
+            RtKind::RtTuple => { return true; },
+            RtKind::RtStr => { return true; },
+            RtKind::RtRange => { return true; },
+            RtKind::RtDyn => { return true; },
+            else => { return false; }
+        }
+    }
+
+    // own a heap buffer for builtin structs? math types are plain values — no
+    bool rtIsOwning(RType* t)
+    {
+        if (t == null) return false;
+        if (t->kind == RtKind::RtArray) return t->width == 0; // dynamic Array<T>
+        if (t->kind == RtKind::RtNamed)
+        {
+            str n = t->name;
+            return n.equals("Map") || n.equals("Set") || n.equals("Queue") ||
+                   n.equals("Pool") || n.equals("Bitset");
+        }
+        return false;
+    }
+
+    // ---------- builtin layouts (engine math.crl parity) ----------
+
+    bool isMathVec(str n)
+    {
+        return n.equals("Vec2") || n.equals("Vec3") || n.equals("Vec4") ||
+               n.equals("RVec3") || n.equals("Quat");
+    }
+
+    // number of f32 lanes for flat vector types; 0 when not flat
+    u32 vecLanes(str n)
+    {
+        if (n.equals("Vec2")) return 2;
+        if (n.equals("Vec3") || n.equals("RVec3")) return 3;
+        if (n.equals("Vec4") || n.equals("Quat")) return 4;
+        return 0;
+    }
+
+    // field names for flat vectors (x,y,z,w) — Mat/AxisAngle have named fields
+    str vecFieldName(u32 i)
+    {
+        if (i == 0) return "x";
+        if (i == 1) return "y";
+        if (i == 2) return "z";
+        return "w";
+    }
+
+    IrType* builtinStructType(IrContext* c, str name)
+    {
+        if (name.equals("Vec2") || name.equals("Vec3") || name.equals("Vec4") ||
+            name.equals("RVec3") || name.equals("Quat"))
+        {
+            u32 lanes = self.vecLanes(name);
+            IrType** f = (IrType**)alloc<IrType*>((usize)lanes);
+            for (u32 i = 0; i < lanes; i++) f[i] = c->tyFloat();
+            IrStructType* st = c->createStructType(name, f, null, lanes);
+            return c->tyStruct(st);
+        }
+        if (name.equals("AxisAngle"))
+        {
+            // { Vec3 axis; f32 angle }
+            IrType* v3 = self.builtinStructType(c, "Vec3");
+            IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+            f[0] = v3;
+            f[1] = c->tyFloat();
+            IrStructType* st = c->createStructType("AxisAngle", f, null, 2);
+            return c->tyStruct(st);
+        }
+        if (name.equals("Mat3"))
+        {
+            IrType* col = self.builtinStructType(c, "Vec3");
+            IrType** f = (IrType**)self.arena->alloc((usize)3 * @sizeof(IrType*), 8);
+            for (u32 i = 0; i < 3; i++) f[i] = col;
+            IrStructType* st = c->createStructType("Mat3", f, null, 3);
+            return c->tyStruct(st);
+        }
+        if (name.equals("Mat4"))
+        {
+            IrType* col = self.builtinStructType(c, "Vec4");
+            IrType** f = (IrType**)self.arena->alloc((usize)4 * @sizeof(IrType*), 8);
+            for (u32 i = 0; i < 4; i++) f[i] = col;
+            IrStructType* st = c->createStructType("Mat4", f, null, 4);
+            return c->tyStruct(st);
+        }
+        if (name.equals("Plane"))
+        {
+            // engine Plane { Vec3 normal; f32 dist } — check math.crl parity
+            IrType* v3 = self.builtinStructType(c, "Vec3");
+            IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+            f[0] = v3;
+            f[1] = c->tyFloat();
+            IrStructType* st = c->createStructType("Plane", f, null, 2);
+            return c->tyStruct(st);
+        }
+        if (name.equals("Frustum"))
+        {
+            // engine Frustum { Vec4 planes[6] } — 6 planes
+            IrType* v4 = self.builtinStructType(c, "Vec4");
+            IrType** f = (IrType**)self.arena->alloc((usize)6 * @sizeof(IrType*), 8);
+            for (u32 i = 0; i < 6; i++) f[i] = v4;
+            IrStructType* st = c->createStructType("Frustum", f, null, 6);
+            return c->tyStruct(st);
+        }
+        return null;
+    }
+
+    // Option<T>/Result<T,E> — compiler-built variants, no decl needed
+    bool isBuiltinVariant(str n)
+    {
+        return n.equals("Option") || n.equals("Result");
+    }
+
+    u32 builtinVariantCaseCount(str n)
+    {
+        if (n.equals("Option")) return 2;  // Some, None
+        if (n.equals("Result")) return 2;  // Ok, Err
+        return 0;
+    }
+
+    str builtinVariantCaseName(str vname, u32 idx)
+    {
+        if (vname.equals("Option")) return idx == 0 ? "Some" : "None";
+        if (vname.equals("Result")) return idx == 0 ? "Ok" : "Err";
+        return str::empty();
+    }
+
+    i32 builtinVariantCaseIdx(str vname, str caseName)
+    {
+        if (vname.equals("Option"))
+        {
+            if (caseName.equals("Some")) return 0;
+            if (caseName.equals("None")) return 1;
+            return -1;
+        }
+        if (vname.equals("Result"))
+        {
+            if (caseName.equals("Ok")) return 0;
+            if (caseName.equals("Err")) return 1;
+            return -1;
+        }
+        return -1;
+    }
+
+    // payload IrType for builtin variant case idx; args[0]=T (Some/Ok),
+    // args[1]=E (Err). Missing arg -> empty struct.
+    IrType* builtinVariantPayloadTy(str vname, u32 caseIdx, PtrList* args)
+    {
+        IrType** f = (IrType**)alloc<IrType*>(1);
+        f[0] = self.ctx->tyVoid();
+        RType* pt = null;
+        if (args != null)
+        {
+            if (vname.equals("Option"))
+            {
+                if (caseIdx == 0 && args->len > 0) pt = (RType*)args->data[0];
+            }
+            else if (vname.equals("Result"))
+            {
+                if (caseIdx == 0 && args->len > 0) pt = (RType*)args->data[0];
+                if (caseIdx == 1 && args->len > 1) pt = (RType*)args->data[1];
+            }
+        }
+        IrType* ity = pt != null ? self.irTypeOf(pt) : self.ctx->tyVoid();
+        if (ity == null || ity->kind == IrTypeKind::Void)
+        {
+            IrStructType* st = self.ctx->createStructType("unit", f, null, 0);
+            return self.ctx->tyStruct(st);
+        }
+        f[0] = ity;
+        IrStructType* st = self.ctx->createStructType("payload", f, null, 1);
+        return self.ctx->tyStruct(st);
+    }
+
+    // ---------- decl -> IrType ----------
+
+    // struct decl -> { fields in declaration order }; targs bind tparams
+    IrType* structDeclIrType(Decl* d, PtrList* targs)
+    {
+        usize sv = self.pushRtSubst(d, targs);
+        u32 n = d->fields != null ? (u32)d->fields->len : 0;
+        IrType** f = (IrType**)alloc<IrType*>((usize)(n == 0 ? 1 : n));
+        usize i = 0;
+        while (i < (usize)n)
+        {
+            FieldDecl* fd = (FieldDecl*)d->fields->data[i];
+            RType* ft = self.resolveTypeDeep(fd->type, 0);
+            IrType* it = ft != null ? self.irTypeOf(ft) : self.ctx->tyInt(32);
+            f[i] = it != null ? it : self.ctx->tyInt(32);
+            i++;
+        }
+        self.substPopTo(sv);
+        IrStructType* st = self.ctx->createStructType(d->name, f, null, n);
+        return self.ctx->tyStruct(st);
+    }
+
+    // one variant case's payload struct type (positional fields f0..fn)
+    IrType* variantCaseStructTy(Decl* d, u32 caseIdx, PtrList* targs)
+    {
+        usize sv = self.pushRtSubst(d, targs);
+        VariantCase* c = (VariantCase*)d->cases->data[caseIdx];
+        u32 n = c->payload != null ? (u32)c->payload->len : 0;
+        IrType** f = (IrType**)alloc<IrType*>((usize)(n == 0 ? 1 : n));
+        usize i = 0;
+        while (i < (usize)n)
+        {
+            Type* pt = (Type*)c->payload->data[i];
+            RType* rt = self.resolveTypeDeep(pt, 0);
+            // generic-looking payload types can't exist (no generics); a
+            // bare `T` resolves to null -> i32 placeholder keeps layout sane
+            IrType* it = rt != null ? self.irTypeOf(rt) : self.ctx->tyInt(32);
+            f[i] = it != null ? it : self.ctx->tyInt(32);
+            i++;
+        }
+        self.substPopTo(sv);
+        IrStructType* st = self.ctx->createStructType(d->name, f, null, n);
+        return self.ctx->tyStruct(st);
+    }
+
+    // variant decl -> { i32 tag; union { case structs } }
+    IrType* variantDeclIrType(Decl* d, PtrList* targs)
+    {
+        u32 nc = d->cases != null ? (u32)d->cases->len : 0;
+        IrType** cases = (IrType**)alloc<IrType*>((usize)(nc == 0 ? 1 : nc));
+        u32 i = 0;
+        while (i < nc)
+        {
+            cases[i] = self.variantCaseStructTy(d, i, targs);
+            i++;
+        }
+        IrType* uni = self.ctx->tyUnion(cases, nc);
+        IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+        f[0] = self.ctx->tyInt(32);
+        f[1] = uni;
+        IrStructType* st = self.ctx->createStructType(d->name, f, null, 2);
+        return self.ctx->tyStruct(st);
+    }
+
+    IrType* declIrType(Decl* d, PtrList* targs)
+    {
+        if (d == null) return null;
+        if (d->kind == DeclKind::DcStruct) return self.structDeclIrType(d, targs);
+        if (d->kind == DeclKind::DcVariant) return self.variantDeclIrType(d, targs);
+        return null;
+    }
+
+    // ---------- RType -> IrType ----------
+
+    IrType* irTypeOf(RType* t)
+    {
+        if (t == null) return self.ctx->tyVoid();
+        switch (t->kind)
+        {
+            RtKind::RtVoid => { return self.ctx->tyVoid(); },
+            RtKind::RtInt => { return self.ctx->tyInt((u32)(t->width == 0 ? 32 : t->width)); },
+            RtKind::RtUInt => { return self.ctx->tyInt((u32)(t->width == 0 ? 32 : t->width)); },
+            RtKind::RtFloat => { return t->width == 64 ? self.ctx->tyDouble() : self.ctx->tyFloat(); },
+            RtKind::RtBool => { return self.ctx->tyInt(1); },
+            RtKind::RtChar => { return self.ctx->tyInt(32); },
+            RtKind::RtStr => { return self.strViewTy(); },
+            RtKind::RtSlice => {
+                IrType* e = t->elem != null ? self.irTypeOf(t->elem) : self.ctx->tyInt(8);
+                IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+                f[0] = self.ctx->tyPtr(e);
+                f[1] = self.ctx->tyInt(64);
+                IrStructType* st = self.ctx->createStructType("slice", f, null, 2);
+                return self.ctx->tyStruct(st);
+            },
+            RtKind::RtArray => {
+                IrType* e = t->elem != null ? self.irTypeOf(t->elem) : self.ctx->tyInt(32);
+                if (t->width > 0) return self.ctx->tyArray(e, (u32)t->width);
+                // dynamic Array<T>: owning { ptr(elem) data; i64 len; i64 cap }
+                IrType** f = (IrType**)self.arena->alloc((usize)3 * @sizeof(IrType*), 8);
+                f[0] = self.ctx->tyPtr(e);
+                f[1] = self.ctx->tyInt(64);
+                f[2] = self.ctx->tyInt(64);
+                IrStructType* st = self.ctx->createStructType("Array", f, null, 3);
+                return self.ctx->tyStruct(st);
+            },
+            RtKind::RtTuple => {
+                u32 n = t->args != null ? (u32)t->args->len : 0;
+                IrType** f = (IrType**)alloc<IrType*>((usize)(n == 0 ? 1 : n));
+                u32 i = 0;
+                while (i < n)
+                {
+                    RType* e = (RType*)t->args->data[i];
+                    IrType* et = self.irTypeOf(e);
+                    f[i] = et != null ? et : self.ctx->tyInt(32);
+                    i++;
+                }
+                IrStructType* st = self.ctx->createStructType("tuple", f, null, n);
+                return self.ctx->tyStruct(st);
+            },
+            RtKind::RtRange => {
+                // { T start; T end; i8 inclusive }
+                IrType* e = t->elem != null ? self.irTypeOf(t->elem) : self.ctx->tyInt(64);
+                IrType** f = (IrType**)self.arena->alloc((usize)3 * @sizeof(IrType*), 8);
+                f[0] = e;
+                f[1] = e;
+                f[2] = self.ctx->tyInt(8);
+                IrStructType* st = self.ctx->createStructType("Range", f, null, 3);
+                return self.ctx->tyStruct(st);
+            },
+            RtKind::RtDyn => {
+                IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+                f[0] = self.ctx->tyPtr(self.ctx->tyInt(8));
+                f[1] = self.ctx->tyPtr(self.ctx->tyInt(8));
+                IrStructType* st = self.ctx->createStructType("dyn", f, null, 2);
+                return self.ctx->tyStruct(st);
+            },
+            RtKind::RtNamed => {
+                str n = t->name;
+                // library decls win; builtin layouts are the fallback
+                Decl* earlyD = self.findTypeDecl(n);
+                if (earlyD != null)
+                {
+                    IrType* dt = self.declIrType(earlyD, t->args);
+                    if (dt != null) return dt;
+                }
+                IrType* bt = self.builtinStructType(self.ctx, n);
+                if (bt != null) return bt;
+                if (n.equals("Map") || n.equals("Set") || n.equals("Queue") || n.equals("Pool"))
+                {
+                    // opaque engine handle
+                    return self.ctx->tyInt(64);
+                }
+                if (n.equals("Bitset"))
+                {
+                    // { ptr(u64) words; i64 nbits }
+                    IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+                    f[0] = self.ctx->tyPtr(self.ctx->tyInt(64));
+                    f[1] = self.ctx->tyInt(64);
+                    IrStructType* st = self.ctx->createStructType("Bitset", f, null, 2);
+                    return self.ctx->tyStruct(st);
+                }
+                Decl* vd2 = self.findTypeDecl(n);
+                if (vd2 != null && vd2->kind == DeclKind::DcVariant)
+                {
+                    IrType* vdt = self.declIrType(vd2, t->args);
+                    if (vdt != null) return vdt;
+                }
+                if (self.isBuiltinVariant(n))
+                {
+                    u32 nc = self.builtinVariantCaseCount(n);
+                    IrType** cases = (IrType**)alloc<IrType*>((usize)(nc == 0 ? 1 : nc));
+                    for (u32 i = 0; i < nc; i++)
+                        cases[i] = self.builtinVariantPayloadTy(n, i, t->args);
+                    IrType* uni = self.ctx->tyUnion(cases, nc);
+                    IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+                    f[0] = self.ctx->tyInt(32);
+                    f[1] = uni;
+                    IrStructType* st = self.ctx->createStructType(n, f, null, 2);
+                    return self.ctx->tyStruct(st);
+                }
+                // user decl
+                Decl* d = self.findTypeDecl(n);
+                if (d != null)
+                {
+                    IrType* dt = self.declIrType(d, t->args);
+                    if (dt != null) return dt;
+                }
+                // unresolved named type: i64 keeps the module buildable;
+                // sema already reported the real error
+                return self.ctx->tyInt(64);
+            },
+            else => { return self.ctx->tyVoid(); }
+        }
+    }
+
+    // str view: { ptr(i8) data; i64 len } — `string` shares the layout for now
+    IrType* strViewTy()
+    {
+        IrType** f = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+        f[0] = self.ctx->tyPtr(self.ctx->tyInt(8));
+        f[1] = self.ctx->tyInt(64);
+        IrStructType* st = self.ctx->createStructType("str", f, null, 2);
+        return self.ctx->tyStruct(st);
+    }
+
+    // ---------- slots, gep, copy (coral-ir conventions) ----------
+
+    // alloca for a local/param of IR type `ty`; aggregates get the
+    // address-valued convention (slot->type = ty, not ptr(ty))
+    IrValue* slotAlloc(IrType* ty)
+    {
+        IrInst* a = self.builder.alloca(ty);
+        if (a == null) return null;
+        IrValue* v = &a->base;
+        if (self.irIsAgg(ty)) v->type = ty;
+        return v;
+    }
+
+    IrValue* gepField(IrValue* base, u32 fi)
+    {
+        IrValue** idx = (IrValue**)alloc<IrValue*>(1);
+        idx[0] = self.ctx->constInt(self.ctx->tyInt(32), (u64)fi);
+        IrInst* g = self.builder.gep(base, idx, 1);
+        dealloc<IrValue*>(idx);
+        return g != null ? &g->base : null;
+    }
+
+    // element address: byElement=true when base points AT the first element
+    // (array value / aggregate alloca); false for ptr-to-element needing the
+    // [0 x T]* bitcast stride trick (muvIndexAddr)
+    IrValue* indexAddr(IrValue* base, IrType* pointee, IrValue* idx, bool byElement)
+    {
+        IrValue** idxs = (IrValue**)alloc<IrValue*>(1);
+        idxs[0] = idx;
+        if (byElement)
+        {
+            IrInst* g = self.builder.gep(base, idxs, 1);
+            dealloc<IrValue*>(idxs);
+            return g != null ? &g->base : null;
+        }
+        IrType* arrT = self.ctx->tyArray(pointee, 0);
+        IrInst* bc = self.builder.bitcast(base, self.ctx->tyPtr(arrT));
+        if (bc == null) { dealloc<IrValue*>(idxs); return null; }
+        IrInst* g = self.builder.gep(&bc->base, idxs, 1);
+        dealloc<IrValue*>(idxs);
+        if (g == null) return null;
+        IrInst* bc2 = self.builder.bitcast(&g->base, self.ctx->tyPtr(pointee));
+        return bc2 != null ? &bc2->base : null;
+    }
+
+    // recursive aggregate copy — port of muvCopyAgg
+    bool copyAgg(IrValue* dst, IrValue* src, IrType* ty, u32 depth)
+    {
+        if (dst == null || src == null || ty == null) return false;
+        if (depth > 16) { self.error(Loc { .line = 0, .col = 0 }, "E0500", "aggregate copy too deep"); return false; }
+        if (ty->kind == IrTypeKind::Struct)
+        {
+            u32 i = 0;
+            while (i < ty->nparams)
+            {
+                IrValue* d = self.gepField(dst, i);
+                IrValue* s = self.gepField(src, i);
+                if (d == null || s == null) return false;
+                if (!self.copyAgg(d, s, ty->params[i], depth + 1)) return false;
+                i++;
+            }
+            return true;
+        }
+        if (ty->kind == IrTypeKind::Union)
+        {
+            IrInst* ld = self.builder.load(ty, src);
+            if (ld == null) return false;
+            self.builder.store(&ld->base, dst);
+            return true;
+        }
+        if (ty->kind == IrTypeKind::Array || ty->kind == IrTypeKind::Vector)
+        {
+            u32 i = 0;
+            while (i < ty->count)
+            {
+                IrValue** idx = (IrValue**)alloc<IrValue*>(1);
+                idx[0] = self.ctx->constInt(self.ctx->tyInt(32), (u64)i);
+                IrInst* d = self.builder.gep(dst, idx, 1);
+                IrInst* s = self.builder.gep(src, idx, 1);
+                dealloc<IrValue*>(idx);
+                if (d == null || s == null) return false;
+                if (!self.copyAgg(&d->base, &s->base, ty->elem, depth + 1)) return false;
+                i++;
+            }
+            return true;
+        }
+        u32 sz = self.ctx->irTypeSizeOf(ty);
+        if (sz == 0 || sz > 8)
+        {
+            if (ty->kind == IrTypeKind::Ptr) self.error(Loc { .line = 0, .col = 0 }, "E0500", "copyAgg: ptr field");
+            else if (ty->kind == IrTypeKind::Float) self.error(Loc { .line = 0, .col = 0 }, "E0500", "copyAgg: float field");
+            else if (ty->kind == IrTypeKind::Int) self.error(Loc { .line = 0, .col = 0 }, "E0500", "copyAgg: int field");
+            else self.error(Loc { .line = 0, .col = 0 }, "E0500", "copyAgg: other scalar");
+            return false;
+        }
+        IrInst* ld = self.builder.load(ty, src);
+        if (ld == null) return false;
+        self.builder.store(&ld->base, dst);
+        return true;
+    }
+
+    // store `v` into `addr` whose pointee type is `dt`; aggregate values are
+    // addresses so they copy element-wise; a scalar slot receiving an
+    // aggregate address stores the pointer (bitcast relabel, muvStoreVal)
+    void storeVal(IrValue* v, IrValue* addr, IrType* dt)
+    {
+        if (v == null || addr == null) return;
+        if (dt != null && v->type != null && self.irIsAgg(v->type) &&
+            !self.irIsAgg(dt) && dt->kind != IrTypeKind::Void)
+        {
+            IrInst* bc = self.builder.bitcast(v, dt);
+            if (bc != null) v = &bc->base;
+        }
+        // float literal narrowing: f64 const into f32 slot
+        if (dt != null && v->type != null && dt->kind == IrTypeKind::Float &&
+            v->type->kind == IrTypeKind::Float && dt->width == 32 && v->type->width == 64)
+        {
+            IrInst* tr = self.builder.fpTrunc(v, dt);
+            if (tr != null) v = &tr->base;
+        }
+        self.builder.store(v, addr);
+    }
+
+    // read the value of type `ty` out of address `addr`; aggregates return
+    // the address itself (address-valued convention)
+    IrValue* loadVal(IrValue* addr, IrType* ty)
+    {
+        if (addr == null || ty == null) return null;
+        if (self.irIsAgg(ty)) return addr;
+        IrInst* ld = self.builder.load(ty, addr);
+        return ld != null ? &ld->base : null;
+    }
+
+    // field name -> index for builtin math/container layouts
+    i32 builtinFieldIdx(str typeName, str fname)
+    {
+        if (self.isMathVec(typeName))
+        {
+            u32 lanes = self.vecLanes(typeName);
+            for (u32 i = 0; i < lanes; i++)
+                if (self.vecFieldName(i).equals(fname)) return (i32)i;
+            return -1;
+        }
+        if (typeName.equals("AxisAngle")) { if (fname.equals("axis")) return 0; if (fname.equals("angle")) return 1; return -1; }
+        if (typeName.equals("Mat3") || typeName.equals("Mat4"))
+        {
+            if (fname.len == 4 && fname.ptr[0] == 'c' && fname.ptr[1] == 'o' && fname.ptr[2] == 'l')
+            {
+                u64 v = 0;
+                if (parseLiteralU64(str::fromParts(fname.ptr + 3, 1), &v)) return (i32)v;
+            }
+            return -1;
+        }
+        if (typeName.equals("Plane")) { if (fname.equals("normal")) return 0; if (fname.equals("dist")) return 1; return -1; }
+        if (typeName.equals("Bitset")) { if (fname.equals("words")) return 0; if (fname.equals("nbits")) return 1; return -1; }
+        if (typeName.equals("str") || typeName.equals("string")) { if (fname.equals("len")) return 1; return -1; }
+        return -1;
+    }
+
+    // ---------- decl field/case lookup ----------
+
+    i32 structFieldIdx(Decl* d, str fname)
+    {
+        if (d == null || d->fields == null) return -1;
+        usize i = 0;
+        while (i < d->fields->len)
+        {
+            FieldDecl* f = (FieldDecl*)d->fields->data[i];
+            if (f != null && f->name.equals(fname)) return (i32)i;
+            i++;
+        }
+        return -1;
+    }
+
+    i32 variantCaseIdx(Decl* d, str caseName)
+    {
+        if (d == null || d->kind != DeclKind::DcVariant || d->cases == null) return -1;
+        usize i = 0;
+        while (i < d->cases->len)
+        {
+            VariantCase* c = (VariantCase*)d->cases->data[i];
+            if (c != null && c->name.equals(caseName)) return (i32)i;
+            i++;
+        }
+        return -1;
+    }
+
+    // field index inside a variant case's payload struct (positional)
+    i32 variantCaseFieldIdx(Decl* d, u32 caseIdx, str fname)
+    {
+        if (d == null || d->cases == null || (usize)caseIdx >= d->cases->len) return -1;
+        VariantCase* c = (VariantCase*)d->cases->data[caseIdx];
+        if (c == null || c->payload == null) return -1;
+        // payload fields are positional; a numeric name `0`,`1` selects directly
+        u64 v = 0;
+        if (parseLiteralU64(fname, &v))
+        {
+            if (v < c->payload->len) return (i32)v;
+            return -1;
+        }
+        return -1;
+    }
+
+    // decl owning a variant case name (`Case` or `V::Case` -> variant decl)
+    Decl* findVariantCaseDecl(str name, str* caseOut)
+    {
+        str leaf = name;
+        str owner = str::empty();
+        self.splitPath(name, &owner, &leaf);
+        if (owner.len > 0)
+        {
+            Decl* vd = self.findTypeDecl(owner);
+            if (vd != null && vd->kind == DeclKind::DcVariant &&
+                self.variantCaseIdx(vd, leaf) >= 0)
+            {
+                *caseOut = leaf;
+                return vd;
+            }
+            return null;
+        }
+        // bare case name: scan all variant decls
+        usize i = 0;
+        while (i < self.decls->len)
+        {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d != null && d->kind == DeclKind::DcVariant && d->cases != null)
+            {
+                usize j = 0;
+                while (j < d->cases->len)
+                {
+                    VariantCase* c = (VariantCase*)d->cases->data[j];
+                    if (c != null && c->name.equals(leaf))
+                    {
+                        *caseOut = leaf;
+                        return d;
+                    }
+                    j++;
+                }
+            }
+            i++;
+        }
+        // builtin variants
+        str vn = leaf;
+        i32 ci = -1;
+        if (leaf.equals("Some") || leaf.equals("None")) { vn = "Option"; ci = self.builtinVariantCaseIdx("Option", leaf); }
+        else if (leaf.equals("Ok") || leaf.equals("Err")) { vn = "Result"; ci = self.builtinVariantCaseIdx("Result", leaf); }
+        if (ci >= 0)
+        {
+            // synthesize a fake decl is overkill — callers special-case
+            // builtin variants via isBuiltinVariant; return null here
+        }
+        return null;
+    }
+
+    // mangled symbol for a method/assoc fn: `Owner_method` (asm-safe)
+    str mangleMember(str owner, str method)
+    {
+        usize n = owner.len + 1 + method.len;
+        u8* buf = alloc<u8>(n + 1);
+        usize i = 0;
+        while (i < owner.len)
+        {
+            u8 c = owner.ptr[i];
+            buf[i] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '_' ? c : '_';
+            i++;
+        }
+        buf[i] = '_';
+        i++;
+        usize j = 0;
+        while (j < method.len)
+        {
+            u8 c = method.ptr[j];
+            buf[i + j] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                         (c >= '0' && c <= '9') || c == '_' ? c : '_';
+            j++;
+        }
+        return str { .ptr = (const u8*)buf, .len = n };
     }
 }

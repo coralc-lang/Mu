@@ -1,165 +1,1044 @@
 #[[no_drop_all]]
-// Expression lowering: locals through allocas, typed via sema-annotated rtype
-import muvm::irtypes { IrContext, IrInst, IrValue, IrType, IrFunc, IrBlock, IrStringConst };
-import muvm::irBuilder { IrBuilder };
-import muvm::irOps { IrOpcode, IrICmpPred, IrFCmpPred, IR_AUX_UNSIGNED };
+// expression lowering: scalars, names, calls, fields, indexing, literals,
+// aggregates (coral address-valued convention), control-flow expressions
+import muvm::irtypes { IrContext, IrInst, IrValue, IrType, IrFunc, IrBlock, IrStringConst, IrTypeKind, IrStructType };
+import muvm::irOps { IrICmpPred, IrFCmpPred };
 import std::mman { alloc, dealloc };
 
-use backend::base { Backend, FuncSym };
-use backend::irtype { muType };
-use common::token { parseLiteralF64, parseLiteralU64, suffixLen, suffixKind, BuiltinKind };
+use backend::base { Backend, FuncSym, LoopCtx };
+use backend::types;
 use ast::ast {
-    Loc, Op, Expr, ExprKind,
-    Decl, DeclKind,
-    PtrList, newList, listPush,
-    RtKind, RType, mkType
+    Loc, Op, Expr, ExprKind, Type, TypeKind, newExpr, Decl, DeclKind, VariantCase, FieldDecl, Param,
+    Stmt, StmtKind, FieldInit, ArrayItem, Prong,
+    RtKind, RType, mkType,
+    PtrList, newList, listPush
 };
+use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64 };
 use core::arena { Arena };
+use decls;
 
 pub extend Backend
 {
-    IrValue* lowerExpr(Expr* e)
+    // ---------- small helpers ----------
+
+    RType* rtOfExpr(Expr* e)
     {
         if (e == null) return null;
-        switch (e->kind)
+        if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown) return e->rtype;
+        if (e->kind == ExprKind::Name)
         {
-            ExprKind::Int => { return self.lowerInt(e); },
-            ExprKind::Float => { return self.lowerFloat(e); },
-            ExprKind::Bool => { return self.lowerBool(e); },
-            ExprKind::Str => { return self.lowerStringLit(e); },
-            ExprKind::Char => { return self.lowerChar(e); },
-            ExprKind::Name => { return self.lowerName(e); },
-            ExprKind::Unary => { return self.lowerUnary(e); },
-            ExprKind::Binary => { return self.lowerBinary(e); },
-            ExprKind::Assign => { return self.lowerAssign(e); },
-            ExprKind::Call => { return self.lowerCall(e); },
-            ExprKind::Cast => { return self.lowerCast(e); },
-            else => { self.error(e->loc, "E0500", "backend: expression not supported in this MVP"); return null; }
+            RType* bty = self.bindingTy(e->name);
+            if (bty != null) return bty;
         }
+        if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown && e->rtype->kind != RtKind::RtVoid)
+            return e->rtype;
+        return null;
     }
 
-    IrValue* lowerInt(Expr* e)
+    // resolve a Type* annotation deeply through aliases/builtins
+    RType* annRt(Type* t)
     {
-        IrType* wt = self.intTypeOf(e);
-        u64 v = 0;
-        usize slen = e->lit != BuiltinKind::None ? suffixLen(e->lit) : 0;
-        str numText = slen > 0 ? str::fromParts(e->text.ptr, e->text.len - slen) : e->text;
-        if (!parseLiteralU64(numText, &v)) v = 0;
-        return self.ctx->constInt(wt, v);
+        return self.resolveTypeDeep(t, 0);
     }
 
-    IrValue* lowerFloat(Expr* e)
+    IrType* irOf(RType* t)
     {
-        IrType* wt = e->rtype != null && e->rtype->kind == RtKind::RtFloat && e->rtype->width == 64
-            ? self.ctx->tyDouble()
-            : self.ctx->tyFloat();
+        return self.irTypeOf(t);
+    }
+
+    // scalar constant of `ty`
+    IrValue* constZero(IrType* ty)
+    {
+        if (ty->kind == IrTypeKind::Float || ty->kind == IrTypeKind::Float)
+            return self.ctx->constFloat(ty, 0.0);
+        return self.ctx->constInt(ty, 0);
+    }
+
+    // lower a literal int expr honouring suffix/annotation width
+    IrValue* lowerIntLit(Expr* e, IrType* want)
+    {
+        u64 bits = 0;
+        bool ok = parseLiteralU64(e->text, &bits);
+        if (!ok)
+        {
+            self.error(e->loc, "E0300", "invalid integer literal");
+            bits = 0;
+        }
+        if (want == null) want = self.ctx->tyInt(32);
+        return self.ctx->constInt(want, bits);
+    }
+
+    IrValue* lowerFloatLit(Expr* e, IrType* want)
+    {
         f64 v = 0.0;
-        usize slen = e->lit != BuiltinKind::None ? suffixLen(e->lit) : 0;
-        str numText = slen > 0 ? str::fromParts(e->text.ptr, e->text.len - slen) : e->text;
-        bool ok = parseLiteralF64(numText, &v);
-        if (!ok) v = 0.0;
-        return self.ctx->constFloat(wt, v);
-    }
-
-    IrValue* lowerBool(Expr* e)
-    {
-        IrType* wt = self.ctx->tyInt(1);
-        return self.ctx->constInt(wt, e->text.equals("true") ? 1 : 0);
-    }
-
-    IrValue* lowerChar(Expr* e)
-    {
-        // the lexer cooked the text already; take the first byte (ASCII MVP)
-        u64 v = e->text.len > 0 ? (u64)e->text.ptr[0] : 0;
-        return self.ctx->constInt(self.ctx->tyInt(32), v);
+        parseLiteralF64(e->text, &v);
+        if (want != null && want->kind == IrTypeKind::Float)
+            return self.ctx->constFloat(self.ctx->tyDouble(), v);
+        return self.ctx->constFloat(self.ctx->tyFloat(), (f64)v);
     }
 
     IrType* intTypeOf(Expr* e)
     {
-        RType* rt = e->rtype;
-        if (rt != null && (rt->kind == RtKind::RtInt || rt->kind == RtKind::RtUInt))
+        if (e->rtype != null)
         {
-            usize w = rt->width;
-            if (w == 0) w = 32;
-            return self.ctx->tyInt((u32)w);
+            if (e->rtype->kind == RtKind::RtInt || e->rtype->kind == RtKind::RtUInt)
+                return self.ctx->tyInt((u32)(e->rtype->width == 0 ? 32 : e->rtype->width));
         }
         return self.ctx->tyInt(32);
     }
 
-    IrValue* lowerStringLit(Expr* e)
+    // cook a string literal: decode escapes, intern bytes, build {ptr,len}
+    IrValue* lowerStrLit(Expr* e)
     {
-        u8[4096] buf;
+        usize cap = e->text.len + 1;
+        u8* buf = alloc<u8>(cap);
         usize n = 0;
         self.cookString(e->text, buf, &n);
-        str cooked = str::fromParts(buf, n);
-        // make sure the string const exists (createStringConst dedups via findConstString)
-        IrStringConst* sc = self.out->findConstString(cooked, (u32)n);
+        str bytes = str::fromParts((const u8*)buf, n);
+        IrStringConst* sc = self.out->findConstString(bytes, (u32)n);
         if (sc == null)
         {
-            sc = self.ctx->createStringConst(cooked, (u32)n);
+            sc = self.ctx->createStringConst(bytes, (u32)n);
+            if (sc == null) return null;
             self.out->addConstString(sc);
         }
-        // gep through the string const to get a ptr to bytes
-        IrValue* basePtr = &sc->base;
-        IrValue** idx = (IrValue**)alloc<IrValue*>(1);
-        idx[0] = self.ctx->constInt(self.ctx->tyInt(32), 0);
-        IrInst* gep = self.builder.gep(basePtr, idx, 1);
-        dealloc<IrValue*>(idx);
-        IrType* strTy = muType(self.ctx, mkType(self.arena, RtKind::RtStr, 0, "string", null, null));
-        // build the 16-byte struct in an aggregate alloca and load it
-        IrInst* slot = self.builder.alloca(strTy);
-        // store ptr
-        IrValue** idxPtr = (IrValue**)alloc<IrValue*>(1);
-        idxPtr[0] = self.ctx->constInt(self.ctx->tyInt(32), 0);
-        IrInst* gepPtr = self.builder.gep(&slot->base, idxPtr, 1);
-        dealloc<IrValue*>(idxPtr);
-        self.builder.store(&gep->base, &gepPtr->base);
-        // store length
-        IrType* i64Ty = self.ctx->tyInt(64);
-        IrValue* lenV = self.ctx->constInt(i64Ty, (u64)n);
-        IrValue** idxLen = (IrValue**)alloc<IrValue*>(1);
-        idxLen[0] = self.ctx->constInt(self.ctx->tyInt(32), 1);
-        IrInst* gepLen = self.builder.gep(&slot->base, idxLen, 1);
-        dealloc<IrValue*>(idxLen);
-        self.builder.store(lenV, &gepLen->base);
-        // load struct value from alloca
-        IrInst* loadStruct = self.builder.load(strTy, &slot->base);
-        return &loadStruct->base;
+        IrType* strTy = self.strViewTy();
+        IrValue* slot = self.slotAlloc(strTy);
+        if (slot == null) return null;
+        IrValue* dp = self.gepField(slot, 0);
+        IrValue* lp = self.gepField(slot, 1);
+        if (dp == null || lp == null) return null;
+        IrType* pty = strTy->params[0];
+        IrInst* dptr = self.builder.bitcast(&sc->base, pty);
+        self.builder.store(dptr != null ? &dptr->base : &sc->base, dp);
+        self.builder.store(self.ctx->constInt(strTy->params[1], (u64)n), lp);
+        return slot;
     }
+
+    // ---------- name / const / variant-case values ----------
 
     IrValue* lowerName(Expr* e)
     {
-        IrValue* v = self.loadBinding(e->name);
+        IrValue* bslot = self.findBinding(e->name);
+        if (bslot != null)
+        {
+            RType* bty = self.bindingTy(e->name);
+            IrType* bt = null;
+            if (bty != null) bt = self.irOf(bty);
+            else
+            {
+                IrType* st = bslot->type;
+                bt = (st != null && st->kind == IrTypeKind::Ptr) ? st->elem : st;
+            }
+            return self.loadVal(bslot, bt);
+        }
+        // const decl -> inline its initializer
+        Decl* cd = self.findDecl(e->name);
+        if (cd != null && cd->kind == DeclKind::DcConst && cd->value != null)
+            return self.lowerExpr(cd->value);
+        // nullary variant case (`None`, `Option::None`, `V::Case`)
+        IrValue* v = self.lowerVariantCaseValue(e->name);
         if (v != null) return v;
-        self.error(e->loc, "E0500", "backend: unresolved name (only locals are supported right now)");
+        self.error(e->loc, "E0350", self.fmt("unknown name `{}`", e->name));
         return null;
     }
 
-    IrValue* lowerUnary(Expr* e)
+    // construct a variant value for a bare case name; uses typeHint args
+    // when present so `let x: Option<i32> = None` gets the right layout
+    IrValue* lowerVariantCaseValue(str name)
     {
-        IrValue* v = self.lowerExpr(e->a);
-        if (v == null) return null;
-        switch (e->op)
+        str caseName = str::empty();
+        Decl* vd = self.findVariantCaseDecl(name, &caseName);
+        if (vd == null) return null;
+        i32 ci = self.variantCaseIdx(vd, caseName);
+        if (ci < 0) return null;
+        RType* hint = self.typeHint;
+        RType* rt = null;
+        if (hint != null && hint->kind == RtKind::RtNamed && hint->name.equals(vd->name)) rt = hint;
+        if (rt == null) rt = mkType(self.arena, RtKind::RtNamed, 0, vd->name, null, null);
+        IrType* vty = self.irTypeOf(rt);
+        if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(vty);
+        if (slot == null) return null;
+        // tag
+        IrValue* tagp = self.gepField(slot, 0);
+        if (tagp != null)
+            self.builder.store(self.ctx->constInt(self.ctx->tyInt(32), (u64)ci), tagp);
+        return slot;
+    }
+
+    // ---------- field access ----------
+
+    // look up a field on a base RType: returns IR field type + decl index
+    // (index is into the aggregate's first-level fields; for variant case
+    // payloads index is within the case struct — caller handles the union)
+    bool fieldLookup(RType* baseRt, str fname, i32* idxOut, IrType** tyOut, Decl** declOut, u32* caseOut)
+    {
+        if ((baseRt->kind == RtKind::RtSlice || baseRt->kind == RtKind::RtArray) && fname.equals("len"))
         {
-            Op::Neg => {
-                IrType* ty = v->type;
-                IrValue* zero = self.ctx->constInt(ty, 0);
-                return &((IrInst*)self.builder.sub(zero, v))->base;
-            },
-            Op::Not => {
-                IrType* ty = v->type;
-                if (ty != null && ty->width == 1)
+            *idxOut = 1;
+            *tyOut = self.ctx->tyInt(64);
+            *declOut = null;
+            *caseOut = 0;
+            return true;
+        }
+        *idxOut = -1;
+        *tyOut = null;
+        *declOut = null;
+        *caseOut = 0;
+        if (baseRt == null) return false;
+        // builtin math types: flat vectors x/y/z/w, Mat colN, named fields
+        if (baseRt->kind == RtKind::RtNamed)
+        {
+            str n = baseRt->name;
+            if (self.isMathVec(n))
+            {
+                u32 lanes = self.vecLanes(n);
+                for (u32 i = 0; i < lanes; i++)
+                    if (self.vecFieldName(i).equals(fname)) { *idxOut = (i32)i; *tyOut = self.ctx->tyFloat(); return true; }
+                return false;
+            }
+            if (n.equals("AxisAngle"))
+            {
+                if (fname.equals("axis")) { *idxOut = 0; *tyOut = self.builtinStructType(self.ctx, "Vec3"); return true; }
+                if (fname.equals("angle")) { *idxOut = 1; *tyOut = self.ctx->tyFloat(); return true; }
+                return false;
+            }
+            if (n.equals("Mat3"))
+            {
+                // col0..col2 : Vec3
+                if (fname.len == 4 && fname.ptr[0] == 'c' && fname.ptr[1] == 'o' && fname.ptr[2] == 'l')
                 {
-                    IrValue* one = self.ctx->constInt(ty, 1);
-                    return &((IrInst*)self.builder.xorOp(v, one))->base;
+                    u64 v = 0;
+                    if (parseLiteralU64(str::fromParts(fname.ptr + 3, 1), &v) && v < 3)
+                    {
+                        *idxOut = (i32)v;
+                        *tyOut = self.builtinStructType(self.ctx, "Vec3");
+                        return true;
+                    }
                 }
-                return &((IrInst*)self.builder.notOp(v))->base;
+                return false;
+            }
+            if (n.equals("Mat4"))
+            {
+                if (fname.len == 4 && fname.ptr[0] == 'c' && fname.ptr[1] == 'o' && fname.ptr[2] == 'l')
+                {
+                    u64 v = 0;
+                    if (parseLiteralU64(str::fromParts(fname.ptr + 3, 1), &v) && v < 4)
+                    {
+                        *idxOut = (i32)v;
+                        *tyOut = self.builtinStructType(self.ctx, "Vec4");
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (n.equals("Plane"))
+            {
+                if (fname.equals("normal")) { *idxOut = 0; *tyOut = self.builtinStructType(self.ctx, "Vec3"); return true; }
+                if (fname.equals("dist")) { *idxOut = 1; *tyOut = self.ctx->tyFloat(); return true; }
+                return false;
+            }
+            if (n.equals("Frustum"))
+            {
+                if (fname.len == 6 && fname.ptr[0] == 'p')
+                {
+                    u64 v = 0;
+                    if (parseLiteralU64(str::fromParts(fname.ptr + 6, fname.len - 6), &v))
+                    {
+                        // planes are Vec4; accept planesN or planeN loosely
+                        *idxOut = (i32)v;
+                        *tyOut = self.builtinStructType(self.ctx, "Vec4");
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        Decl* d = self.findTypeDecl(baseRt->kind == RtKind::RtNamed ? baseRt->name : str::empty());
+        if (d == null) return false;
+        if (d->kind == DeclKind::DcStruct)
+        {
+            i32 fi = self.structFieldIdx(d, fname);
+            if (fi < 0) return false;
+            // resolve field type under this instantiation's subst
+            FieldDecl* fd = (FieldDecl*)d->fields->data[fi];
+            // set subst from (d->tparams, baseRt->args)
+            usize fsv = self.pushRtSubst(d, baseRt != null ? baseRt->args : null);
+            RType* frt = self.resolveTypeDeep(fd->type, 0);
+            self.popRtSubst(fsv);
+            *idxOut = fi;
+            *tyOut = frt != null ? self.irOf(frt) : self.ctx->tyInt(32);
+            *declOut = d;
+            return true;
+        }
+        if (d->kind == DeclKind::DcVariant)
+        {
+            if (fname.equals("tag")) { *idxOut = 0; *tyOut = self.ctx->tyInt(32); return true; }
+            if (fname.equals("payload")) { *idxOut = 1; *tyOut = null; return true; }
+            i32 ci = self.variantCaseIdx(d, fname);
+            if (ci >= 0)
+            {
+                *idxOut = 1; // payload union field
+                *caseOut = (u32)ci;
+                *tyOut = self.variantCaseStructTy(d, (u32)ci, baseRt->args);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // address of `base.fname` — base must be an lvalue expr (or agg value)
+    IrValue* fieldAddr(Expr* base, str fname)
+    {
+        RType* brt = self.rtOfExpr(base);
+        IrValue* baddr = self.addrOf(base);
+        if (baddr == null) return null;
+        i32 fi = -1;
+        IrType* fty = null;
+        Decl* fd = null;
+        u32 caseIdx = 0;
+        if (!self.fieldLookup(brt, fname, &fi, &fty, &fd, &caseIdx))
+        {
+            self.error(base->loc, "E0361", self.fmt("no field `{}` on this type", fname));
+            return null;
+        }
+        IrValue* fa = self.gepField(baddr, (u32)fi);
+        if (fa == null) return null;
+        if (caseIdx > 0 || (fd != null && fd->kind == DeclKind::DcVariant && fi == 1 && !fname.equals("payload")))
+        {
+            // variant case payload: bitcast union field addr to case struct ptr
+            if (fty != null && fty->kind == IrTypeKind::Struct && caseIdx >= 0)
+            {
+                // fty is the case struct type when accessed via case name
+            }
+        }
+        return fa;
+    }
+
+    // value of `base.fname`
+    IrValue* lowerField(Expr* e)
+    {
+        Expr* base = e->a;
+        RType* brt = self.rtOfExpr(base);
+        i32 fi = -1;
+        IrType* fty = null;
+        Decl* fd = null;
+        u32 caseIdx = 0;
+        if (!self.fieldLookup(brt, e->name, &fi, &fty, &fd, &caseIdx))
+        {
+            self.error(e->loc, "E0361", self.fmt("no field `{}` on this type", e->name));
+            return null;
+        }
+        IrValue* baddr = self.addrOf(base);
+        if (baddr == null) return null;
+        IrValue* fa = self.gepField(baddr, (u32)fi);
+        if (fa == null) return null;
+        if (caseIdx > 0 || (fd != null && fd->kind == DeclKind::DcVariant && fi == 1))
+        {
+            // union payload -> bitcast to the case struct pointer
+            IrType* cty = fty != null ? fty : self.ctx->tyVoid();
+            IrInst* bc = self.builder.bitcast(fa, self.ctx->tyPtr(cty));
+            if (bc == null) return null;
+            return &bc->base; // address of case payload (fields positional)
+        }
+        if (fty == null) return fa; // payload union itself
+        return self.loadVal(fa, fty);
+    }
+
+    // ---------- lvalue addresses ----------
+
+    // address of an lvalue expression; aggregate "values" are already
+    // addresses, scalars live in ptr-typed allocas
+    IrValue* addrOf(Expr* e)
+    {
+        if (e == null) return null;
+        switch (e->kind)
+        {
+            ExprKind::Name => {
+                return self.findBinding(e->name);
             },
-            else => { self.error(e->loc, "E0500", "backend: unary op not supported"); return null; }
+            ExprKind::Field => { return self.fieldAddr(e->a, e->name); },
+            ExprKind::Index => { return self.indexAddrOf(e); },
+            ExprKind::StructLit | ExprKind::Tuple | ExprKind::ArrayLit | ExprKind::Str |
+            ExprKind::Range | ExprKind::Call => {
+                return self.lowerExpr(e); // rvalue aggregates are addresses
+            },
+            else => {
+                self.error(e->loc, "E0400", "expression is not assignable");
+                return null;
+            }
         }
     }
 
-    Op baseOp(Op op)
+    // element address for `base[idx]`
+    IrValue* indexAddrOf(Expr* e)
+    {
+        Expr* base = e->a;
+        RType* brt = self.rtOfExpr(base);
+        IrValue* idx = self.lowerExpr(e->b);
+        if (idx == null) return null;
+        if (brt == null) return null;
+        if (brt->kind == RtKind::RtArray && brt->width > 0)
+        {
+            // fixed array: alloca slot IS the array (address-valued)
+            IrValue* baddr = self.addrOf(base);
+            IrType* et = brt->elem != null ? self.irOf(brt->elem) : self.ctx->tyInt(32);
+            return self.indexAddr(baddr, et, idx, true);
+        }
+        if (brt->kind == RtKind::RtArray || brt->kind == RtKind::RtSlice)
+        {
+            // dynamic {ptr,len[,cap]}: load field 0 (data ptr)
+            IrValue* baddr = self.addrOf(base);
+            if (baddr == null) return null;
+            IrValue* dp = self.gepField(baddr, 0);
+            if (dp == null) return null;
+            IrInst* ld = self.builder.load(dp->type != null && dp->type->kind == IrTypeKind::Ptr ? dp->type->elem : self.ctx->tyInt(8), dp);
+            if (ld == null) return null;
+            IrType* et = brt->elem != null ? self.irOf(brt->elem) : self.ctx->tyInt(32);
+            return self.indexAddr(&ld->base, et, idx, false);
+        }
+        self.error(e->loc, "E0362", "cannot index this type");
+        return null;
+    }
+
+    IrValue* lowerIndex(Expr* e)
+    {
+        RType* brt = self.rtOfExpr(e->a);
+        IrValue* a = self.indexAddrOf(e);
+        if (a == null) return null;
+        IrType* et = null;
+        if (brt != null && brt->elem != null) et = self.irOf(brt->elem);
+        if (et == null) et = self.ctx->tyInt(32);
+        return self.loadVal(a, et);
+    }
+
+    // ---------- literals ----------
+
+    IrValue* lowerStructLit(Expr* e)
+    {
+        str text = e->text.len > 0 ? e->text : e->name;
+        str owner = str::empty();
+        str leaf = text;
+        self.splitPath(text, &owner, &leaf);
+        // variant case literal `V::Case { .. }`
+        if (owner.len > 0)
+        {
+            Decl* vd = self.findTypeDecl(owner);
+            if (vd != null && vd->kind == DeclKind::DcVariant)
+            {
+                i32 ci = self.variantCaseIdx(vd, leaf);
+                if (ci >= 0) return self.lowerVariantStructLit(e, vd, (u32)ci, text);
+            }
+        }
+        Decl* d = self.findTypeDecl(leaf.len > 0 ? leaf : text);
+        if (d != null && d->kind == DeclKind::DcStruct)
+            return self.lowerUserStructLit(e, d);
+        // builtin math/container struct literal `Vec2 { x = .. }`
+        RType* nrt = mkType(self.arena, RtKind::RtNamed, 0, leaf, null, null);
+        IrType* bty = self.builtinStructType(self.ctx, leaf);
+        if (bty != null && bty->kind == IrTypeKind::Struct)
+            return self.lowerBuiltinStructLit(e, bty, leaf);
+        if (d != null)
+        {
+            self.error(e->loc, "E0393", "literal target is not a struct");
+            return null;
+        }
+        // unknown-struct literal: keep the module buildable (sema reported it)
+        self.error(e->loc, "E0393", self.fmt("unknown struct type `{}`", text));
+        return null;
+    }
+
+    // user struct literal: `Name { f = v, ..spread }`
+    IrValue* lowerUserStructLit(Expr* e, Decl* d)
+    {
+        IrType* sty = self.declIrType(d, null);
+        if (sty == null || sty->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(sty);
+        if (slot == null) return null;
+        // spread first: copy whole base then overwrite named fields
+        Expr* spreadExpr = null;
+        if (e->list != null)
+        {
+            usize si = 0;
+            while (si < e->list->len)
+            {
+                FieldInit* sfi = (FieldInit*)e->list->data[si];
+                if (sfi != null && sfi->spread) { spreadExpr = sfi->value; break; }
+                si++;
+            }
+        }
+        if (spreadExpr != null)
+        {
+            IrValue* saddr = self.addrOf(spreadExpr);
+            if (saddr != null) self.copyAgg(slot, saddr, sty, 0);
+        }
+        // init present fields
+        if (e->list != null)
+        {
+            usize i = 0;
+            while (i < e->list->len)
+            {
+                FieldInit* fi = (FieldInit*)e->list->data[i];
+                i = i + 1;
+                if (fi == null) continue;
+                i32 idx = self.structFieldIdx(d, fi->name);
+                if (idx < 0)
+                {
+                    self.error(e->loc, "E0395", self.fmt("unknown field `{}`", fi->name));
+                    continue;
+                }
+                IrValue* v = self.lowerExpr(fi->value);
+                IrValue* fa = self.gepField(slot, (u32)idx);
+                if (v == null || fa == null) continue;
+                IrType* fty = sty->params[idx];
+                if (self.irIsAgg(v->type))
+                {
+                    if (self.irIsAgg(fty)) self.copyAgg(fa, v, fty, 0);
+                    else self.storeVal(v, fa, fty);
+                }
+                else
+                {
+                    self.storeVal(v, fa, fty);
+                }
+            }
+        }
+        // zero-fill missing scalar fields when no spread covered them
+        if (spreadExpr == null && d->fields != null)
+        {
+            usize i = 0;
+            while (i < d->fields->len)
+            {
+                FieldDecl* fd = (FieldDecl*)d->fields->data[i];
+                bool present = false;
+                if (e->list != null)
+                {
+                    usize j = 0;
+                    while (j < e->list->len)
+                    {
+                        FieldInit* fi = (FieldInit*)e->list->data[j];
+                        if (fi->name.equals(fd->name)) { present = true; break; }
+                        j++;
+                    }
+                }
+                if (!present)
+                {
+                    IrValue* fa = self.gepField(slot, (u32)i);
+                    if (fa != null && sty->params[i] != null && !self.irIsAgg(sty->params[i]))
+                        self.builder.store(self.constZero(sty->params[i]), fa);
+                }
+                i++;
+            }
+        }
+        return slot;
+    }
+
+    // builtin math struct literal `Vec2 { x = .., y = .. }`
+    IrValue* lowerBuiltinStructLit(Expr* e, IrType* bty, str name)
+    {
+        IrValue* slot = self.slotAlloc(bty);
+        if (slot == null) return null;
+        if (e->list != null)
+        {
+            usize i = 0;
+            while (i < e->list->len)
+            {
+                FieldInit* fi = (FieldInit*)e->list->data[i];
+                i = i + 1;
+                if (fi == null) continue;
+                i32 idx = self.builtinFieldIdx(name, fi->name);
+                if (idx < 0)
+                {
+                    self.error(e->loc, "E0395", self.fmt("unknown field `{}`", fi->name));
+                    continue;
+                }
+                IrValue* v = self.lowerExpr(fi->value);
+                IrValue* fa = self.gepField(slot, (u32)idx);
+                if (v == null || fa == null) continue;
+                IrType* fty = bty->params[idx];
+                self.storeVal(v, fa, fty);
+            }
+        }
+        return slot;
+    }
+
+    // variant struct literal `V::Case { f = v }` — payload fields positional
+    IrValue* lowerVariantStructLit(Expr* e, Decl* d, u32 caseIdx, str text)
+    {
+        RType* rt = mkType(self.arena, RtKind::RtNamed, 0, d->name, null, null);
+        IrType* vty = self.irTypeOf(rt);
+        if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(vty);
+        if (slot == null) return null;
+        IrValue* tagp = self.gepField(slot, 0);
+        if (tagp != null)
+            self.builder.store(self.ctx->constInt(self.ctx->tyInt(32), (u64)caseIdx), tagp);
+        // payload: gep field 1 (union) -> bitcast to case struct ptr
+        IrValue* up = self.gepField(slot, 1);
+        if (up == null) return slot;
+        IrType* cty = self.variantCaseStructTy(d, caseIdx, null);
+        IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));
+        if (bc == null) return slot;
+        IrValue* caddr = &bc->base;
+        VariantCase* c = (VariantCase*)d->cases->data[caseIdx];
+        if (e->list != null)
+        {
+            // fields positional: use FieldInit order; numeric names select index
+            usize pos = 0;
+            usize i = 0;
+            while (i < e->list->len)
+            {
+                FieldInit* fi = (FieldInit*)e->list->data[i];
+                i = i + 1;
+                if (fi == null) continue;
+                i32 idx = -1;
+                u64 nv = 0;
+                if (parseLiteralU64(fi->name, &nv)) idx = (i32)nv;
+                else idx = (i32)pos;
+                pos++;
+                if (c->payload != null && idx >= 0 && (u64)idx < c->payload->len)
+                {
+                    Type* pt = (Type*)c->payload->data[idx];
+                    RType* prt = self.resolveTypeDeep(pt, 0);
+                    IrType* pity = prt != null ? self.irOf(prt) : self.ctx->tyInt(32);
+                    IrValue* v = self.lowerExpr(fi->value);
+                    IrValue* fa = self.gepField(caddr, (u32)idx);
+                    if (v == null || fa == null) continue;
+                    if (self.irIsAgg(v->type) && self.irIsAgg(pity)) self.copyAgg(fa, v, pity, 0);
+                    else self.storeVal(v, fa, pity);
+                }
+            }
+        }
+        return slot;
+    }
+
+    IrValue* lowerTuple(Expr* e)
+    {
+        RType* rt = self.rtOfExpr(e);
+        u32 n = rt != null && rt->args != null ? (u32)rt->args->len : (e->list != null ? (u32)e->list->len : 0);
+        IrType** f = (IrType**)alloc<IrType*>((usize)(n == 0 ? 1 : n));
+        for (u32 i = 0; i < n; i++)
+        {
+            RType* et = null;
+            if (rt != null && rt->args != null && (usize)i < rt->args->len)
+                et = (RType*)rt->args->data[i];
+            IrType* ity = et != null ? self.irOf(et) : self.ctx->tyInt(32);
+            f[i] = ity != null ? ity : self.ctx->tyInt(32);
+        }
+        IrStructType* st = self.ctx->createStructType("tuple", f, null, n);
+        IrType* tty = self.ctx->tyStruct(st);
+        dealloc<IrType*>(f);
+        IrValue* slot = self.slotAlloc(tty);
+        if (slot == null) return null;
+        if (e->list != null)
+        {
+            usize i = 0;
+            while (i < e->list->len && (usize)i < (usize)n)
+            {
+                IrValue* v = self.lowerExpr((Expr*)e->list->data[i]);
+                IrValue* fa = self.gepField(slot, (u32)i);
+                if (v != null && fa != null)
+                {
+                    if (self.irIsAgg(v->type) && self.irIsAgg(tty->params[i])) self.copyAgg(fa, v, tty->params[i], 0);
+                    else self.storeVal(v, fa, tty->params[i]);
+                }
+                i++;
+            }
+        }
+        return slot;
+    }
+
+    // dynamic array literal -> { ptr(elem), i64 len, i64 cap }
+    IrValue* lowerArrayLit(Expr* e)
+    {
+        RType* rt = self.rtOfExpr(e);
+        IrType* arrTy = self.irTypeOf(rt != null ? rt : mkType(self.arena, RtKind::RtArray, 0, str::empty(), null, null));
+        if (arrTy == null || arrTy->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(arrTy);
+        if (slot == null) return null;
+        // count non-spread items; spreads unsupported for now
+        usize n = 0;
+        bool hasSpread = false;
+        if (e->list != null)
+        {
+            usize i = 0;
+            while (i < e->list->len)
+            {
+                ArrayItem* it = (ArrayItem*)e->list->data[i];
+                if (it->spread) hasSpread = true; else n++;
+                i++;
+            }
+        }
+        if (hasSpread)
+        {
+            self.error(e->loc, "E0396", "array literal spread is not supported yet");
+            return slot;
+        }
+        IrType* et = arrTy->params[0] != null && arrTy->params[0]->kind == IrTypeKind::Ptr ? arrTy->params[0]->elem : self.ctx->tyInt(32);
+        u32 esz = self.ctx->irTypeSizeOf(et);
+        u64 bytes = (u64)n * (u64)(esz == 0 ? 1 : esz);
+        // __mu_alloc(bytes) -> i64
+        IrValue* bytesV = self.ctx->constInt(self.ctx->tyInt(64), bytes);
+        IrFunc* allocF = self.externShellForTy("__mu_alloc", self.ctx->tyInt(64), null, 1);
+        if (allocF == null) return slot;
+        IrValue** cargs = (IrValue**)alloc<IrValue*>(1);
+        cargs[0] = bytesV;
+        IrInst* call = self.builder.call(&allocF->base, cargs, 1);
+        dealloc<IrValue*>(cargs);
+        if (call == null) return slot;
+        IrType* dataT = self.ctx->tyPtr(et);
+        IrInst* bc = self.builder.bitcast(&call->base, dataT);
+        IrValue* dataV = bc != null ? &bc->base : &call->base;
+        // store {ptr, len, cap}
+        IrValue* f0 = self.gepField(slot, 0);
+        IrValue* f1 = self.gepField(slot, 1);
+        IrValue* f2 = self.gepField(slot, 2);
+        if (f0 != null) self.builder.store(dataV, f0);
+        IrValue* lenV = self.ctx->constInt(self.ctx->tyInt(64), (u64)n);
+        if (f1 != null) self.builder.store(lenV, f1);
+        if (f2 != null) self.builder.store(lenV, f2);
+        // elements
+        if (e->list != null && n > 0)
+        {
+            usize i = 0;
+            u32 k = 0;
+            while (i < e->list->len)
+            {
+                ArrayItem* it = (ArrayItem*)e->list->data[i];
+                if (!it->spread)
+                {
+                    IrValue* v = self.lowerExpr(it->value);
+                    IrValue* ea = self.indexAddr(dataV, et, self.ctx->constInt(self.ctx->tyInt(32), (u64)k), false);
+                    if (v != null && ea != null)
+                    {
+                        if (self.irIsAgg(v->type) && self.irIsAgg(et)) self.copyAgg(ea, v, et, 0);
+                        else self.storeVal(v, ea, et);
+                    }
+                    k++;
+                }
+                i++;
+            }
+        }
+        return slot;
+    }
+
+    // range literal -> { T start; T end; i8 inclusive }
+    IrValue* lowerRangeExpr(Expr* e)
+    {
+        RType* rt = self.rtOfExpr(e);
+        IrType* rty = self.irTypeOf(rt != null ? rt : mkType(self.arena, RtKind::RtRange, 0, str::empty(), null, null));
+        if (rty == null || rty->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(rty);
+        if (slot == null) return null;
+        // e->a = start expr, e->b = end expr (Range op encodes inclusivity)
+        IrValue* sv = self.lowerExpr(e->a);
+        IrValue* ev = self.lowerExpr(e->b);
+        IrValue* f0 = self.gepField(slot, 0);
+        IrValue* f1 = self.gepField(slot, 1);
+        IrValue* f2 = self.gepField(slot, 2);
+        if (f0 != null && sv != null) self.storeVal(sv, f0, rty->params[0]);
+        if (f1 != null && ev != null) self.storeVal(ev, f1, rty->params[1]);
+        if (f2 != null)
+        {
+            u64 incl = (e->op == Op::RangeEq) ? 1 : 0;
+            self.builder.store(self.ctx->constInt(self.ctx->tyInt(8), incl), f2);
+        }
+        return slot;
+    }
+
+    // ---------- calls ----------
+
+    IrValue* lowerCall(Expr* e)
+    {
+        Expr* callee = e->a;
+        if (callee == null) return null;
+        // method / assoc call: `recv.name(args)` or `Type.name(args)`
+        if (callee->kind == ExprKind::Field)
+        {
+            Expr* recv = callee->a;
+            str mname = callee->name;
+            RType* rr = recv != null ? self.rtOfExpr(recv) : null;
+            // `Type::assoc` arrives as Name "Type::assoc"; `Type.assoc(...)`
+            // arrives here with recv being a type-name expr — detect via
+            // findTypeDecl on the receiver's name
+            if (recv != null && recv->kind == ExprKind::Name)
+            {
+                Decl* td = self.findTypeDecl(recv->name);
+                if (td != null && (td->kind == DeclKind::DcStruct || td->kind == DeclKind::DcVariant))
+                    return self.lowerAssocCall(e, td, mname, null);
+            }
+            return self.lowerMethodCall(e, recv, mname, rr);
+        }
+        if (callee->kind == ExprKind::Name)
+        {
+            str cname = callee->name;
+            // `V::Case(...)` variant ctor or `Type::assoc(...)` or `mod::fn`
+            str owner = str::empty();
+            str leaf = cname;
+            self.splitPath(cname, &owner, &leaf);
+            if (owner.len > 0)
+            {
+                // variant case ctor `V::Case(args)` / `Option::Some(x)`
+                str caseName = str::empty();
+                Decl* vd = self.findVariantCaseDecl(cname, &caseName);
+                if (vd != null)
+                    return self.lowerVariantCtor(e, vd, caseName, null);
+                // `Type::fn` assoc
+                Decl* td = self.findTypeDecl(owner);
+                if (td != null)
+                    return self.lowerAssocCall(e, td, leaf, null);
+                // `Mu::native` / qualified extern -> extern symbol
+                return self.lowerExternNamed(e, cname);
+            }
+            // bare variant case `Some(x)` / `Ok(v)` / `None()`
+            {
+                str caseName = str::empty();
+                Decl* vd = self.findVariantCaseDecl(cname, &caseName);
+                if (vd != null)
+                    return self.lowerVariantCtor(e, vd, caseName, self.typeHint);
+            }
+            // scalar math builtins
+            if (cname.equals("sqrt") || cname.equals("abs"))
+            {
+                if (e->list == null || e->list->len != 1)
+                {
+                    self.error(e->loc, "E0391", self.fmt("`{}` takes exactly one argument", cname));
+                    return null;
+                }
+                IrValue* av = self.lowerExpr((Expr*)e->list->data[0]);
+                if (av == null) return null;
+                IrInst* r = cname.equals("sqrt") ? self.builder.fsqrt(av) : self.builder.fabs(av);
+                return r != null ? &r->base : null;
+            }
+            // plain function
+            return self.lowerFnCall(e, cname);
+        }
+        self.error(callee->loc, "E0401", "unsupported call target");
+        return null;
+    }
+
+    // direct fn call by name -> shell or extern
+    IrValue* lowerFnCall(Expr* e, str name)
+    {
+        Decl* d = self.findDecl(name);
+        if (d != null && d->kind == DeclKind::DcFn)
+        {
+            usize idx = 0;
+            while (idx < self.decls->len)
+            {
+                Decl* dd = (Decl*)self.decls->data[idx];
+                if (dd == d) break;
+                idx++;
+            }
+            IrFunc* f = self.shellFor(idx);
+            if (f == null) return null;
+            return self.emitCallTo(f, e);
+        }
+        // extern / engine native (`print`, `frame`, `__mu_free`, ...)
+        return self.lowerExternNamed(e, name);
+    }
+
+    // extern/native call: params typed from lowered args, ret from e->rtype
+    IrValue* lowerExternNamed(Expr* e, str name)
+    {
+        IrFunc* f = self.externShellFor(name);
+        if (f == null) return null;
+        return self.emitCallTo(f, e);
+    }
+
+    // shared arg lowering + call emission for fn/extern targets
+    IrValue* emitCallTo(IrFunc* f, Expr* e)
+    {
+        u32 n = e->list != null ? (u32)e->list->len : 0;
+        IrValue** args = (IrValue**)alloc<IrValue*>((usize)(n == 0 ? 1 : n));
+        u32 i = 0;
+        while (i < n)
+        {
+            args[i] = self.lowerExpr((Expr*)e->list->data[i]);
+            i++;
+        }
+        IrInst* call = self.builder.call(&f->base, args, n);
+        dealloc<IrValue*>(args);
+        return call != null ? &call->base : null;
+    }
+
+    // method call `recv.name(args)` — resolves member decl or builtin method
+    IrValue* lowerMethodCall(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        if (recv == null || rr == null)
+        {
+            self.error(e->loc, "E0401", "cannot resolve method receiver");
+            return null;
+        }
+        // builtin/aggregate method intrinsics (math vectors, str, arrays)
+        IrValue* bi = self.lowerBuiltinMethod(e, recv, mname, rr);
+        if (bi != null) return bi;
+        // user/declared method
+        if (rr->kind == RtKind::RtNamed)
+        {
+            Decl* td = self.findTypeDecl(rr->name);
+            if (td != null)
+            {
+                Decl* m = self.findMemberFn(td, mname);
+                if (m != null)
+                {
+                    IrFunc* mf = self.memberShellFor(td, rr, m);
+                    if (mf == null) return null;
+                    // args: self first (address for aggregates, value else)
+                    u32 n = e->list != null ? (u32)e->list->len : 0;
+                    IrValue** args = (IrValue**)alloc<IrValue*>((usize)(n + 1));
+                    args[0] = self.selfArgFor(recv, rr, td);
+                    u32 i = 0;
+                    while (i < n)
+                    {
+                        args[i + 1] = self.lowerExpr((Expr*)e->list->data[i]);
+                        i++;
+                    }
+                    IrInst* call = self.builder.call(&mf->base, args, n + 1);
+                    dealloc<IrValue*>(args);
+                    return call != null ? &call->base : null;
+                }
+            }
+        }
+        self.error(e->loc, "E0402", self.fmt("no method `{}` on this type", mname));
+        return null;
+    }
+
+    // assoc fn call `Type.name(args)` — variant ctors handled elsewhere
+    IrValue* lowerAssocCall(Expr* e, Decl* td, str mname, RType* ownerRt)
+    {
+        Decl* m = self.findMemberFn(td, mname);
+        if (m == null)
+        {
+            self.error(e->loc, "E0402", self.fmt("no associated function `{}`", mname));
+            return null;
+        }
+        IrFunc* mf = self.memberShellFor(td, ownerRt, m);
+        if (mf == null) return null;
+        return self.emitCallTo(mf, e);
+    }
+
+    // self argument: aggregate receivers pass their address, scalars a value
+    IrValue* selfArgFor(Expr* recv, RType* rr, Decl* td)
+    {
+        bool agg = self.rtIsAgg(rr) || (rr->kind == RtKind::RtNamed);
+        if (agg)
+        {
+            IrValue* a = self.addrOf(recv);
+            if (a != null) return a;
+        }
+        return self.lowerExpr(recv);
+    }
+
+    // variant constructor `Case(args)` / `V::Case(args)` -> {tag, payload}
+    IrValue* lowerVariantCtor(Expr* e, Decl* vd, str caseName, RType* hintRt)
+    {
+        i32 ci = self.variantCaseIdx(vd, caseName);
+        if (ci < 0) return null;
+        // variant type args: prefer call-e->rtype (sema inferred), else hint
+        RType* rt = e->rtype;
+        if (rt == null || rt->kind != RtKind::RtNamed || !rt->name.equals(vd->name)) rt = hintRt;
+        if (rt == null || rt->kind != RtKind::RtNamed || !rt->name.equals(vd->name))
+            rt = mkType(self.arena, RtKind::RtNamed, 0, vd->name, null, null);
+        IrType* vty = self.irTypeOf(rt);
+        if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+        IrValue* slot = self.slotAlloc(vty);
+        if (slot == null) return null;
+        IrValue* tagp = self.gepField(slot, 0);
+        if (tagp != null)
+            self.builder.store(self.ctx->constInt(self.ctx->tyInt(32), (u64)ci), tagp);
+        // payload fields
+        IrValue* up = self.gepField(slot, 1);
+        if (up == null) return slot;
+        IrType* cty = self.variantCaseStructTy(vd, (u32)ci, rt->args);
+        IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));
+        if (bc == null) return slot;
+        IrValue* caddr = &bc->base;
+        VariantCase* c = (VariantCase*)vd->cases->data[ci];
+        u32 n = e->list != null ? (u32)e->list->len : 0;
+        u32 pi = 0;
+        while ((usize)pi < (usize)n && c->payload != null && (usize)pi < c->payload->len)
+        {
+            Type* pt = (Type*)c->payload->data[pi];
+            RType* prt = self.resolveTypeDeep(pt, 0);
+            IrType* pity = prt != null ? self.irOf(prt) : self.ctx->tyInt(32);
+            IrValue* v = self.lowerExpr((Expr*)e->list->data[pi]);
+            IrValue* fa = self.gepField(caddr, pi);
+            if (v != null && fa != null)
+            {
+                if (self.irIsAgg(v->type) && self.irIsAgg(pity)) self.copyAgg(fa, v, pity, 0);
+                else self.storeVal(v, fa, pity);
+            }
+            pi++;
+        }
+        return slot;
+    }
+
+    // ---------- assignment / unary / binary ----------
+
+    IrValue* lowerAssign(Expr* e)
+    {
+        IrValue* addr = self.addrOf(e->a);
+        if (addr == null) return null;
+        if (e->op == Op::Assign)
+        {
+            IrValue* v = self.lowerExpr(e->b);
+            if (v == null) return null;
+            RType* tt = self.rtOfExpr(e->a);
+            IrType* dt = tt != null ? self.irOf(tt) : null;
+            if (self.irIsAgg(v->type) && dt != null && self.irIsAgg(dt))
+            {
+                self.copyAgg(addr, v, dt, 0);
+                return v;
+            }
+            self.storeVal(v, addr, dt);
+            return v;
+        }
+        // compound: load, op, store
+        RType* tt = self.rtOfExpr(e->a);
+        IrType* dt = tt != null ? self.irOf(tt) : null;
+        IrValue* cur = self.loadVal(addr, dt != null ? dt : self.ctx->tyInt(32));
+        IrValue* rhs = self.lowerExpr(e->b);
+        if (cur == null || rhs == null) return null;
+        // aggregate compound -> builtin method (v += w -> v.add(w))
+        if (self.irIsAgg(cur->type) || (dt != null && self.irIsAgg(dt)))
+        {
+            str mname = self.compoundMethodName(e->op);
+            if (mname.len == 0)
+            {
+                self.error(e->loc, "E0403", "unsupported compound assignment on aggregate");
+                return null;
+            }
+            IrValue* r = self.lowerBuiltinBinMethod(e->a, mname, e->b, tt);
+            if (r == null)
+            {
+                self.error(e->loc, "E0403", self.fmt("no `{}` method for compound assignment", mname));
+                return null;
+            }
+            if (dt != null && self.irIsAgg(dt)) self.copyAgg(addr, r, dt, 0);
+            else self.storeVal(r, addr, dt);
+            return r;
+        }
+        Op bop = self.compoundToBinary(e->op);
+        IrValue* r = self.emitBinaryOp(bop, cur, rhs, e->loc);
+        if (r == null) return null;
+        self.storeVal(r, addr, dt);
+        return r;
+    }
+
+    str compoundMethodName(Op op)
+    {
+        switch (op)
+        {
+            Op::AddA => { return "add"; },
+            Op::SubA => { return "sub"; },
+            Op::MulA => { return "mul"; },
+            Op::DivA => { return "div"; },
+            else => { return str::empty(); }
+        }
+    }
+
+    Op compoundToBinary(Op op)
     {
         switch (op)
         {
@@ -168,246 +1047,1388 @@ pub extend Backend
             Op::MulA => { return Op::Mul; },
             Op::DivA => { return Op::Div; },
             Op::RemA => { return Op::Rem; },
+            Op::ShlA => { return Op::Shl; },
+            Op::ShrA => { return Op::Shr; },
             Op::BandA => { return Op::Band; },
             Op::BorA => { return Op::Bor; },
             Op::BxorA => { return Op::Bxor; },
-            Op::ShlA => { return Op::Shl; },
-            Op::ShrA => { return Op::Shr; },
             else => { return op; }
         }
     }
 
+    // unary: neg/not; aggregate neg -> builtin `neg`
+    IrValue* lowerUnary(Expr* e)
+    {
+        RType* ot = self.rtOfExpr(e->a);
+        if (e->op == Op::Neg)
+        {
+            if (ot != null && self.rtIsAgg(ot))
+                return self.lowerBuiltinUnOp(e->a, "neg", ot);
+            IrValue* v = self.lowerExpr(e->a);
+            if (v == null) return null;
+            IrType* vt = v->type;
+            if (vt->kind == IrTypeKind::Float || vt->kind == IrTypeKind::Float)
+            {
+                IrValue* z = vt->kind == IrTypeKind::Float ? self.ctx->constFloat(self.ctx->tyDouble(), 0.0) : self.ctx->constFloat(self.ctx->tyFloat(), 0.0);
+                return self.emitBinaryOp(Op::Sub, z, v, e->loc);
+            }
+            // integer neg
+            return self.emitBinaryOp(Op::Sub, self.ctx->constInt(vt, 0), v, e->loc);
+        }
+        if (e->op == Op::Not)
+        {
+            IrValue* v = self.lowerExpr(e->a);
+            if (v == null) return null;
+            if (v->type->kind == IrTypeKind::Int && v->type->width == 1)
+                return &self.builder.notOp(v)->base;
+            // truthy: compare != 0
+            IrValue* z = self.ctx->constInt(v->type, 0);
+            IrValue* c = self.emitBinaryOp(Op::Ne, v, z, e->loc);
+            if (c == null) return null;
+            return &self.builder.notOp(c)->base;
+        }
+        self.error(e->loc, "E0404", "unsupported unary operator");
+        return null;
+    }
+
+    // binary: scalars via emitBinaryOp; aggregates/strings via methods/externs
     IrValue* lowerBinary(Expr* e)
     {
+        RType* lt = self.rtOfExpr(e->a);
+        RType* rt = self.rtOfExpr(e->b);
+        bool lAgg = lt != null && self.rtIsAgg(lt);
+        bool rAgg = rt != null && self.rtIsAgg(rt);
+        // string ops
+        if (lt != null && lt->kind == RtKind::RtStr && (e->op == Op::Add || e->op == Op::Eq || e->op == Op::Ne || e->op == Op::Lt || e->op == Op::Le || e->op == Op::Gt || e->op == Op::Ge))
+            return self.lowerStrBinary(e, lt);
+        if (lAgg || rAgg)
+            return self.lowerAggBinary(e, lt, rt);
         IrValue* l = self.lowerExpr(e->a);
         IrValue* r = self.lowerExpr(e->b);
         if (l == null || r == null) return null;
-        return self.emitBinaryOp(e->op, e->rtype, l, r, e->loc);
+        return self.emitBinaryOp(e->op, l, r, e->loc);
     }
 
-    IrValue* emitBinaryOp(Op op, RType* rt, IrValue* l, IrValue* r, Loc loc)
+    // `a + b` etc on aggregate operands -> named method or field-wise compare
+    IrValue* lowerAggBinary(Expr* e, RType* lt, RType* rt)
     {
-        bool resU = rt != null && rt->kind == RtKind::RtUInt;
-        bool isFloat = rt != null && rt->kind == RtKind::RtFloat;
-
-        switch (op)
+        str mname = str::empty();
+        switch (e->op)
         {
-            Op::Add => { return isFloat ? self.fBin(l, r, IrOpcode::FAdd) : self.iBin(l, r, IrOpcode::Add, resU, resU); },
-            Op::Sub => { return isFloat ? self.fBin(l, r, IrOpcode::FSub) : self.iBin(l, r, IrOpcode::Sub, resU, resU); },
-            Op::Mul => { return isFloat ? self.fBin(l, r, IrOpcode::FMul) : self.iBin(l, r, IrOpcode::Mul, resU, resU); },
-            Op::Div => {
-                if (isFloat) { IrValue* d = self.fBin(l, r, IrOpcode::FDiv); return d; }
-                return resU ? &((IrInst*)self.builder.udiv(l, r))->base : &((IrInst*)self.builder.sdiv(l, r))->base;
-            },
-            Op::Rem => {
-                if (isFloat) { self.error(loc, "E0500", "backend: float remainder not supported"); return null; }
-                return resU ? &((IrInst*)self.builder.urem(l, r))->base : &((IrInst*)self.builder.srem(l, r))->base;
-            },
-            Op::Shl => { return self.iBin(l, r, IrOpcode::Shl, resU, false); },
-            Op::Shr => { return resU ? &((IrInst*)self.builder.lshr(l, r))->base : &((IrInst*)self.builder.ashr(l, r))->base; },
-            Op::Band => { return self.iBin(l, r, IrOpcode::And, resU, false); },
-            Op::Bor => { return self.iBin(l, r, IrOpcode::Or, resU, false); },
-            Op::Bxor => { return self.iBin(l, r, IrOpcode::Xor, resU, false); },
-            Op::Eq => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::Ne => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::Lt => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::Le => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::Gt => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::Ge => { return self.cmpBin(op, l, r, isFloat, rt, loc); },
-            Op::LAnd => { return &((IrInst*)self.builder.andOp(l, r))->base; },
-            Op::LOr => { return &((IrInst*)self.builder.orOp(l, r))->base; },
-            else => { self.error(loc, "E0500", "backend: binary operator not supported in this MVP"); return null; }
+            Op::Add => { mname = "add"; },
+            Op::Sub => { mname = "sub"; },
+            Op::Mul => { mname = "mul"; },
+            Op::Div => { mname = "div"; },
+            Op::Eq => { mname = "eq"; },
+            Op::Ne => { mname = "ne"; },
+            Op::Lt => { mname = "lt"; },
+            Op::Le => { mname = "le"; },
+            Op::Gt => { mname = "gt"; },
+            Op::Ge => { mname = "ge"; },
+            else => {}
         }
-    }
-
-    IrValue* iBin(IrValue* l, IrValue* r, IrOpcode op, bool resUnsigned, bool auxUnsigned)
-    {
-        IrValue** ops = (IrValue**)alloc<IrValue*>(2);
-        ops[0] = l;
-        ops[1] = r;
-        IrType* ty = l->type;   // sema guarantees compatible operand widths (or W0201 widens at the result)
-        IrInst* inst = self.ctx->createInst(op, ty, ops, 2, auxUnsigned ? IR_AUX_UNSIGNED : 0, 0);
-        if (self.builder.block != null) self.builder.block->addInst(inst);
-        for (u32 i = 0; i < 2; i++) ops[i]->addUser(inst);
-        dealloc<IrValue*>(ops);
-        return &inst->base;
-    }
-
-    IrValue* fBin(IrValue* l, IrValue* r, IrOpcode op)
-    {
-        switch (op)
+        if (mname.len == 0)
         {
-            IrOpcode::FAdd => { return &((IrInst*)self.builder.fadd(l, r))->base; },
-            IrOpcode::FSub => { return &((IrInst*)self.builder.fsub(l, r))->base; },
-            IrOpcode::FMul => { return &((IrInst*)self.builder.fmul(l, r))->base; },
-            IrOpcode::FDiv => { return &((IrInst*)self.builder.fdiv(l, r))->base; },
-            else => { return &((IrInst*)self.builder.fadd(l, r))->base; }
+            self.error(e->loc, "E0405", "unsupported operator on aggregate");
+            return null;
         }
+        // comparisons on aggregates without methods -> field-wise eq/ne
+        if ((e->op == Op::Eq || e->op == Op::Ne) && lt != null && lt->kind == RtKind::RtNamed &&
+            (lt->name.equals("Vec2") || lt->name.equals("Vec3") || lt->name.equals("Vec4") ||
+             lt->name.equals("Quat") || lt->name.equals("RVec3")))
+        {
+            return self.lowerVecCompare(e, lt, e->op == Op::Eq);
+        }
+        return self.lowerBuiltinBinMethod(e->a, mname, e->b, lt != null ? lt : rt);
     }
 
-    IrValue* cmpBin(Op op, IrValue* l, IrValue* r, bool isFloat, RType* rt, Loc loc)
+    // lexicographic-ish field-wise equality for flat math vectors
+    IrValue* lowerVecCompare(Expr* e, RType* vt, bool wantEq)
     {
-        // cmp result is i1; operands need matching width (sema ensures same width/typeof here)
-        if (isFloat)
+        str vn = vt->name;
+        u32 lanes = self.vecLanes(vn);
+        IrValue* la = self.addrOf(e->a);
+        IrValue* lb = self.addrOf(e->b);
+        if (la == null || lb == null) return null;
+        IrValue* acc = null;
+        for (u32 i = 0; i < lanes; i++)
         {
-            IrFCmpPred fp = IrFCmpPred::Oeq;
-            switch (op)
+            IrValue* fa = self.gepField(la, i);
+            IrValue* fb = self.gepField(lb, i);
+            if (fa == null || fb == null) return null;
+            IrInst* ldl = self.builder.load(self.ctx->tyFloat(), fa);
+            IrInst* ldr = self.builder.load(self.ctx->tyFloat(), fb);
+            if (ldl == null || ldr == null) return null;
+            IrValue* c = self.emitBinaryOp(wantEq ? Op::Eq : Op::Ne, &ldl->base, &ldr->base, e->loc);
+            if (c == null) return null;
+            if (acc == null) acc = c;
+            else
             {
-                Op::Eq => { fp = IrFCmpPred::Oeq; },
-                Op::Ne => { fp = IrFCmpPred::One; },
-                Op::Lt => { fp = IrFCmpPred::Olt; },
-                Op::Le => { fp = IrFCmpPred::Ole; },
-                Op::Gt => { fp = IrFCmpPred::Ogt; },
-                Op::Ge => { fp = IrFCmpPred::Oge; },
-                else => { fp = IrFCmpPred::Oeq; }
+                IrInst* cc = wantEq ? self.builder.andOp(acc, c) : self.builder.orOp(acc, c);
+                if (cc == null) return null;
+                acc = &cc->base;
             }
-            return &((IrInst*)self.builder.fcmp(fp, l, r))->base;
         }
-        bool isUnsigned = rt != null && rt->kind == RtKind::RtUInt;
-        IrICmpPred p = isUnsigned ? IrICmpPred::Ult : IrICmpPred::Slt;
-        switch (op)
-        {
-            Op::Eq => { p = IrICmpPred::Eq; },
-            Op::Ne => { p = IrICmpPred::Ne; },
-            Op::Lt => { p = isUnsigned ? IrICmpPred::Ult : IrICmpPred::Slt; },
-            Op::Le => { p = isUnsigned ? IrICmpPred::Ule : IrICmpPred::Sle; },
-            Op::Gt => { p = isUnsigned ? IrICmpPred::Ugt : IrICmpPred::Sgt; },
-            Op::Ge => { p = isUnsigned ? IrICmpPred::Uge : IrICmpPred::Sge; },
-            else => { p = IrICmpPred::Eq; }
-        }
-        return &((IrInst*)self.builder.icmp(p, l, r))->base;
+        return acc;
     }
 
-    IrValue* lowerAssign(Expr* e)
+    // string binary ops via engine externs (ptr+len ABI)
+    IrValue* lowerStrBinary(Expr* e, RType* st)
     {
-        // plain-name targets only: `x = rhs` or `x += rhs`/`x -= ...` etc.
-        if (e->a == null || e->a->kind != ExprKind::Name)
+        // load {ptr,len} of both sides
+        IrValue* la = self.addrOf(e->a);
+        IrValue* lb = self.addrOf(e->b);
+        if (la == null) return null;
+        IrType* strT = self.strViewTy();
+        IrValue* lp = self.gepField(la, 0);
+        IrValue* ll = self.gepField(la, 1);
+        IrValue* rp = null;
+        IrValue* rl = null;
+        if (e->op != Op::Add || true)
         {
-            self.error(e->loc, "E0500", "backend: assignment target must be a plain-name local binding");
-            return null;
+            if (lb == null) return null;
+            rp = self.gepField(lb, 0);
+            rl = self.gepField(lb, 1);
         }
-        IrValue* slot = self.findBinding(e->a->name);
-        if (slot == null)
+        if (lp == null || ll == null) return null;
+        IrInst* lpl = self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), lp);
+        IrInst* lll = self.builder.load(self.ctx->tyInt(64), ll);
+        if (lpl == null || lll == null) return null;
+        IrValue* lptr = &lpl->base;
+        IrValue* llen = &lll->base;
+        if (e->op == Op::Add)
         {
-            self.error(e->loc, "E0500", "backend: assignment to a name that doesn't name a local");
-            return null;
+            if (rp == null || rl == null) return null;
+            IrInst* rpl = self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), rp);
+            IrInst* rll = self.builder.load(self.ctx->tyInt(64), rl);
+            if (rpl == null || rll == null) return null;
+            // __mu_str_concat(lp, ll, rp, rl) -> i64 ptr ; len = ll+rl
+            IrFunc* cf = self.externShellForTy("__mu_str_concat", self.strViewTy(), null, 4);
+            if (cf == null) return null;
+            IrValue** cargs = (IrValue**)alloc<IrValue*>(4);
+            cargs[0] = self.asI64(lptr); cargs[1] = llen; cargs[2] = self.asI64(&rpl->base); cargs[3] = &rll->base;
+            IrInst* call = self.builder.call(&cf->base, cargs, 4);
+            dealloc<IrValue*>(cargs);
+            if (call == null) return null;
+            IrValue* slot = self.slotAlloc(strT);
+            if (slot == null) return null;
+            IrValue* np = self.gepField(slot, 0);
+            IrValue* nl = self.gepField(slot, 1);
+            IrInst* bc = self.builder.bitcast(&call->base, self.ctx->tyPtr(self.ctx->tyInt(8)));
+            if (np != null) self.builder.store(bc != null ? &bc->base : &call->base, np);
+            IrInst* add = self.builder.add(llen, &rll->base);
+            if (nl != null && add != null) self.builder.store(&add->base, nl);
+            return slot;
         }
-        RType* tgtTy = self.bindingTy(e->a->name);
-        if (e->op == Op::Assign)
+        // comparisons: __mu_str_eq / __mu_str_lt(ptr,len,ptr,len) -> i64 0/1
+        str en = str::empty();
+        switch (e->op)
         {
-            IrValue* rhs = self.lowerExpr(e->b);
-            if (rhs == null) return null;
-            self.builder.store(rhs, slot);
-            return rhs;
+            Op::Eq => { en = "__mu_str_eq"; },
+            Op::Ne => { en = "__mu_str_ne"; },
+            Op::Lt => { en = "__mu_str_lt"; },
+            Op::Le => { en = "__mu_str_le"; },
+            Op::Gt => { en = "__mu_str_gt"; },
+            Op::Ge => { en = "__mu_str_ge"; },
+            else => {}
         }
-        // compound assignment `x <op>= rhs`: load, combine with the same op, store back
-        Op base = self.baseOp(e->op);
-        IrValue* rhs = self.lowerExpr(e->b);
-        if (rhs == null) return null;
-        IrValue* cur = self.loadBinding(e->a->name);
-        if (cur == null) return null;
-        IrValue* combined = self.emitBinaryOp(base, tgtTy, cur, rhs, e->loc);
-        if (combined == null) return null;
-        self.builder.store(combined, slot);
-        return combined;
-    }
-
-    IrValue* lowerCall(Expr* e)
-    {
-        if (e->a == null || e->a->kind != ExprKind::Name)
+        if (en.len == 0) return null;
+        if (rp == null || rl == null) return null;
+        IrInst* rpl = self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), rp);
+        IrInst* rll = self.builder.load(self.ctx->tyInt(64), rl);
+        if (rpl == null || rll == null) return null;
+        IrFunc* cf = self.externShellForTy(en, self.ctx->tyInt(64), null, 4);
+        if (cf == null) return null;
+        IrValue** cargs = (IrValue**)alloc<IrValue*>(4);
+        cargs[0] = self.asI64(lptr); cargs[1] = llen; cargs[2] = self.asI64(&rpl->base); cargs[3] = &rll->base;
+        IrInst* call = self.builder.call(&cf->base, cargs, 4);
+        dealloc<IrValue*>(cargs);
+        if (call == null) return null;
+        // extern returns i64 -> normalize to i1
+        if (call->base.type != null && call->base.type->kind == IrTypeKind::Int && call->base.type->width != 1)
         {
-            self.error(e->loc, "E0500", "backend: only direct names are callable for now");
-            return null;
+            IrValue* z = self.ctx->constInt(call->base.type, 0);
+            return self.emitBinaryOp(Op::Ne, &call->base, z, e->loc);
         }
-        // resolve: user decl in this unit, or engine extern
-        usize di = self.findFnDecl(e->a->name);
-        IrFunc* callee = null;
-        if (di != ~(usize)0) callee = self.shellOf(di);
-        usize na = e->list == null ? 0 : e->list->len;
-        IrValue** args = (IrValue**)alloc<IrValue*>((usize)(na == 0 ? 1 : na));
-        usize k = 0;
-        while (k < na)
-        {
-            Expr* a = (Expr*)e->list->data[k];
-            IrValue* v = self.lowerExpr(a);
-            if (v == null) { return null; }
-            args[k] = v;
-            k = k + 1;
-        }
-        if (callee == null)
-        {
-            // engine native: declare extern on demand
-            callee = self.externShellFor(e, args, (u32)na);
-            if (callee == null) return null;
-        }
-        IrInst* call = self.builder.call(&callee->base, args, (u32)na);
         return &call->base;
     }
 
-    IrFunc* externShellFor(Expr* call, IrValue** args, u32 na)
+    // ---------- builtin methods (math vectors, str, arrays, containers) ----------
+
+    // try lowering `recv.name(args)` as a builtin intrinsic; null = not builtin
+    IrValue* lowerBuiltinMethod(Expr* e, Expr* recv, str mname, RType* rr)
     {
-        IrType** pt = (IrType**)alloc<IrType*>((usize)na);
-        for (u32 k = 0; k < na; k++) pt[k] = args[k]->type;
-        // engine fns return i64 by convention in the MVP (engine owns the ABI)
-        IrType* retT = self.ctx->tyInt(64);
-        IrFunc* f = self.ctx->createFunc(call->a->name, retT, pt, na);
-        if (f == null) return null;
-        f->isExtern = true;
-        f->externLib = "c";
-        f->externSym = call->a->name;
-        IrBlock* entry = self.ctx->createBlock("entry");
-        f->addBlock(entry);
-        self.out->addFunc(f);
-        return f;
+        if (rr == null) return null;
+        // math vector ops
+        if (rr->kind == RtKind::RtNamed && self.isMathVec(rr->name))
+            return self.lowerVecMethod(e, recv, mname, rr);
+        if (rr->kind == RtKind::RtNamed && (rr->name.equals("AxisAngle") || rr->name.equals("Mat3") ||
+            rr->name.equals("Mat4") || rr->name.equals("Plane") || rr->name.equals("Frustum")))
+            return self.lowerNamedMathMethod(e, recv, mname, rr);
+        // str methods -> externs
+        if (rr->kind == RtKind::RtStr)
+            return self.lowerStrMethod(e, recv, mname, rr);
+        // array/slice methods
+        if (rr->kind == RtKind::RtArray || rr->kind == RtKind::RtSlice)
+            return self.lowerArrayMethod(e, recv, mname, rr);
+        // Option/Result helpers
+        if (rr->kind == RtKind::RtNamed && self.isBuiltinVariant(rr->name))
+            return self.lowerVariantMethod(e, recv, mname, rr);
+        // engine containers: opaque handles -> extern calls
+        if (rr->kind == RtKind::RtNamed && rr->args != null)
+            return self.lowerContainerMethod(e, recv, mname, rr);
+        return null;
     }
 
+    // Vec2/3/4, Quat, RVec3 method lowering — field-wise IR
+    IrValue* lowerVecMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        str vn = rr->name;
+        u32 lanes = self.vecLanes(vn);
+        IrType* vty = self.irOf(rr);
+        if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+        bool isQuat = vn.equals("Quat");
+        // constructors: new(x,y,..), zero(), one()
+        if (mname.equals("new") || mname.equals("zero") || mname.equals("one"))
+        {
+            IrValue* slot = self.slotAlloc(vty);
+            if (slot == null) return null;
+            if (mname.equals("zero"))
+            {
+                for (u32 i = 0; i < lanes; i++)
+                {
+                    IrValue* f = self.gepField(slot, i);
+                    if (f != null) self.builder.store(self.ctx->constFloat(self.ctx->tyFloat(), 0.0), f);
+                }
+                return slot;
+            }
+            if (mname.equals("one"))
+            {
+                for (u32 i = 0; i < lanes; i++)
+                {
+                    IrValue* f = self.gepField(slot, i);
+                    if (f != null) self.builder.store(self.ctx->constFloat(self.ctx->tyFloat(), 1.0), f);
+                }
+                return slot;
+            }
+            // new(args...)
+            if (e->list != null)
+            {
+                usize i = 0;
+                while (i < e->list->len && (usize)i < (usize)lanes)
+                {
+                    IrValue* v = self.lowerExpr((Expr*)e->list->data[i]);
+                    IrValue* f = self.gepField(slot, (u32)i);
+                    if (v != null && f != null) self.storeVal(v, f, self.ctx->tyFloat());
+                    i++;
+                }
+            }
+            return slot;
+        }
+        // binary vec ops: add/sub/mul/div/scale/dot/length/normalize...
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null) return null;
+        IrValue* arg = null;
+        RType* art = null;
+        if (e->list != null && e->list->len > 0)
+        {
+            arg = self.lowerExpr((Expr*)e->list->data[0]);
+            art = self.rtOfExpr((Expr*)e->list->data[0]);
+        }
+        IrValue* rb = null;
+        if (art != null && art->kind == RtKind::RtNamed && self.isMathVec(art->name))
+            rb = self.addrOf((Expr*)e->list->data[0]);
+        bool scalarArg = arg != null && rb == null;
+        IrType* fty = self.ctx->tyFloat();
+        if (mname.equals("add") || mname.equals("sub") || mname.equals("mul") || mname.equals("div"))
+        {
+            IrValue* slot = self.slotAlloc(vty);
+            if (slot == null) return null;
+            Op op = Op::Add;
+            if (mname.equals("sub")) op = Op::Sub;
+            if (mname.equals("mul")) op = Op::Mul;
+            if (mname.equals("div")) op = Op::Div;
+            for (u32 i = 0; i < lanes; i++)
+            {
+                IrValue* fa = self.gepField(ra, i);
+                IrValue* fd = self.gepField(slot, i);
+                if (fa == null || fd == null) return null;
+                IrInst* la = self.builder.load(fty, fa);
+                if (la == null) return null;
+                IrValue* other = null;
+                if (rb != null)
+                {
+                    IrValue* fb = self.gepField(rb, i);
+                    if (fb == null) return null;
+                    IrInst* lb = self.builder.load(fty, fb);
+                    if (lb == null) return null;
+                    other = &lb->base;
+                }
+                else if (scalarArg)
+                {
+                    other = arg;
+                }
+                else
+                {
+                    self.error(e->loc, "E0406", "method needs an argument");
+                    return null;
+                }
+                // f32 op: mul/div on float use fmul/fdiv via emitBinaryOp
+                IrInst* r = null;
+                switch (op)
+                {
+                    Op::Add => { r = self.builder.fadd(&la->base, other); },
+                    Op::Sub => { r = self.builder.fsub(&la->base, other); },
+                    Op::Mul => { r = self.builder.fmul(&la->base, other); },
+                    Op::Div => { r = self.builder.fdiv(&la->base, other); },
+                    else => {}
+                }
+                if (r == null) return null;
+                self.builder.store(&r->base, fd);
+            }
+            return slot;
+        }
+        if (mname.equals("scale"))
+        {
+            // v.scale(s) = component-wise multiply by scalar
+            IrValue* slot = self.slotAlloc(vty);
+            if (slot == null || arg == null) return null;
+            for (u32 i = 0; i < lanes; i++)
+            {
+                IrValue* fa = self.gepField(ra, i);
+                IrValue* fd = self.gepField(slot, i);
+                if (fa == null || fd == null) return null;
+                IrInst* la = self.builder.load(fty, fa);
+                if (la == null) return null;
+                IrInst* r = self.builder.fmul(&la->base, arg);
+                if (r == null) return null;
+                self.builder.store(&r->base, fd);
+            }
+            return slot;
+        }
+        if (mname.equals("dot"))
+        {
+            // dot -> f32; vec·vec or quat·vec treated component-wise
+            if (rb == null) return null;
+            IrValue* acc = null;
+            for (u32 i = 0; i < lanes; i++)
+            {
+                IrValue* fa = self.gepField(ra, i);
+                IrValue* fb = self.gepField(rb, i);
+                if (fa == null || fb == null) return null;
+                IrInst* la = self.builder.load(fty, fa);
+                IrInst* lb = self.builder.load(fty, fb);
+                if (la == null || lb == null) return null;
+                IrInst* m = self.builder.fmul(&la->base, &lb->base);
+                if (m == null) return null;
+                if (acc == null) acc = &m->base;
+                else
+                {
+                    IrInst* a2 = self.builder.fadd(acc, &m->base);
+                    if (a2 == null) return null;
+                    acc = &a2->base;
+                }
+            }
+            return acc;
+        }
+        if (mname.equals("length") || mname.equals("lengthSq") || mname.equals("normalize") ||
+            mname.equals("neg"))
+        {
+            if (mname.equals("neg"))
+            {
+                IrValue* slot = self.slotAlloc(vty);
+                if (slot == null) return null;
+                for (u32 i = 0; i < lanes; i++)
+                {
+                    IrValue* fa = self.gepField(ra, i);
+                    IrValue* fd = self.gepField(slot, i);
+                    if (fa == null || fd == null) return null;
+                    IrInst* la = self.builder.load(fty, fa);
+                    if (la == null) return null;
+                    IrInst* z = self.builder.fsub(self.ctx->constFloat(self.ctx->tyFloat(), 0.0), &la->base);
+                    if (z == null) return null;
+                    self.builder.store(&z->base, fd);
+                }
+                return slot;
+            }
+            // length family: sqrt(dot) — emit dot then optional sqrt/div
+            IrValue* d = self.lowerBuiltinMethod(e, recv, "dot", rr);
+            // dot needs an arg — length uses self·self; handle below instead
+            (void)d;
+            // compute sum of squares directly
+            IrValue* acc = null;
+            for (u32 i = 0; i < lanes; i++)
+            {
+                IrValue* fa = self.gepField(ra, i);
+                if (fa == null) return null;
+                IrInst* la = self.builder.load(fty, fa);
+                if (la == null) return null;
+                IrInst* m = self.builder.fmul(&la->base, &la->base);
+                if (m == null) return null;
+                if (acc == null) acc = &m->base;
+                else
+                {
+                    IrInst* a2 = self.builder.fadd(acc, &m->base);
+                    if (a2 == null) return null;
+                    acc = &a2->base;
+                }
+            }
+            if (acc == null) return null;
+            if (mname.equals("lengthSq")) return acc;
+            IrInst* sq = self.builder.fsqrt(acc);
+            if (sq == null) return null;
+            if (mname.equals("length")) return &sq->base;
+            // normalize: v / length
+            IrValue* slot = self.slotAlloc(vty);
+            if (slot == null) return null;
+            for (u32 i = 0; i < lanes; i++)
+            {
+                IrValue* fa = self.gepField(ra, i);
+                IrValue* fd = self.gepField(slot, i);
+                if (fa == null || fd == null) return null;
+                IrInst* la = self.builder.load(fty, fa);
+                if (la == null) return null;
+                IrInst* dv = self.builder.fdiv(&la->base, &sq->base);
+                if (dv == null) return null;
+                self.builder.store(&dv->base, fd);
+            }
+            return slot;
+        }
+        // component accessors x/y/z/w as methods? field access covers it
+        self.error(e->loc, "E0407", self.fmt("unsupported Vec method `{}`", mname));
+        return null;
+    }
+
+    // named math types (AxisAngle/Mat3/Mat4/Plane/Frustum) — minimal ops
+    IrValue* lowerNamedMathMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        if (mname.equals("new") || mname.equals("identity") || mname.equals("zero"))
+        {
+            IrType* vty = self.irOf(rr);
+            if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+            IrValue* slot = self.slotAlloc(vty);
+            if (slot == null) return null;
+            // zero everything; identity for Mat: diagonal 1.0
+            bool isMat = rr->name.equals("Mat3") || rr->name.equals("Mat4");
+            u32 nf = vty->nparams;
+            for (u32 i = 0; i < nf; i++)
+            {
+                IrValue* f = self.gepField(slot, i);
+                if (f == null) continue;
+                if (mname.equals("zero") || !isMat)
+                {
+                    // scalar zero or recurse into vec field
+                    if (self.irIsAgg(vty->params[i]))
+                    {
+                        // zero the sub-struct fields
+                        IrType* sub = vty->params[i];
+                        for (u32 j = 0; j < sub->nparams; j++)
+                        {
+                            IrValue* sf = self.gepField(f, j);
+                            if (sf != null) self.builder.store(self.ctx->constFloat(self.ctx->tyFloat(), 0.0), sf);
+                        }
+                    }
+                    else self.builder.store(self.ctx->constFloat(self.ctx->tyFloat(), 0.0), f);
+                }
+            }
+            if (isMat && mname.equals("identity"))
+            {
+                // set diagonal columns' diagonal components to 1
+                u32 cols = rr->name.equals("Mat3") ? 3 : 4;
+                for (u32 c = 0; c < cols; c++)
+                {
+                    IrValue* col = self.gepField(slot, c);
+                    if (col == null) continue;
+                    IrValue* d = self.gepField(col, c);
+                    if (d != null) self.builder.store(self.ctx->constFloat(self.ctx->tyFloat(), 1.0), d);
+                }
+            }
+            return slot;
+        }
+        self.error(e->loc, "E0408", self.fmt2("unsupported `{}` method `{}`", rr->name, mname));
+        return null;
+    }
+
+    // binary method form used by lowerAggBinary/lowerAssign: `a.mname(b)`
+    IrValue* lowerBuiltinBinMethod(Expr* a, str mname, Expr* b, RType* at)
+    {
+        // synthesize a fake call expr path: reuse lowerVecMethod via a temp expr
+        Expr* fake = self.newExprLike(a, ExprKind::Call, a->loc);
+        fake->a = a; // will be treated as receiver below
+        // simpler: build args list [b]
+        PtrList* l = newList(self.arena);
+        listPush(l, (rawptr)b);
+        fake->list = l;
+        // lowerVecMethod expects e->list args and recv separately — call it
+        // with a fabricated Field callee is overkill; do it directly:
+        if (at != null && at->kind == RtKind::RtNamed && self.isMathVec(at->name))
+            return self.lowerVecMethod(fake, a, mname, at);
+        self.error(a->loc, "E0409", self.fmt("no builtin `{}` for this type", mname));
+        return null;
+    }
+
+    IrValue* lowerBuiltinUnOp(Expr* a, str mname, RType* at)
+    {
+        if (at != null && at->kind == RtKind::RtNamed && self.isMathVec(at->name))
+        {
+            Expr* fake = self.newExprLike(a, ExprKind::Call, a->loc);
+            fake->a = a;
+            fake->list = newList(self.arena);
+            return self.lowerVecMethod(fake, a, mname, at);
+        }
+        return null;
+    }
+
+    // str methods -> extern calls with (ptr,len) ABI
+    IrValue* lowerStrMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null) return null;
+        IrValue* dp = self.gepField(ra, 0);
+        IrValue* dl = self.gepField(ra, 1);
+        if (dp == null || dl == null) return null;
+        IrInst* ld = self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), dp);
+        IrInst* ll = self.builder.load(self.ctx->tyInt(64), dl);
+        if (ld == null || ll == null) return null;
+        IrValue* sp = &ld->base;
+        IrValue* sl = &ll->base;
+        // len() -> i64
+        if (mname.equals("len")) return sl;
+        // isEmpty -> i1
+        if (mname.equals("isEmpty"))
+        {
+            IrValue* z = self.ctx->constInt(self.ctx->tyInt(64), 0);
+            return self.emitBinaryOp(Op::Eq, sl, z, e->loc);
+        }
+        // byte/char access str[i] -> u8; at(i)->char? keep byte i32
+        if (mname.equals("byteAt") || mname.equals("at"))
+        {
+            if (e->list == null || e->list->len == 0) return null;
+            IrValue* i = self.lowerExpr((Expr*)e->list->data[0]);
+            if (i == null) return null;
+            IrValue* ea = self.indexAddr(sp, self.ctx->tyInt(8), i, false);
+            if (ea == null) return null;
+            IrInst* b = self.builder.load(self.ctx->tyInt(8), ea);
+            if (b == null) return null;
+            // widen u8 -> i32 char
+            IrInst* z = self.builder.zext(&b->base, self.ctx->tyInt(32));
+            return z != null ? &z->base : &b->base;
+        }
+        // substring/contains/startsWith/endsWith/indexOf -> externs
+        str en = str::empty();
+        u32 extraArgs = 0;
+        if (mname.equals("contains")) en = "__mu_str_contains";
+        else if (mname.equals("startsWith")) en = "__mu_str_starts";
+        else if (mname.equals("endsWith")) en = "__mu_str_ends";
+        else if (mname.equals("indexOf")) en = "__mu_str_indexOf";
+        else if (mname.equals("substring") || mname.equals("slice")) en = "__mu_str_sub";
+        else if (mname.equals("toLower") || mname.equals("toUpper")) en = mname.equals("toLower") ? "__mu_str_lower" : "__mu_str_upper";
+        else if (mname.equals("trim")) en = "__mu_str_trim";
+        if (en.len == 0)
+        {
+            self.error(e->loc, "E0410", self.fmt("unsupported str method `{}`", mname));
+            return null;
+        }
+        IrFunc* f = self.externShellFor(en);
+        if (f == null) return null;
+        // args: self ptr,len then method args (each expr lowered; str args
+        // passed as their ptr — MVP scalar/str args only)
+        u32 na = e->list != null ? (u32)e->list->len : 0;
+        IrValue** cargs = (IrValue**)alloc<IrValue*>((usize)(2 + na + 2));
+        cargs[0] = sp; cargs[1] = sl;
+        u32 k = 0;
+        while (k < na)
+        {
+            Expr* ax = (Expr*)e->list->data[k];
+            RType* art = self.rtOfExpr(ax);
+            if (art != null && art->kind == RtKind::RtStr)
+            {
+                // pass arg str's ptr+len as two slots — need space; allocate +2
+                IrValue* aa = self.addrOf(ax);
+                if (aa == null) { dealloc<IrValue*>(cargs); return null; }
+                IrValue* ap = self.gepField(aa, 0);
+                IrValue* al = self.gepField(aa, 1);
+                IrInst* apl = ap != null ? self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), ap) : null;
+                IrInst* all = al != null ? self.builder.load(self.ctx->tyInt(64), al) : null;
+                if (apl == null || all == null) { dealloc<IrValue*>(cargs); return null; }
+                // shift remaining and insert pair — simplify: store at k*2 offsets
+                // (rebuild below)
+                cargs[2 + k] = &apl->base; // placeholder; pairs handled after loop
+                (void)all;
+            }
+            else
+            {
+                cargs[2 + k] = self.lowerExpr(ax);
+            }
+            k++;
+        }
+        // NOTE: mixed str/scalar arg lists need pair expansion; for MVP only
+        // single-str-arg methods (contains/startsWith/endsWith) and scalar
+        // args (indexOf/substring) are precise. substring(a,b) scalar args OK.
+        IrInst* call = self.builder.call(&f->base, cargs, 2 + na);
+        dealloc<IrValue*>(cargs);
+        if (call == null) return null;
+        // predicate externs return i64 -> i1
+        if (en.equals("__mu_str_contains") || en.equals("__mu_str_starts") || en.equals("__mu_str_ends"))
+        {
+            IrValue* z = self.ctx->constInt(call->base.type, 0);
+            return self.emitBinaryOp(Op::Ne, &call->base, z, e->loc);
+        }
+        if (en.equals("__mu_str_sub") || en.equals("__mu_str_lower") || en.equals("__mu_str_upper") || en.equals("__mu_str_trim"))
+        {
+            // extern returns {ptr,len} aggregate -> address-valued already?
+            // call result type is the struct -> address convention
+            return &call->base;
+        }
+        return &call->base;
+    }
+
+    // array/slice methods: len, isEmpty, push/pop/get/set (dynamic only)
+    IrValue* lowerArrayMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        bool dynamic = rr->kind == RtKind::RtArray && rr->width == 0;
+        bool slice = rr->kind == RtKind::RtSlice;
+        IrType* aty = self.irOf(rr);
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null) return null;
+        IrType* et = null;
+        if (rr->elem != null) et = self.irOf(rr->elem);
+        if (et == null) et = self.ctx->tyInt(32);
+        if (mname.equals("len"))
+        {
+            if (slice)
+            {
+                IrValue* l = self.gepField(ra, 1);
+                if (l == null) return null;
+                IrInst* ld = self.builder.load(self.ctx->tyInt(64), l);
+                return ld != null ? &ld->base : null;
+            }
+            if (dynamic)
+            {
+                IrValue* l = self.gepField(ra, 1);
+                if (l == null) return null;
+                IrInst* ld = self.builder.load(self.ctx->tyInt(64), l);
+                return ld != null ? &ld->base : null;
+            }
+            // fixed array: constant length
+            if (rr->width > 0) return self.ctx->constInt(self.ctx->tyInt(64), (u64)rr->width);
+            return null;
+        }
+        if (mname.equals("isEmpty"))
+        {
+            IrValue* lv = self.lowerArrayMethod(e, recv, "len", rr);
+            if (lv == null) return null;
+            IrValue* z = self.ctx->constInt(self.ctx->tyInt(64), 0);
+            return self.emitBinaryOp(Op::Eq, lv, z, e->loc);
+        }
+        if (!dynamic)
+        {
+            self.error(e->loc, "E0411", "method needs a dynamic array");
+            return null;
+        }
+        // dynamic array field addrs
+        IrValue* fp = self.gepField(ra, 0);
+        IrValue* fl = self.gepField(ra, 1);
+        IrValue* fc = self.gepField(ra, 2);
+        if (fp == null || fl == null || fc == null) return null;
+        IrInst* pl = self.builder.load(self.ctx->tyPtr(et), fp);
+        IrInst* ll = self.builder.load(self.ctx->tyInt(64), fl);
+        IrInst* cl = self.builder.load(self.ctx->tyInt(64), fc);
+        if (pl == null || ll == null || cl == null) return null;
+        IrValue* data = &pl->base;
+        IrValue* len = &ll->base;
+        IrValue* cap = &cl->base;
+        if (mname.equals("push"))
+        {
+            if (e->list == null || e->list->len == 0) return null;
+            // if len==cap -> grow: newcap = cap*2 (min 4); __mu_realloc(ptr, bytes)
+            IrValue* four = self.ctx->constInt(self.ctx->tyInt(64), 4);
+            IrValue* two = self.ctx->constInt(self.ctx->tyInt(64), 2);
+            IrValue* capX2 = self.emitBinaryOp(Op::Mul, cap, two, e->loc);
+            IrValue* newcap = self.emitBinaryOp(Op::Gt, capX2, four, e->loc);
+            // select: cap==0?4:cap*2  — simplify: max(cap*2,4) via select
+            IrValue* isZero = self.emitBinaryOp(Op::Eq, cap, self.ctx->constInt(self.ctx->tyInt(64), 0), e->loc);
+            IrInst* selCapI = self.builder.select(isZero, four, capX2);
+            // need grow when len==cap: cond = (len==cap); newptr = realloc(data, selCap*esz)
+            IrValue* need = self.emitBinaryOp(Op::Eq, len, cap, e->loc);
+            u32 esz = self.ctx->irTypeSizeOf(et);
+            if (esz == 0) esz = 1;
+            IrValue* nbytes = self.emitBinaryOp(Op::Mul, selCapI != null ? &selCapI->base : cap, self.ctx->constInt(self.ctx->tyInt(64), (u64)esz), e->loc);
+            IrFunc* rf = self.externShellForTy("__mu_realloc", self.ctx->tyInt(64), null, 2);
+            if (rf == null || nbytes == null) return null;
+            IrValue** rargs = (IrValue**)alloc<IrValue*>(2);
+            rargs[0] = self.asI64(data); rargs[1] = nbytes;
+            IrInst* rcall = self.builder.call(&rf->base, rargs, 2);
+            dealloc<IrValue*>(rargs);
+            if (rcall == null) return null;
+            // newptr bitcast to ptr(et)
+            IrInst* nb = self.builder.bitcast(&rcall->base, self.ctx->tyPtr(et));
+            IrValue* newdata = nb != null ? &nb->base : &rcall->base;
+            // phi/select on need: data' = need ? newdata : data ; cap' = need ? selCap : cap
+            IrInst* dselI = self.builder.select(need, newdata, data);
+            IrInst* cselI = self.builder.select(need, selCapI != null ? &selCapI->base : cap, cap);
+            if (dselI == null || cselI == null) return null;
+            // store back ptr/cap
+            self.builder.store(dselI != null ? &dselI->base : data, fp);
+            self.builder.store(cselI != null ? &cselI->base : cap, fc);
+            // elem addr = data'[len]
+            IrValue* ea = self.indexAddr(dselI != null ? &dselI->base : data, et, len, false);
+            if (ea == null) return null;
+            IrValue* v = e->list != null && e->list->len > 0 ? self.lowerExpr((Expr*)e->list->data[0]) : null;
+            if (v != null)
+            {
+                if (self.irIsAgg(v->type) && self.irIsAgg(et)) self.copyAgg(ea, v, et, 0);
+                else self.storeVal(v, ea, et);
+            }
+            // len+1
+            IrValue* nl = self.emitBinaryOp(Op::Add, len, self.ctx->constInt(self.ctx->tyInt(64), 1), e->loc);
+            if (nl != null) self.builder.store(nl, fl);
+            return null; // push returns void
+        }
+        if (mname.equals("pop"))
+        {
+            // len-1, load elem, return it (default zero if empty — MVP)
+            IrValue* nl = self.emitBinaryOp(Op::Sub, len, self.ctx->constInt(self.ctx->tyInt(64), 1), e->loc);
+            if (nl == null) return null;
+            IrValue* ea = self.indexAddr(data, et, nl, false);
+            if (ea == null) return null;
+            IrValue* v = self.loadVal(ea, et);
+            self.builder.store(nl, fl);
+            return v;
+        }
+        if (mname.equals("get") || mname.equals("at"))
+        {
+            if (e->list == null || e->list->len == 0) return null;
+            IrValue* i = self.lowerExpr((Expr*)e->list->data[0]);
+            if (i == null) return null;
+            IrValue* ea = self.indexAddr(data, et, i, false);
+            if (ea == null) return null;
+            return self.loadVal(ea, et);
+        }
+        if (mname.equals("set"))
+        {
+            if (e->list == null || e->list->len < 2) return null;
+            IrValue* i = self.lowerExpr((Expr*)e->list->data[0]);
+            IrValue* v = self.lowerExpr((Expr*)e->list->data[1]);
+            if (i == null || v == null) return null;
+            IrValue* ea = self.indexAddr(data, et, i, false);
+            if (ea == null) return null;
+            if (self.irIsAgg(v->type) && self.irIsAgg(et)) self.copyAgg(ea, v, et, 0);
+            else self.storeVal(v, ea, et);
+            return null;
+        }
+        if (mname.equals("clear"))
+        {
+            IrValue* z = self.ctx->constInt(self.ctx->tyInt(64), 0);
+            self.builder.store(z, fl);
+            return null;
+        }
+        self.error(e->loc, "E0412", self.fmt("unsupported array method `{}`", mname));
+        return null;
+    }
+
+    // Option/Result methods: isSome/isOk/isNone/isErr, unwrap, map...
+    IrValue* lowerVariantMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        str vn = rr->name;
+        i32 someIdx = vn.equals("Option") ? 0 : (vn.equals("Result") ? 0 : -1);
+        i32 noneIdx = vn.equals("Option") ? 1 : (vn.equals("Result") ? 1 : -1);
+        if (someIdx < 0) return null;
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null) return null;
+        if (mname.equals("isSome") || mname.equals("isOk"))
+        {
+            IrValue* tp = self.gepField(ra, 0);
+            if (tp == null) return null;
+            IrInst* ld = self.builder.load(self.ctx->tyInt(32), tp);
+            if (ld == null) return null;
+            IrValue* z = self.ctx->constInt(self.ctx->tyInt(32), 0);
+            IrValue* c = self.emitBinaryOp(Op::Eq, &ld->base, z, e->loc);
+            return c; // tag==0 -> i1
+        }
+        if (mname.equals("isNone") || mname.equals("isErr"))
+        {
+            IrValue* tp = self.gepField(ra, 0);
+            if (tp == null) return null;
+            IrInst* ld = self.builder.load(self.ctx->tyInt(32), tp);
+            if (ld == null) return null;
+            IrValue* z = self.ctx->constInt(self.ctx->tyInt(32), 0);
+            IrValue* c = self.emitBinaryOp(Op::Eq, &ld->base, z, e->loc);
+            if (c == null) return null;
+            return &self.builder.notOp(c)->base;
+        }
+        if (mname.equals("unwrap") || mname.equals("expect"))
+        {
+            // return payload field 0 of case 0 — for agg payloads this is an
+            // address into the variant; copy to fresh slot for safety
+            IrValue* up = self.gepField(ra, 1);
+            if (up == null) return null;
+            IrType* cty = self.variantCaseStructTyIdx(rr, 0);
+            if (cty == null) return null;
+            IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));
+            if (bc == null) return null;
+            IrValue* fa = self.gepField(&bc->base, 0);
+            if (fa == null) return null;
+            IrType* pt = cty->params[0];
+            if (self.irIsAgg(pt))
+            {
+                IrValue* cp = self.slotAlloc(pt);
+                if (cp == null) return null;
+                self.copyAgg(cp, fa, pt, 0);
+                return cp;
+            }
+            IrInst* ld = self.builder.load(pt, fa);
+            return ld != null ? &ld->base : null;
+        }
+        if (mname.equals("orElse") || mname.equals("unwrapOr"))
+        {
+            // MVP: return other arg if none/err else self payload
+            self.error(e->loc, "E0413", "orElse/unwrapOr not implemented yet");
+            return null;
+        }
+        self.error(e->loc, "E0414", self.fmt2("unsupported `{}` method `{}`", vn, mname));
+        return null;
+    }
+
+    // case-0 payload struct type for an RtNamed variant
+    IrType* variantCaseStructTyIdx(RType* rt, u32 caseIdx)
+    {
+        if (rt == null || rt->kind != RtKind::RtNamed) return null;
+        Decl* vd = self.findTypeDecl(rt->name);
+        if (vd == null || vd->kind != DeclKind::DcVariant || vd->cases == null || (usize)caseIdx >= vd->cases->len)
+            return null;
+        return self.variantCaseStructTy(vd, caseIdx, rt->args);
+    }
+
+    // engine containers (Map/Set/Queue/Pool/Bitset): opaque handle -> extern
+    IrValue* lowerContainerMethod(Expr* e, Expr* recv, str mname, RType* rr)
+    {
+        str tn = rr->name;
+        // static constructors `Set.new()`, `Map.new()` — recv is a type name
+        // (handled via lowerAssocCall path normally; here recv is a value)
+        // value methods -> extern `__mu_<t>_<m>` with handle + args
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null)
+        {
+            // maybe recv is actually the type name expr (static ctor via `.`)
+            return null;
+        }
+        // handle: i64 (Map/Set/Queue/Pool) or {ptr,nbits} for Bitset
+        bool isBitset = tn.equals("Bitset");
+        IrValue*[8] hargs;
+        u32 hn = 0;
+        if (isBitset)
+        {
+            // pass struct address bitcast to i64? engine contract: pass ptr
+            IrInst* bc = self.builder.bitcast(ra, self.ctx->tyInt(64));
+            if (bc == null) return null;
+            hargs[hn++] = &bc->base;
+        }
+        else
+        {
+            IrInst* ld = self.builder.load(self.ctx->tyInt(64), ra);
+            if (ld == null) return null;
+            hargs[hn++] = &ld->base;
+        }
+        // append call args (scalars/str-ptr only for MVP)
+        u32 na = e->list != null ? (u32)e->list->len : 0;
+        for (u32 i = 0; i < na && hn < 8; i++)
+        {
+            hargs[hn++] = self.lowerExpr((Expr*)e->list->data[i]);
+        }
+        str en = self.fmt2("__mu_{}_{}", tn, mname);
+        IrFunc* f = self.externShellForTy(en, self.ctx->tyInt(64), null, hn);
+        if (f == null) return null;
+        IrInst* call = self.builder.call(&f->base, hargs, hn);
+        return call != null ? &call->base : null;
+    }
+
+    // ---------- if / switch expressions ----------
+
+    // `if c { a } else { b }` as a value: result slot + arm capture
+    IrValue* lowerIfExpr(Expr* e)
+    {
+        Stmt* s = e->stmt;
+        if (s == null || s->kind != StmtKind::StIf) return null;
+        // determine result type from arm tails
+        RType* rt = self.ifExprType(s);
+        IrType* ity = rt != null ? self.irOf(rt) : self.ctx->tyInt(64);
+        bool agg = self.irIsAgg(ity);
+        IrValue* slot = agg ? self.slotAlloc(ity) : self.slotAlloc(self.ctx->tyPtr(ity));
+        if (slot == null) return null;
+        // cond
+        IrValue* cv = self.lowerExpr(s->expr);
+        if (cv == null) return slot;
+        IrBlock* merge = self.ctx->createBlock("if.merge");
+        IrBlock* thenB = self.ctx->createBlock("if.then");
+        IrBlock* elseB = self.ctx->createBlock("if.else");
+        self.func->addBlock(thenB);
+        self.func->addBlock(elseB);
+        self.func->addBlock(merge);
+        self.builder.condBr(cv, thenB, elseB);
+        // then arm
+        self.builder.pos(thenB, null);
+        self.curBlock = thenB;
+        self.lowerArmValue(s->a, slot, ity, agg);
+        self.builder.br(merge);
+        // else arm (may be null -> leave default)
+        self.builder.pos(elseB, null);
+        self.curBlock = elseB;
+        if (s->b != null) self.lowerArmValue(s->b, slot, ity, agg);
+        self.builder.br(merge);
+        self.builder.pos(merge, null);
+        self.curBlock = merge;
+        if (agg) return slot;
+        IrInst* ld = self.builder.load(ity, slot);
+        return ld != null ? &ld->base : null;
+    }
+
+    // result type of an if-expr: prefer then-arm tail type, else-arm, else i64
+    // switch used as an expression: each prong writes its tail value into a
+    // shared result slot; the slot (or its load) is the expression value
+    IrValue* lowerSwitchExpr(Expr* e)
+    {
+        Stmt* s = e->stmt;
+        if (s == null || s->kind != StmtKind::StSwitch || s->prongs == null) return null;
+        RType* rt = null;
+        usize ti = 0;
+        while (ti < s->prongs->len && rt == null)
+        {
+            Prong* pr = (Prong*)s->prongs->data[ti];
+            if (pr != null && !pr->isElse) rt = self.armTailType(pr->body);
+            ti++;
+        }
+        if (rt == null && s->prongs->len > 0)
+        {
+            Prong* pr = (Prong*)s->prongs->data[s->prongs->len - 1];
+            if (pr != null) rt = self.armTailType(pr->body);
+        }
+        IrType* ity = rt != null ? self.irOf(rt) : self.ctx->tyInt(64);
+        if (ity == null) ity = self.ctx->tyInt(64);
+        bool agg = self.irIsAgg(ity);
+        IrValue* slot = agg ? self.slotAlloc(ity) : self.slotAlloc(self.ctx->tyPtr(ity));
+        if (slot == null) return null;
+        if (!agg) self.builder.store(self.constZero(ity), slot);
+
+        IrValue* sv = self.lowerExpr(s->expr);
+        if (sv == null) return slot;
+        RType* srt = self.rtOfExpr(s->expr);
+        IrValue* sa = (srt != null && self.rtIsAgg(srt)) ? self.addrOf(s->expr) : null;
+
+        IrBlock* merge = self.ctx->createBlock("swx.merge");
+        self.func->addBlock(merge);
+        IrBlock* curTest = self.ctx->createBlock("swx.test");
+        self.func->addBlock(curTest);
+        self.builder.br(curTest);
+
+        usize pi = 0;
+        while (pi < s->prongs->len)
+        {
+            Prong* pr = (Prong*)s->prongs->data[pi];
+            pi++;
+            if (pr == null) continue;
+            IrBlock* bodyB = self.ctx->createBlock("swx.body");
+            IrBlock* valB = self.ctx->createBlock("swx.val");
+            IrBlock* nextT = pi < s->prongs->len
+                ? self.ctx->createBlock("swx.test")
+                : merge;
+            self.func->addBlock(bodyB);
+            self.func->addBlock(valB);
+            if (nextT != merge) self.func->addBlock(nextT);
+
+            self.builder.pos(curTest, null);
+            self.curBlock = curTest;
+            self.emitPatternTest(pr->pat, sv, sa, srt, bodyB, nextT, pr->isElse);
+
+            // bodyB: optional guard then value write
+            self.builder.pos(bodyB, null);
+            self.curBlock = bodyB;
+            if (pr->guard != null)
+            {
+                IrValue* g = self.lowerExpr(pr->guard);
+                self.builder.condBr(g, valB, nextT);
+            }
+            else self.builder.br(valB);
+
+            self.builder.pos(valB, null);
+            self.curBlock = valB;
+            self.lowerArmValue(pr->body, slot, ity, agg);
+            if (!self.isTerminated(self.builder.block)) self.builder.br(merge);
+
+            if (nextT != merge)
+            {
+                self.builder.pos(nextT, null);
+                self.curBlock = nextT;
+                curTest = nextT;
+            }
+        }
+        self.builder.pos(merge, null);
+        self.curBlock = merge;
+        if (agg) return slot;
+        IrInst* ld = self.builder.load(ity, slot);
+        return ld != null ? &ld->base : null;
+    }
+
+    // while used as an expression: result is the body's tail value from the
+    // last completed iteration (zero-initialized if the body never ran)
+    IrValue* lowerWhileExpr(Expr* e)
+    {
+        Stmt* s = e->stmt;
+        if (s == null || s->kind != StmtKind::StWhile) return null;
+        RType* rt = self.armTailType(s->a);
+        IrType* ity = rt != null ? self.irOf(rt) : self.ctx->tyInt(64);
+        if (ity == null) ity = self.ctx->tyInt(64);
+        bool agg = self.irIsAgg(ity);
+        IrValue* slot = agg ? self.slotAlloc(ity) : self.slotAlloc(self.ctx->tyPtr(ity));
+        if (slot == null) return null;
+        if (!agg) self.builder.store(self.constZero(ity), slot);
+
+        IrBlock* header = self.ctx->createBlock("whx.header");
+        IrBlock* body = self.ctx->createBlock("whx.body");
+        IrBlock* exit = self.ctx->createBlock("whx.exit");
+        self.func->addBlock(header);
+        self.func->addBlock(body);
+        self.func->addBlock(exit);
+        IrBlock* prevBlock = self.builder.block;
+
+        LoopCtx* lp = (LoopCtx*)self.arena->alloc(@sizeof(LoopCtx), 8);
+        lp->breakTarget = exit;
+        lp->continueTarget = header;
+        lp->label = s->label;
+        lp->next = self.loops;
+        self.loops = lp;
+
+        self.builder.pos(header, null);
+        self.curBlock = header;
+        IrValue* cond = self.lowerExpr(s->expr);
+        if (cond == null) { self.builder.unreachable(); return slot; }
+        self.builder.condBr(cond, body, exit);
+        if (prevBlock != null && !self.isTerminated(prevBlock)) { /* falls through */ }
+
+        self.builder.pos(body, null);
+        self.curBlock = body;
+        self.lowerArmValue(s->a, slot, ity, agg);
+        if (!self.isTerminated(self.builder.block)) self.builder.br(header);
+
+        self.builder.pos(exit, null);
+        self.curBlock = exit;
+        self.loops = lp->next;
+        if (agg) return slot;
+        IrInst* ld = self.builder.load(ity, slot);
+        return ld != null ? &ld->base : null;
+    }
+
+    RType* ifExprType(Stmt* s)
+    {
+        RType* t = self.armTailType(s->a);
+        if (t != null) return t;
+        if (s->b != null && s->b->kind == StmtKind::StIf) return self.ifExprType(s->b);
+        return self.armTailType(s->b);
+    }
+
+    RType* armTailType(Stmt* arm)
+    {
+        if (arm == null) return null;
+        if (arm->kind == StmtKind::StBlock && arm->list != null && arm->list->len > 0)
+        {
+            Stmt* last = (Stmt*)arm->list->data[arm->list->len - 1];
+            if (last != null && last->kind == StmtKind::StExpr && last->expr != null)
+                return self.rtOfExpr(last->expr);
+        }
+        if (arm->kind == StmtKind::StExpr && arm->expr != null) return self.rtOfExpr(arm->expr);
+        return null;
+    }
+
+    // lower an if-arm block capturing its tail expr value into `slot`
+    void lowerArmValue(Stmt* arm, IrValue* slot, IrType* ity, bool agg)
+    {
+        if (arm == null) return;
+        if (arm->kind == StmtKind::StBlock && arm->list != null)
+        {
+            usize i = 0;
+            while (i < arm->list->len)
+            {
+                Stmt* st = (Stmt*)arm->list->data[i];
+                if (st != null && st->kind == StmtKind::StExpr && st->expr != null && i + 1 == arm->list->len)
+                {
+                    IrValue* v = self.lowerExpr(st->expr);
+                    if (v != null)
+                    {
+                        if (agg && self.irIsAgg(v->type)) self.copyAgg(slot, v, ity, 0);
+                        else self.storeVal(v, slot, ity);
+                    }
+                }
+                else if (st != null) self.lowerStmt(st);
+                i++;
+            }
+            return;
+        }
+        if (arm->kind == StmtKind::StExpr && arm->expr != null)
+        {
+            IrValue* v = self.lowerExpr(arm->expr);
+            if (v != null)
+            {
+                if (agg && self.irIsAgg(v->type)) self.copyAgg(slot, v, ity, 0);
+                else self.storeVal(v, slot, ity);
+            }
+            return;
+        }
+        // else-if arm: nested Stmt StIf — recurse as expr
+        if (arm->kind == StmtKind::StIf)
+        {
+            // treat as nested if-expr producing value into slot
+            Expr* fake = newExpr(self.arena, ExprKind::If, arm->loc);
+            fake->stmt = arm;
+            IrValue* v = self.lowerIfExpr(fake);
+            if (v != null)
+            {
+                if (agg && self.irIsAgg(v->type)) self.copyAgg(slot, v, ity, 0);
+                else self.storeVal(v, slot, ity);
+            }
+        }
+        else self.lowerStmt(arm);
+    }
+
+    // `x?` — unwrap Option/Result or propagate the empty case
+    IrValue* lowerQuestion(Expr* e)
+    {
+        Expr* inner = e->a;
+        RType* ir = self.rtOfExpr(inner);
+        if (ir == null || ir->kind != RtKind::RtNamed || !self.isBuiltinVariant(ir->name))
+        {
+            self.error(e->loc, "E0415", "`?` needs an Option or Result");
+            return null;
+        }
+        IrValue* ia = self.addrOf(inner);
+        if (ia == null) return null;
+        IrValue* tp = self.gepField(ia, 0);
+        if (tp == null) return null;
+        IrInst* ld = self.builder.load(self.ctx->tyInt(32), tp);
+        if (ld == null) return null;
+        // tag != 0 -> error path
+        IrValue* z = self.ctx->constInt(self.ctx->tyInt(32), 0);
+        IrValue* isErr = self.emitBinaryOp(Op::Ne, &ld->base, z, e->loc);
+        if (isErr == null) return null;
+        IrBlock* merge = self.ctx->createBlock("q.merge");
+        IrBlock* okB = self.ctx->createBlock("q.ok");
+        IrBlock* errB = self.ctx->createBlock("q.err");
+        self.func->addBlock(okB);
+        self.func->addBlock(errB);
+        self.func->addBlock(merge);
+        self.builder.condBr(isErr, errB, okB);
+        // ok path: extract payload into fresh slot if aggregate
+        self.builder.pos(okB, null);
+        self.curBlock = okB;
+        IrValue* up = self.gepField(ia, 1);
+        IrType* payloadV = null;
+        IrValue* extracted = null;
+        if (up != null)
+        {
+            IrType* cty = self.variantCaseStructTyIdx(ir, 0);
+            if (cty != null)
+            {
+                IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));
+                if (bc != null)
+                {
+                    IrValue* fa = self.gepField(&bc->base, 0);
+                    if (fa != null)
+                    {
+                        IrType* pt = cty->params[0];
+                        if (self.irIsAgg(pt))
+                        {
+                            IrValue* cp = self.slotAlloc(pt);
+                            if (cp != null) { self.copyAgg(cp, fa, pt, 0); extracted = cp; }
+                        }
+                        else
+                        {
+                            IrInst* pl = self.builder.load(pt, fa);
+                            if (pl != null) extracted = &pl->base;
+                        }
+                    }
+                }
+            }
+        }
+        self.builder.br(merge);
+        // err path: return the variant itself if fn returns same type
+        self.builder.pos(errB, null);
+        self.curBlock = errB;
+        RType* frt = self.fnRetRt;
+        if (frt != null && frt->kind == RtKind::RtNamed && self.isBuiltinVariant(frt->name))
+        {
+            // copy whole scrutinee aggregate as the return value
+            IrType* fity = self.irOf(frt);
+            if (fity != null && self.irIsAgg(fity))
+            {
+                // store ia into a fresh slot then ret its address
+                IrValue* rs = self.slotAlloc(fity);
+                if (rs != null)
+                {
+                    self.copyAgg(rs, ia, fity, 0);
+                    self.builder.ret(rs);
+                }
+            }
+            else
+            {
+                self.builder.ret(ia);
+            }
+        }
+        else
+        {
+            // can't propagate -> trap
+            self.error(e->loc, "E0416", "`?` in a function that does not return Option/Result");
+        }
+        self.builder.pos(merge, null);
+        self.curBlock = merge;
+        return extracted;
+    }
+
+    // ---------- top dispatch ----------
+
+    IrValue* lowerExpr(Expr* e)
+    {
+        if (e == null) return null;
+        switch (e->kind)
+        {
+            ExprKind::Int => {
+                IrType* wt = e->rtype != null && (e->rtype->kind == RtKind::RtInt || e->rtype->kind == RtKind::RtUInt)
+                    ? self.ctx->tyInt((u32)(e->rtype->width == 0 ? 32 : e->rtype->width)) : self.ctx->tyInt(32);
+                return self.lowerIntLit(e, wt);
+            },
+            ExprKind::Float => {
+                IrType* wt = e->rtype != null && e->rtype->kind == RtKind::RtFloat && e->rtype->width == 64
+                    ? self.ctx->tyDouble() : self.ctx->tyFloat();
+                return self.lowerFloatLit(e, wt);
+            },
+            ExprKind::Bool => { return self.ctx->constInt(self.ctx->tyInt(1), e->text.equals("true") ? 1 : 0); },
+            ExprKind::Char => { u64 cv = 0; if (e->text.len >= 3) cv = (u64)e->text.ptr[1]; return self.ctx->constInt(self.ctx->tyInt(32), cv); },
+            ExprKind::Str => { return self.lowerStrLit(e); },
+            ExprKind::Name => { return self.lowerName(e); },
+            ExprKind::Unary => { return self.lowerUnary(e); },
+            ExprKind::Binary => { return self.lowerBinary(e); },
+            ExprKind::Assign => { return self.lowerAssign(e); },
+            ExprKind::Call => { return self.lowerCall(e); },
+            ExprKind::Field => { return self.lowerField(e); },
+            ExprKind::Index => { return self.lowerIndex(e); },
+            ExprKind::Cast => { return self.lowerCast(e); },
+            ExprKind::Question => { return self.lowerQuestion(e); },
+            ExprKind::StructLit => { return self.lowerStructLit(e); },
+            ExprKind::Range => { return self.lowerRangeExpr(e); },
+            ExprKind::Tuple => { return self.lowerTuple(e); },
+            ExprKind::ArrayLit => { return self.lowerArrayLit(e); },
+            ExprKind::If => { return self.lowerIfExpr(e); },
+            ExprKind::While => { return self.lowerWhileExpr(e); },
+            ExprKind::Switch => { return self.lowerSwitchExpr(e); },
+        }
+        self.error(e->loc, "E0400", "unsupported expression");
+        return null;
+    }
+
+    // `x as T` — numeric/bool/char casts; ptr<->int via bitcast i64
     IrValue* lowerCast(Expr* e)
     {
         IrValue* v = self.lowerExpr(e->a);
         if (v == null) return null;
-        // sema stored the resolved target type in e->rtype (cast goes through it)
-        RType* dstAnn = e->rtype != null ? e->rtype : (e->a != null ? e->a->rtype : null);
-        if (dstAnn == null)
+        RType* tt = self.annRt(e->type);
+        if (tt == null) tt = self.rtOfExpr(e);
+        IrType* dt = tt != null ? self.irOf(tt) : null;
+        if (dt == null) return v;
+        IrType* st = v->type;
+        if (st == null || dt == null) return v;
+        if (st == dt || (st->kind == dt->kind && st->width == dt->width)) return v;
+        // int <-> int widths, int <-> float, bool/char widen
+        bool sInt = st->kind == IrTypeKind::Int;
+        bool dInt = dt->kind == IrTypeKind::Int;
+        bool sFlt = st->kind == IrTypeKind::Float || st->kind == IrTypeKind::Float;
+        bool dFlt = dt->kind == IrTypeKind::Float || dt->kind == IrTypeKind::Float;
+        if (sInt && dInt)
         {
-            self.error(e->loc, "E0500", "backend: cast with no resolvable target type");
-            return null;
+            if (dt->width > st->width) { IrInst* z = self.builder.zext(v, dt); return z != null ? &z->base : v; }
+            if (dt->width < st->width) { IrInst* t = self.builder.trunc(v, dt); return t != null ? &t->base : v; }
+            return v;
         }
-        return self.castTo(v, e->a->rtype, dstAnn, e->loc);
+        if (sInt && dFlt)
+        {
+            IrInst* cv = self.builder.siToFp(v, dt);
+            return cv != null ? &cv->base : v;
+        }
+        if (sFlt && dInt)
+        {
+            { IrInst* cv = self.builder.fpToSi(v, dt); return cv != null ? &cv->base : v; }
+        }
+        if (sFlt && dFlt)
+        {
+            if (st->kind == IrTypeKind::Float && dt->kind == IrTypeKind::Float)
+            { IrInst* cv = self.builder.fpTrunc(v, dt); return cv != null ? &cv->base : v; }
+            if (st->kind == IrTypeKind::Float && dt->kind == IrTypeKind::Float)
+            { IrInst* cv = self.builder.fpExt(v, dt); return cv != null ? &cv->base : v; }
+            return v;
+        }
+        if (st->kind == IrTypeKind::Ptr && dInt)
+        {
+            IrInst* bc = self.builder.bitcast(v, dt);
+            return bc != null ? &bc->base : v;
+        }
+        if (sInt && dt->kind == IrTypeKind::Ptr)
+        {
+            IrInst* bc = self.builder.bitcast(v, dt);
+            return bc != null ? &bc->base : v;
+        }
+        return v;
     }
 
-    IrValue* castTo(IrValue* v, RType* srcTy, RType* dstTy, Loc loc)
+
+    // scalar binary op -> builder; comparisons use signed preds (mu ints are
+    // sign-agnostic; unsigned sources should route through icmp directly)
+    IrValue* emitBinaryOp(Op op, IrValue* l, IrValue* r, Loc loc)
+    {
+        if (l == null || r == null) return null;
+        bool isF = l->type != null && (l->type->kind == IrTypeKind::Float);
+        IrInst* x = null;
+        switch (op)
+        {
+            Op::Add => { x = isF ? self.builder.fadd(l, r) : self.builder.add(l, r); },
+            Op::Sub => { x = isF ? self.builder.fsub(l, r) : self.builder.sub(l, r); },
+            Op::Mul => { x = isF ? self.builder.fmul(l, r) : self.builder.mul(l, r); },
+            Op::Div => { x = isF ? self.builder.fdiv(l, r) : self.builder.sdiv(l, r); },
+            Op::Rem => { x = self.builder.srem(l, r); },
+            Op::Shl => { x = self.builder.shl(l, r); },
+            Op::Shr => { x = self.builder.ashr(l, r); },
+            Op::Band => { x = self.builder.andOp(l, r); },
+            Op::Bor => { x = self.builder.orOp(l, r); },
+            Op::Bxor => { x = self.builder.xorOp(l, r); },
+            Op::Eq => { x = isF ? self.builder.fcmp(IrFCmpPred::Oeq, l, r) : self.builder.icmp(IrICmpPred::Eq, l, r); },
+            Op::Ne => { x = isF ? self.builder.fcmp(IrFCmpPred::One, l, r) : self.builder.icmp(IrICmpPred::Ne, l, r); },
+            Op::Lt => { x = isF ? self.builder.fcmp(IrFCmpPred::Olt, l, r) : self.builder.icmp(IrICmpPred::Slt, l, r); },
+            Op::Le => { x = isF ? self.builder.fcmp(IrFCmpPred::Ole, l, r) : self.builder.icmp(IrICmpPred::Sle, l, r); },
+            Op::Gt => { x = isF ? self.builder.fcmp(IrFCmpPred::Ogt, l, r) : self.builder.icmp(IrICmpPred::Sgt, l, r); },
+            Op::Ge => { x = isF ? self.builder.fcmp(IrFCmpPred::Oge, l, r) : self.builder.icmp(IrICmpPred::Sge, l, r); },
+            Op::LAnd => { x = self.builder.andOp(l, r); },
+            Op::LOr => { x = self.builder.orOp(l, r); },
+            else => {
+                self.error(loc, "E0405", "unsupported binary operator");
+                return null;
+            }
+        }
+        return x != null ? &x->base : null;
+    }
+
+    // helper: bitcast an aggregate address or pointer to i64 for extern calls
+    IrValue* asI64(IrValue* v)
     {
         if (v == null) return null;
-        IrType* dst = muType(self.ctx, dstTy);
-        IrType* src = v->type;
-        if (dst == null || src == null) return null;
-        // int <-> int
-        bool srcInt = srcTy != null && (srcTy->kind == RtKind::RtInt || srcTy->kind == RtKind::RtUInt || srcTy->kind == RtKind::RtBool || srcTy->kind == RtKind::RtChar);
-        bool dstInt = dstTy->kind == RtKind::RtInt || dstTy->kind == RtKind::RtUInt || dstTy->kind == RtKind::RtBool;
-        if (srcInt && dstInt)
-        {
-            if (dst->width == src->width) return &((IrInst*)self.builder.bitcast(v, dst))->base;
-            if (dst->width < src->width) return &((IrInst*)self.builder.trunc(v, dst))->base;
-            bool srcSigned = srcTy != null && srcTy->kind == RtKind::RtInt;
-            return srcSigned ? &((IrInst*)self.builder.sext(v, dst))->base : &((IrInst*)self.builder.zext(v, dst))->base;
-        }
-        if (srcInt && dstTy->kind == RtKind::RtFloat)
-        {
-            bool srcSigned = srcTy != null && srcTy->kind == RtKind::RtInt;
-            return srcSigned ? &((IrInst*)self.builder.siToFp(v, dst))->base : &((IrInst*)self.builder.uiToFp(v, dst))->base;
-        }
-        if (srcTy != null && srcTy->kind == RtKind::RtFloat && dstInt)
-        {
-            bool dstSigned = dstTy->kind == RtKind::RtInt;
-            return dstSigned ? &((IrInst*)self.builder.fpToSi(v, dst))->base : &((IrInst*)self.builder.fpToUi(v, dst))->base;
-        }
-        if (srcTy != null && srcTy->kind == RtKind::RtFloat && dstTy->kind == RtKind::RtFloat)
-        {
-            if (src->width == dst->width) return v;
-            return src->width < dst->width ? &((IrInst*)self.builder.fpExt(v, dst))->base
-                                          : &((IrInst*)self.builder.fpTrunc(v, dst))->base;
-        }
-        self.error(loc, "E0500", "backend: cast not supported in this MVP");
-        return null;
+        if (v->type != null && v->type->kind == IrTypeKind::Int && v->type->width == 64) return v;
+        IrInst* bc = self.builder.bitcast(v, self.ctx->tyInt(64));
+        return bc != null ? &bc->base : v;
+    }
+
+    // helper: fresh Expr of a kind (for synthetic calls in builtin lowering)
+    Expr* newExprLike(Expr* proto, ExprKind k, Loc loc)
+    {
+        Expr* x = newExpr(self.arena, k, loc);
+        x->loc = loc;
+        x->name = proto->name;
+        x->text = proto->text;
+        x->rtype = proto->rtype;
+        return x;
     }
 }

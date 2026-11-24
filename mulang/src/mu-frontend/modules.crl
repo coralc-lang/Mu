@@ -1,0 +1,224 @@
+#[[no_drop_all]]
+// Module resolution: `use` decls name files on disk; this loader walks them,
+// parses each module once (cycle-safe), and merges decls into the root unit.
+// Resolution is relative to the importing file's directory; every path prefix
+// that exists as `<segs>.mu` is loaded, so `use a::b::c` pulls in a/b/c.mu,
+// a/b.mu and a.mu when present. `Mu::` paths are the engine namespace — no
+// file lookup.
+import std::ios { print };
+import core::io { readFile };
+import core::arena { Arena };
+import diag::diag { Diags };
+import lexer::lexer { Lexer, newLexer };
+import parser::base { Parser };
+import ast::ast {
+    Decl, DeclKind, UseSpec, PtrList, newList, listPush
+};
+
+// append `item` to `list` if not already present (pointer identity)
+void pushUnique(PtrList* list, rawptr item)
+{
+    usize i = 0;
+    while (i < list->len)
+    {
+        if (list->data[i] == item) return;
+        i++;
+    }
+    listPush(list, item);
+}
+
+bool strEq(str a, str b) { return a.equals(b); }
+
+// directory part of a path ("" when none)
+str dirName(str path)
+{
+    usize i = path.len;
+    while (i > 0)
+    {
+        i--;
+        if (path.ptr[i] == '/' || path.ptr[i] == '\\')
+            return str::fromParts(path.ptr, i);
+    }
+    return str::empty();
+}
+
+// join dir + "/" + name
+str joinPath(Arena* arena, str dir, str name)
+{
+    usize need = dir.len + 1 + name.len;
+    u8* buf = (u8*)arena->alloc(need + 1, 1);
+    usize k = 0;
+    usize i = 0;
+    while (i < dir.len) { buf[k] = dir.ptr[i]; k++; i++; }
+    if (dir.len > 0) buf[k++] = '/';
+    i = 0;
+    while (i < name.len) { buf[k] = name.ptr[i]; k++; i++; }
+    buf[k] = 0;
+    return str::fromParts(buf, k);
+}
+
+// does `path` exist and is a file? readFile failing is our probe
+bool fileExists(str path)
+{
+    Result<str, str> r = readFile(path);
+    return r.isOk();
+}
+
+// split "a::b::c" into segments pushed onto `segs` (str*)
+void splitSegs(Arena* arena, str path, PtrList* segs)
+{
+    usize start = 0;
+    usize i = 0;
+    while (i <= path.len)
+    {
+        bool end = i == path.len || (path.ptr[i] == ':' && i + 1 < path.len && path.ptr[i + 1] == ':');
+        if (end)
+        {
+            if (i > start)
+            {
+                str* s = (str*)arena->alloc(@sizeof(str), 8);
+                *s = str::fromParts(path.ptr + start, i - start);
+                listPush(segs, (rawptr)s);
+            }
+            i += 2;
+            start = i;
+            continue;
+        }
+        i++;
+    }
+}
+
+// build "a/b/c.mu" from segments [0,k) under dir
+str modPathFor(Arena* arena, str dir, PtrList* segs, usize k)
+{
+    // compute length: dir + '/' + segs joined '/' + ".mu"
+    usize len = dir.len + 1 + 3;
+    usize i = 0;
+    while (i < k)
+    {
+        str* s = (str*)segs->data[i];
+        len += (*s).len + 1;
+        i++;
+    }
+    u8* buf = (u8*)arena->alloc(len + 1, 1);
+    usize o = 0;
+    i = 0;
+    while (i < dir.len) { buf[o++] = dir.ptr[i]; i++; }
+    if (dir.len > 0) buf[o++] = '/';
+    i = 0;
+    while (i < k)
+    {
+        str* s = (str*)segs->data[i];
+        usize j = 0;
+        while (j < (*s).len) { buf[o++] = (*s).ptr[j]; j++; }
+        if (i + 1 < k) buf[o++] = '/';
+        i++;
+    }
+    buf[o++] = '.'; buf[o++] = 'm'; buf[o++] = 'u';
+    buf[o] = 0;
+    return str::fromParts(buf, o);
+}
+
+// forward decl
+bool loadFileModules(str path, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed);
+
+// process one file's DcUse decls: resolve spec paths to files, load them
+void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
+{
+    str dir = dirName(filePath);
+    usize i = 0;
+    while (i < ownDecls->len && !*failed)
+    {
+        Decl* d = (Decl*)ownDecls->data[i];
+        i++;
+        if (d == null || d->kind != DeclKind::DcUse || d->specs == null) continue;
+        usize j = 0;
+        while (j < d->specs->len && !*failed)
+        {
+            UseSpec* s = (UseSpec*)d->specs->data[j];
+            j++;
+            if (s == null || s->name.len == 0) continue;
+            // engine namespace: no file lookup
+            if (s->name.len > 3 && s->name.ptr[0] == 'M' && s->name.ptr[1] == 'u' &&
+                s->name.ptr[2] == ':' && s->name.ptr[3] == ':') continue;
+            PtrList* segs = newList(arena);
+            splitSegs(arena, s->name, segs);
+            if (segs->len == 0) continue;
+            // load every existing prefix file, longest first
+            usize k = segs->len;
+            while (k > 0 && !*failed)
+            {
+                str mp = modPathFor(arena, dir, segs, k);
+                if (fileExists(mp))
+                {
+                    loadFileModules(mp, rootDecls, arena, loaded, failed);
+                }
+                if (k == 0) break;
+                k--;
+            }
+        }
+    }
+}
+
+// parse `path` and append its decls to `decls`; recurse into its uses.
+// `loaded` holds canonical path strings already processed.
+bool loadFileModules(str path, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
+{
+    // dedupe by path string
+    usize i = 0;
+    while (i < loaded->len)
+    {
+        str* p = (str*)loaded->data[i];
+        if (p != null && (*p).equals(path)) return true;
+        i++;
+    }
+    str* mark = (str*)arena->alloc(@sizeof(str), 8);
+    *mark = path;
+    listPush(loaded, (rawptr)mark);
+
+    Result<str, str> file = readFile(path);
+    if (file.isErr()) { *failed = true; return false; }
+    str src = file.unwrap();
+
+    Diags sub;
+    sub.init(path, src);
+    Lexer lx = newLexer(src.ptr, src.len, &sub);
+    Parser p;
+    p.init(&lx, &sub, arena);
+    PtrList* mdecls = p.parseFile();
+    if (sub.errors > 0)
+    {
+        sub.summary();
+        *failed = true;
+        return false;
+    }
+    // merge decls into the ROOT unit (nested modules must reach it too)
+    i = 0;
+    while (i < mdecls->len)
+    {
+        listPush(rootDecls, mdecls->data[i]);
+        i++;
+    }
+    // recurse into this module's own uses
+    loadUseSpecs(path, mdecls, rootDecls, arena, loaded, failed);
+    return !*failed;
+}
+
+// entry: after the root file is parsed, pull in everything it `use`s.
+// Returns false on module load/parse failure (diagnostics already printed).
+pub bool loadModules(str rootPath, PtrList* decls, Arena* arena)
+{
+    PtrList* loaded = newList(arena);
+    bool failed = false;
+    loadUseSpecs(rootPath, decls, decls, arena, loaded, &failed);
+    return !failed;
+}
+
+// load one module file (and its own `use` closure) into `decls`
+pub bool loadModuleFile(str path, PtrList* decls, Arena* arena)
+{
+    PtrList* loaded = newList(arena);
+    bool failed = false;
+    loadFileModules(path, decls, arena, loaded, &failed);
+    return !failed;
+}

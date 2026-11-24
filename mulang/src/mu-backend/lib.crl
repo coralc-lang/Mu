@@ -1,5 +1,5 @@
 #[[no_drop_all]]
-pub mod irtype = use irtype;
+pub mod types = use types;
 pub mod base = use base;
 pub mod decls = use decls;
 pub mod expr = use expr;

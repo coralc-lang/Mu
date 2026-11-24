@@ -1,3 +1,4 @@
 pub mod abi = use abi;
 pub mod loader = use loader;
 pub mod bindings = use bindings;
+pub mod mualloc = use mualloc;
