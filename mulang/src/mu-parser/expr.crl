@@ -8,7 +8,7 @@
 //     FieldInit, newFieldInit, ArrayItem, newArrayItem,
 //     Stmt,
 //     PtrList, newList, listPush
-// };
+// , FL_SPREAD};
 // 
 // pub extend Parser
 // {
@@ -518,7 +518,7 @@
 //                 if (self.cur.kind == TokenKind::Ellipsis)
 //                 {
 //                     self.advance();
-//                     it->spread = true;
+//                     it->flags |= FL_SPREAD;
 //                     it->value = self.parseExpr();
 //                 }
 //                 else
@@ -574,7 +574,7 @@
 //             if (self.cur.kind == TokenKind::DotDot)
 //             {
 //                 self.advance();
-//                 f->spread = true;
+//                 f->flags |= FL_SPREAD;
 //                 f->value = self.parseExpr();
 //             }
 //             else if (self.cur.kind == TokenKind::Ident)

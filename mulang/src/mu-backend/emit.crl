@@ -40,6 +40,7 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
     be.substNames = null;
     be.substVals = null;
     be.memberSelfRt = null;
+    be.trapFunc = null;
 
     be.buildShells();
 

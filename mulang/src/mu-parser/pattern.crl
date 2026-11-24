@@ -2,7 +2,7 @@
 // use parser::base { Parser };
 // use parser::expr;
 // use common::token { Token, TokenKind, kindName, tokSpell };
-// use ast::ast { Loc, Pattern, PatternKind, newPattern, Expr, PtrList, newList, listPush };
+// use ast::ast { Loc, Pattern, PatternKind, newPattern, Expr, PtrList, newList, listPush , FL_REST, FL_NEG};
 // 
 // pub extend Parser
 // {
@@ -96,7 +96,7 @@
 //         {
 //             self.advance();
 //             Pattern* p = self.parsePatternPrimary();
-//             p->neg = true;
+//             p->flags |= FL_NEG;
 //             return p;
 //         }
 // 
@@ -145,7 +145,7 @@
 //                 {
 //                     self.advance();
 //                     Pattern* rest = self.parsePatternPrimary();
-//                     rest->rest = true;
+//                     rest->flags |= FL_REST;
 //                     listPush(p->items, (rawptr)rest);
 //                 }
 //                 else

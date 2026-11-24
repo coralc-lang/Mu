@@ -119,8 +119,46 @@ str modPathFor(Arena* arena, str dir, PtrList* segs, usize k)
     return str::fromParts(buf, o);
 }
 
+// canonical module path for a resolved file: segs joined "::", prefixed
+// "mu::" when the file lives under a lib/ directory
+str canonModPath(Arena* arena, str filePath, PtrList* segs, usize k)
+{
+    bool isLib = false;
+    // "/lib/" anywhere, or leading "lib/"
+    usize i = 0;
+    while (i + 5 <= filePath.len)
+    {
+        if (filePath.ptr[i] == '/' && filePath.ptr[i+1] == 'l' && filePath.ptr[i+2] == 'i' &&
+            filePath.ptr[i+3] == 'b' && filePath.ptr[i+4] == '/') { isLib = true; break; }
+        i++;
+    }
+    if (!isLib && filePath.len >= 4 && filePath.ptr[0] == 'l' && filePath.ptr[1] == 'i' &&
+        filePath.ptr[2] == 'b' && filePath.ptr[3] == '/') isLib = true;
+    usize len = (isLib ? 5 : 0);
+    i = 0;
+    while (i < k)
+    {
+        str* s = (str*)segs->data[i];
+        len += (*s).len + 2;
+        i++;
+    }
+    u8* buf = (u8*)arena->alloc(len + 1, 1);
+    usize o = 0;
+    if (isLib) { buf[o++]='m'; buf[o++]='u'; buf[o++]=':'; buf[o++]=':'; }
+    i = 0;
+    while (i < k)
+    {
+        str* s = (str*)segs->data[i];
+        usize j = 0;
+        while (j < (*s).len) { buf[o++] = (*s).ptr[j]; j++; }
+        if (i + 1 < k) { buf[o++]=':'; buf[o++]=':'; }
+        i++;
+    }
+    return str::fromParts(buf, o);
+}
+
 // forward decl
-bool loadFileModules(str path, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed);
+bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed);
 
 // process one file's DcUse decls: resolve spec paths to files, load them
 void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
@@ -151,7 +189,8 @@ void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* ar
                 str mp = modPathFor(arena, dir, segs, k);
                 if (fileExists(mp))
                 {
-                    loadFileModules(mp, rootDecls, arena, loaded, failed);
+                    str cp = canonModPath(arena, mp, segs, k);
+                    loadFileModules(mp, cp, rootDecls, arena, loaded, failed);
                 }
                 if (k == 0) break;
                 k--;
@@ -162,7 +201,7 @@ void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* ar
 
 // parse `path` and append its decls to `decls`; recurse into its uses.
 // `loaded` holds canonical path strings already processed.
-bool loadFileModules(str path, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
+bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
 {
     // dedupe by path string
     usize i = 0;
@@ -192,10 +231,12 @@ bool loadFileModules(str path, PtrList* rootDecls, Arena* arena, PtrList* loaded
         *failed = true;
         return false;
     }
-    // merge decls into the ROOT unit (nested modules must reach it too)
+    // stamp canonical module path, then merge into the ROOT unit
     i = 0;
     while (i < mdecls->len)
     {
+        Decl* md = (Decl*)mdecls->data[i];
+        if (md != null) md->modPath = modPath;
         listPush(rootDecls, mdecls->data[i]);
         i++;
     }
@@ -210,6 +251,14 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena)
 {
     PtrList* loaded = newList(arena);
     bool failed = false;
+    // root file decls live at the file root ('f' scope root in mangling)
+    usize ri = 0;
+    while (ri < decls->len)
+    {
+        Decl* rd = (Decl*)decls->data[ri];
+        if (rd != null && rd->modPath.len == 0) rd->modPath = str::empty();
+        ri++;
+    }
     loadUseSpecs(rootPath, decls, decls, arena, loaded, &failed);
     return !failed;
 }
@@ -219,6 +268,34 @@ pub bool loadModuleFile(str path, PtrList* decls, Arena* arena)
 {
     PtrList* loaded = newList(arena);
     bool failed = false;
-    loadFileModules(path, decls, arena, loaded, &failed);
+    // canonical module path: tail after "/lib/" (or leading "lib/") with
+    // '/'->'::' and ".mu" stripped, prefixed "mu::"; else basename stem
+    usize base = 0;
+    bool lib = false;
+    for (usize i = 0; i + 5 <= path.len; i++)
+    {
+        if (path.ptr[i]=='/'&&path.ptr[i+1]=='l'&&path.ptr[i+2]=='i'&&path.ptr[i+3]=='b'&&path.ptr[i+4]=='/')
+        { lib = true; base = i + 5; break; }
+    }
+    if (!lib && path.len >= 4 && path.ptr[0]=='l'&&path.ptr[1]=='i'&&path.ptr[2]=='b'&&path.ptr[3]=='/')
+    { lib = true; base = 4; }
+    if (base == 0)
+    {
+        for (usize i = 0; i < path.len; i++)
+            if (path.ptr[i] == '/') base = i + 1;
+    }
+    usize e = path.len;
+    if (e >= 3 && path.ptr[e-3]=='.'&&path.ptr[e-2]=='m'&&path.ptr[e-1]=='u') e -= 3;
+    usize ml = (lib ? 5 : 0) + (e - base) + 4;
+    u8* mb = (u8*)arena->alloc(ml + 1, 1);
+    usize o = 0;
+    if (lib) { mb[o++]='m'; mb[o++]='u'; mb[o++]=':'; mb[o++]=':'; }
+    for (usize i = base; i < e; i++)
+    {
+        if (path.ptr[i] == '/') { mb[o++]=':'; mb[o++]=':'; }
+        else mb[o++] = path.ptr[i];
+    }
+    str cp = str::fromParts(mb, o);
+    loadFileModules(path, cp, decls, arena, loaded, &failed);
     return !failed;
 }

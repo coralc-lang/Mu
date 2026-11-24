@@ -1,0 +1,124 @@
+#[[no_drop_all]]
+// Safety checks -> engine `_trap`: bounds/null/div-zero emit a call to
+// `__mu_trap(kind, a, b, file, line, fn)` with compiler-provided source loc.
+// The engine owns reporting (mualloc.crl prints site + aborts).
+import muvm::irtypes { IrContext, IrModule, IrFunc, IrBlock, IrValue, IrType, IrValueKind, IrStringConst, IrInst, IrTypeKind };
+import muvm::irBuilder { IrBuilder };
+import muvm::irOps { IrICmpPred };
+import std::mman { alloc };
+use ast::ast {
+    Loc, Expr, Decl, DeclKind, PtrList, newList, listPush,
+    RtKind, RType
+};
+use backend::base { Backend };
+use backend::types;
+// use backend::decls;
+
+pub extend Backend
+{
+    // lazily-created extern shell: __mu_trap(usize kind, usize a, usize b,
+    // usize file, usize line, usize fn) -> void  ("c" linkage, raw name)
+    IrFunc* trapFuncFor()
+    {
+        if (self.trapFunc != null) return self.trapFunc;
+        IrType* ty64 = self.ctx->tyInt(64);
+        IrType** pts = (IrType**)self.arena->alloc(6 * @sizeof(IrType*), 8);
+        usize i = 0;
+        while (i < 6) { pts[i] = ty64; i++; }
+        self.trapFunc = self.externShellForTy("__mu_trap", self.ctx->tyVoid(), pts, 6);
+        return self.trapFunc;
+    }
+
+    // intern a NUL-terminated string constant; returns its pointer value
+    IrValue* cstrConst(str s)
+    {
+        usize n = s.len + 1;
+        u8* buf = alloc<u8>(n);
+        usize i = 0;
+        while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+        buf[n - 1] = 0;
+        str bytes = str::fromParts((const u8*)buf, n);
+        IrStringConst* sc = self.out->findConstString(bytes, (u32)n);
+        if (sc == null)
+        {
+            sc = self.ctx->createStringConst(bytes, (u32)n);
+            if (sc == null) return null;
+            self.out->addConstString(sc);
+        }
+        return &sc->base;
+    }
+
+    // widen/narrow `v` to i64 for trap args
+    IrValue* trapArgI64(IrValue* v)
+    {
+        if (v == null) return self.ctx->constInt(self.ctx->tyInt(64), 0);
+        IrType* ty64 = self.ctx->tyInt(64);
+        if (v->type == ty64) return v;
+        if (v->type != null && v->type->kind == IrTypeKind::Int)
+        {
+            if (v->type->width < 64)
+            {
+                IrInst* z = self.builder.zext(v, ty64);
+                return z != null ? &z->base : v;
+            }
+            IrInst* t = self.builder.trunc(v, ty64);
+            return t != null ? &t->base : v;
+        }
+        IrInst* b = self.builder.bitcast(v, ty64);
+        return b != null ? &b->base : v;
+    }
+
+    // emit `__mu_trap(kind, a, b, file, line, fn)` + unreachable in the
+    // CURRENT block (caller has already branched here on the failing check)
+    void emitTrapNow(Loc loc, u64 kind, IrValue* a, IrValue* b)
+    {
+        IrFunc* tf = self.trapFuncFor();
+        if (tf == null) { self.builder.unreachable(); return; }
+        IrType* ty64 = self.ctx->tyInt(64);
+        IrValue** args = (IrValue**)self.arena->alloc(6 * @sizeof(IrValue*), 8);
+        args[0] = self.ctx->constInt(ty64, kind);
+        args[1] = self.trapArgI64(a);
+        args[2] = self.trapArgI64(b);
+        IrValue* fv = self.cstrConst(self.diags != null ? self.diags->file : str::empty());
+        args[3] = fv != null ? self.trapArgI64(fv) : self.ctx->constInt(ty64, 0);
+        args[4] = self.ctx->constInt(ty64, (u64)loc.line);
+        str fn = self.func != null ? self.func->base.name : str::empty();
+        IrValue* nv = self.cstrConst(fn);
+        args[5] = nv != null ? self.trapArgI64(nv) : self.ctx->constInt(ty64, 0);
+        self.builder.call(&tf->base, args, 6);
+        self.builder.unreachable();
+    }
+
+    // split current block on `bad` (i1): bad -> trap block, good -> ok block.
+    // Returns with curBlock = ok block, ready for the guarded operation.
+    void guardOrTrap(Loc loc, IrValue* bad, u64 kind, IrValue* a, IrValue* b, str tag)
+    {
+        if (bad == null) return;
+        IrBlock* tb = self.ctx->createBlock(tag);
+        IrBlock* ok = self.ctx->createBlock("guard.ok");
+        self.func->addBlock(tb);
+        self.func->addBlock(ok);
+        self.builder.condBr(bad, tb, ok);
+        self.builder.pos(tb, null);
+        self.curBlock = tb;
+        self.emitTrapNow(loc, kind, a, b);
+        self.builder.pos(ok, null);
+        self.curBlock = ok;
+    }
+
+    // unsigned `a >= b` as i1 for guardOrTrap
+    IrValue* icmpUge(IrValue* a, IrValue* b)
+    {
+        IrInst* c = self.builder.icmp(IrICmpPred::Uge, a, b);
+        return c != null ? &c->base : null;
+    }
+
+    // bounds check for slice/array indexing: trap kind 0 = bounds
+    // returns nothing; emits guard blocks around the current position
+    void boundsGuard(Loc loc, IrValue* idx, IrValue* lenV, str tag)
+    {
+        if (idx == null || lenV == null) return;
+        IrValue* bad = self.icmpUge(idx, lenV);
+        self.guardOrTrap(loc, bad, 0, idx, lenV, tag);
+    }
+}

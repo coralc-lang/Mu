@@ -8,7 +8,7 @@
 //     Loc, Stmt, StmtKind, newStmt, Prong, newProng,
 //     Pattern, PatternKind, newPattern, Type, Expr, ExprKind,
 //     PtrList, newList, listPush
-// };
+// , FL_LET, FL_ELSE};
 // 
 // pub extend Parser
 // {
@@ -191,7 +191,7 @@
 //         }
 //         self.expect(TokenKind::Semicolon);
 //         Stmt* s = newStmt(self.arena, StmtKind::StVar, loc);
-//         s->isLet = isLet;
+//         if (isLet) s->flags |= FL_LET; else s->flags &= ~FL_LET;
 //         s->pat = pat;
 //         s->type = ty;
 //         s->expr = init;
@@ -283,17 +283,17 @@
 //             Prong* pr = self.parseProng();
 //             if (pr != null)
 //             {
-//                 if (pr->isElse && sawElse)
+//                 if ((pr->flags & FL_ELSE) != 0 && sawElse)
 //                 {
 //                     self.perrAt(pr->loc, "E0212", "duplicate `else` prong");
 //                     self.diags->help("keep a single `else => ...` prong, at the end");
 //                 }
-//                 else if (!pr->isElse && sawElse)
+//                 else if ((pr->flags & FL_ELSE) == 0 && sawElse)
 //                 {
 //                     self.perrAt(pr->loc, "E0211", "`else` must be the last prong");
 //                     self.diags->help("move the `else` prong to the end");
 //                 }
-//                 if (pr->isElse) sawElse = true;
+//                 if ((pr->flags & FL_ELSE) != 0) sawElse = true;
 //             }
 //             listPush(s->prongs, (rawptr)pr);
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
@@ -326,7 +326,7 @@
 //         if (self.cur.kind == TokenKind::KwElse)
 //         {
 //             self.advance();
-//             pr->isElse = true;
+//             pr->flags |= FL_ELSE;
 //             if (self.cur.kind == TokenKind::KwIf)
 //             {
 //                 self.perr("E0213", "`else` prongs cannot have a guard");

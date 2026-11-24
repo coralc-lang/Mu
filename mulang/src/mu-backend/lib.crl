@@ -1,7 +1,9 @@
 #[[no_drop_all]]
+pub mod mangle = use mangle;
 pub mod types = use types;
 pub mod base = use base;
 pub mod decls = use decls;
 pub mod expr = use expr;
 pub mod stmt = use stmt;
+pub mod safety = use safety;
 pub mod emit = use emit;

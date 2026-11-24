@@ -10,7 +10,7 @@ use ast::ast { Loc, Decl, DeclKind, PtrList, newList, listPush, newDecl, Attr, n
     FieldDecl, newFieldDecl, VariantCase, newVariantCase, UseSpec, newUseSpec, Type, Expr, ExprKind, newExpr,
     Stmt, Op, FieldInit, newFieldInit, ArrayItem, newArrayItem, StmtKind, newStmt, Prong, newProng, Pattern,
     PatternKind, newPattern, TypeKind, newType
-};
+, FL_SPREAD, FL_REST, FL_NEG, FL_LET, FL_ELSE, FL_PUB, FL_ASYNC, FL_EXTERN, FL_SELF};
 
 pub struct OpenTok
 {
@@ -812,9 +812,9 @@ pub extend Parser
     {
         self.expect(TokenKind::KwFn);
         Decl* d = newDecl(self.arena, DeclKind::DcFn, loc);
-        d->isPub = isPub;
-        d->isAsync = isAsync;
-        d->isExtern = isExtern;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
+        if (isAsync) d->flags |= FL_ASYNC; else d->flags &= ~FL_ASYNC;
+        if (isExtern) d->flags |= FL_EXTERN; else d->flags &= ~FL_EXTERN;
         d->attrs = self.declAttrs;
         self.declAttrs = null;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
@@ -831,7 +831,7 @@ pub extend Parser
         while (pi < d->params->len)
         {
             Param* p = (Param*)d->params->data[pi];
-            if (p->isSelf)
+            if ((p->flags & FL_SELF) != 0)
             {
                 self.fnHasSelf = true;
                 break;
@@ -944,7 +944,7 @@ pub extend Parser
             p->loc = pl;
             if (self.cur.kind == TokenKind::KwSelf)
             {
-                p->isSelf = true;
+                p->flags |= FL_SELF;
                 p->name = self.cur.text;
                 Loc sl = self.here();
                 self.advance();
@@ -992,7 +992,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwStruct);
         Decl* d = newDecl(self.arena, DeclKind::DcStruct, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
         d->tparams = self.parseTypeParams();
         self.expect(TokenKind::LBrace);
@@ -1059,7 +1059,7 @@ pub extend Parser
                 }
                 Loc fl = self.here();
                 FieldDecl* f = newFieldDecl(self.arena);
-                f->isPub = fPub;
+                if (fPub) f->flags |= FL_PUB; else f->flags &= ~FL_PUB;
                 f->name = self.expectName().text;
                 self.expect(TokenKind::Colon);
                 f->type = self.parseType();
@@ -1096,7 +1096,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwVariant);
         Decl* d = newDecl(self.arena, DeclKind::DcVariant, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
         d->tparams = self.parseTypeParams();
         self.expect(TokenKind::LBrace);
@@ -1170,7 +1170,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwTrait);
         Decl* d = newDecl(self.arena, DeclKind::DcTrait, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
         self.rejectGenerics();
         self.expect(TokenKind::LBrace);
@@ -1242,7 +1242,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwExtend);
         Decl* d = newDecl(self.arena, DeclKind::DcExtend, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         d->target = self.parseType();
         if (self.cur.kind == TokenKind::Colon)
         {
@@ -1319,7 +1319,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwConst);
         Decl* d = newDecl(self.arena, DeclKind::DcConst, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
         Token colon = self.expect(TokenKind::Colon);
         if (colon.kind != TokenKind::Colon)
@@ -1340,7 +1340,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwType);
         Decl* d = newDecl(self.arena, DeclKind::DcTypeAlias, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         { Token n = self.expectName(); d->name = n.text; d->nameLoc = Loc { .line = n.line, .col = n.col }; }
         self.expect(TokenKind::Equal);
         d->target = self.parseType();
@@ -1352,7 +1352,7 @@ pub extend Parser
     {
         self.expect(TokenKind::KwUse);
         Decl* d = newDecl(self.arena, DeclKind::DcUse, loc);
-        d->isPub = isPub;
+        if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         d->specs = newList(self.arena);
         UseSpec* spec = self.parseUseSpec();
         listPush(d->specs, (rawptr)spec);
@@ -2121,7 +2121,7 @@ pub extend Parser
                 if (self.cur.kind == TokenKind::Ellipsis)
                 {
                     self.advance();
-                    it->spread = true;
+                    it->flags |= FL_SPREAD;
                     it->value = self.parseExpr();
                 }
                 else
@@ -2177,7 +2177,7 @@ pub extend Parser
             if (self.cur.kind == TokenKind::DotDot)
             {
                 self.advance();
-                f->spread = true;
+                f->flags |= FL_SPREAD;
                 f->value = self.parseExpr();
             }
             else if (self.cur.kind == TokenKind::Ident)
@@ -2404,7 +2404,7 @@ pub extend Parser
         }
         self.expect(TokenKind::Semicolon);
         Stmt* s = newStmt(self.arena, StmtKind::StVar, loc);
-        s->isLet = isLet;
+        if (isLet) s->flags |= FL_LET; else s->flags &= ~FL_LET;
         s->pat = pat;
         s->type = ty;
         s->expr = init;
@@ -2496,17 +2496,17 @@ pub extend Parser
             Prong* pr = self.parseProng();
             if (pr != null)
             {
-                if (pr->isElse && sawElse)
+                if ((pr->flags & FL_ELSE) != 0 && sawElse)
                 {
                     self.perrAt(pr->loc, "E0212", "duplicate `else` prong");
                     self.diags->help("keep a single `else => ...` prong, at the end");
                 }
-                else if (!pr->isElse && sawElse)
+                else if ((pr->flags & FL_ELSE) == 0 && sawElse)
                 {
                     self.perrAt(pr->loc, "E0211", "`else` must be the last prong");
                     self.diags->help("move the `else` prong to the end");
                 }
-                if (pr->isElse) sawElse = true;
+                if ((pr->flags & FL_ELSE) != 0) sawElse = true;
             }
             listPush(s->prongs, (rawptr)pr);
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
@@ -2539,7 +2539,7 @@ pub extend Parser
         if (self.cur.kind == TokenKind::KwElse)
         {
             self.advance();
-            pr->isElse = true;
+            pr->flags |= FL_ELSE;
             if (self.cur.kind == TokenKind::KwIf)
             {
                 self.perr("E0213", "`else` prongs cannot have a guard");
@@ -2849,7 +2849,7 @@ pub extend Parser
         {
             self.advance();
             Pattern* p = self.parsePatternPrimary();
-            p->neg = true;
+            p->flags |= FL_NEG;
             return p;
         }
 
@@ -2898,7 +2898,7 @@ pub extend Parser
                 {
                     self.advance();
                     Pattern* rest = self.parsePatternPrimary();
-                    rest->rest = true;
+                    rest->flags |= FL_REST;
                     listPush(p->items, (rawptr)rest);
                 }
                 else

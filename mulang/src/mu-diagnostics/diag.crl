@@ -1,6 +1,12 @@
 #[[no_drop_all]]
 
-import std::ios { print, println, _spaces };
+import std::ios { print, println };
+
+void pad(usize n)
+{
+    usize i = 0;
+    while (i < n) { print(" "); i++; }
+}
 import std::string { String };
 import std::vec { Vec };
 
@@ -55,7 +61,7 @@ void printLine(usize lineNo, str text)
         {   
             if (i > run) print("{}", text.slice(run, i));
             usize tab = 4 - (col % 4);
-            print("{}", _spaces((u64)tab));
+            pad(tab);
             col += tab;
             i += 1;
             run = i;
@@ -207,7 +213,7 @@ pub struct Diags
         DiagRec* r = self.lastRec();
         if (r != null) r->notes.push(msg);
         if (self.quiet) return;
-        print("{}= {}: {}\n", _spaces((u64)(self.gut + 1)), kind, msg);
+        pad(self.gut + 1); print("= {}: {}\n", kind, msg);
         self.printed = true;
     }
 
@@ -220,7 +226,7 @@ pub struct Diags
         if (self.quiet) return;
         usize w = width(line);
         str text = self.lineOf(line).trimEnd();
-        print("{}also at {}:{}:{}\n", _spaces((u64)(w + 1)), self.file, line, col);
+        pad(w + 1); print("also at {}:{}:{}\n", self.file, line, col);
         printLine(line, text);
         self.gut = w;
         self.caret(w, text, col, len, msg);
@@ -239,7 +245,7 @@ pub struct Diags
         if (self.printed) print("\n");
         usize w = width(line);
         print("{}[{}]: {}\n", kind, code, title);
-        print("{}at {}:{}:{}\n", _spaces((u64)(w + 1)), self.file, line, col);
+        pad(w + 1); print("at {}:{}:{}\n", self.file, line, col);
         str text = self.lineOf(line).trimEnd();
         printLine(line, text);
         self.gut = w;
@@ -252,8 +258,8 @@ pub struct Diags
     // utf-8 sequences count as one column; `tail` rides after the carets
     void caret(usize w, str text, usize col, usize len, str tail)
     {
-        print("{} | ", _spaces((u64)w));
-        print("{}^", _spaces((u64)dispCols(text, col > 0 ? col - 1 : 0)));
+        pad(w); print(" | ");
+        pad(dispCols(text, col > 0 ? col - 1 : 0)); print("^");
         // print("^");
         usize start = col > 0 ? col - 1 : 0;
         usize tw = dispCols(text, start + len) - dispCols(text, start);

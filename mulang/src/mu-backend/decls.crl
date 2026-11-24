@@ -6,13 +6,14 @@ import muvm::irBuilder { IrBuilder };
 import std::mman { alloc };
 
 use stmt;
+use mangle { Mangler };
 use backend::base { Backend, FuncSym, MemberSym, MemberJob };
 use backend::types;
 use ast::ast {
     Loc, Decl, DeclKind, Param, Type, FieldDecl, VariantCase,
     PtrList, newList, listPush,
     RtKind, RType
-};
+, FL_EXTERN, FL_SELF};
 
 pub extend Backend
 {
@@ -42,7 +43,7 @@ pub extend Backend
         {
             Param* p = (Param*)d->params->data[j];
             IrType* t = self.ctx->tyInt(32);
-            if (p->isSelf)
+            if ((p->flags & FL_SELF) != 0)
             {
                 // self type = owner type (address-valued when aggregate)
                 if (ownerRt != null)
@@ -85,8 +86,18 @@ pub extend Backend
         u32 np = 0;
         IrType* retT = null;
         self.shellTypes(d, null, &pt, &np, &retT);
-        bool isExtern = d->isExtern || d->body == null;
-        IrFunc* f = self.ctx->createFunc(d->name, retT, pt, np);
+        bool isExtern = (d->flags & FL_EXTERN) != 0 || d->body == null;
+        str fsym = d->name;
+        if (!isExtern)
+        {
+            PtrList* fps = null;
+            RType* frt = null;
+            self.sigRTypes(null, d, null, &fps, &frt);
+            Mangler mg;
+            mg.arena = self.arena;
+            fsym = mg.fnSym(self.canonPath(d), fps, frt);
+        }
+        IrFunc* f = self.ctx->createFunc(fsym, retT, pt, np);
         if (f == null)
         {
             self.error(d->loc, "E0501", "backend: could not create function");
@@ -197,12 +208,86 @@ pub extend Backend
         return str { .ptr = (const u8*)buf, .len = o };
     }
 
+    // signature RTypes for mangling: owner tparams bound to ownerRt args,
+    // `self` param excluded (encoded via the M self-type operand instead)
+    void sigRTypes(Decl* owner, Decl* m, RType* ownerRt, PtrList** psOut, RType** retOut)
+    {
+        usize sv = self.pushRtSubst(owner, ownerRt != null ? ownerRt->args : null);
+        PtrList* ps = newList(self.arena);
+        if (m->params != null)
+        {
+            usize i = 0;
+            while (i < m->params->len)
+            {
+                Param* p = (Param*)m->params->data[i];
+                if (p != null && (p->flags & FL_SELF) == 0 && p->type != null)
+                    listPush(ps, (rawptr)self.resolveTypeDeep(p->type, 0));
+                i++;
+            }
+        }
+        RType* rt = null;
+        if (m->ret != null) rt = self.resolveTypeDeep(m->ret, 0);
+        *psOut = ps;
+        *retOut = rt;
+        self.substPopTo(sv);
+    }
+
+    // canonical path for mangling: modPath::name (modPath "" -> bare name)
+    str canonPath(Decl* d)
+    {
+        if (d == null) return str::empty();
+        if (d->modPath.len == 0) return d->name;
+        usize l = d->modPath.len + 2 + d->name.len;
+        u8* b = alloc<u8>(l + 1);
+        usize o = 0;
+        for (usize i = 0; i < d->modPath.len; i++) b[o++] = d->modPath.ptr[i];
+        b[o++] = ':'; b[o++] = ':';
+        for (usize i = 0; i < d->name.len; i++) b[o++] = d->name.ptr[i];
+        return str { .ptr = (const u8*)b, .len = o };
+    }
+
     // get-or-create the IrFunc shell for `owner.method` at `ownerRt` args;
     // bodies are lowered later via the pendingMembers worklist
     IrFunc* memberShellFor(Decl* owner, RType* ownerRt, Decl* m)
     {
         if (owner == null || m == null) return null;
-        str sym = self.memberSymbol(owner, ownerRt, m->name);
+        PtrList* mps = null;
+        RType* mrt = null;
+        self.sigRTypes(owner, m, ownerRt, &mps, &mrt);
+        // backfill canonical path on the owner RType (sema-created types
+        // carry bare names only)
+        if (ownerRt != null && ownerRt->kind == RtKind::RtNamed && ownerRt->canon.len == 0)
+        {
+            Decl* od = self.findDecl(ownerRt->name);
+            if (od != null && od->modPath.len > 0)
+            {
+                usize cl = od->modPath.len + 2 + od->name.len;
+                u8* cb = alloc<u8>(cl + 1);
+                usize co = 0;
+                for (usize ci = 0; ci < od->modPath.len; ci++) cb[co++] = od->modPath.ptr[ci];
+                cb[co++] = ':'; cb[co++] = ':';
+                for (usize ci = 0; ci < od->name.len; ci++) cb[co++] = od->name.ptr[ci];
+                ownerRt->canon = str { .ptr = (const u8*)cb, .len = co };
+            }
+        }
+        Mangler mg;
+        mg.arena = self.arena;
+        str op = self.canonPath(owner);
+        // assoc fns (no self param) omit the M self-type operand
+        bool hasSelf = false;
+        if (m->params != null)
+        {
+            usize pi = 0;
+            while (pi < m->params->len)
+            {
+                Param* pp = (Param*)m->params->data[pi];
+                if (pp != null && (pp->flags & FL_SELF) != 0) { hasSelf = true; break; }
+                pi++;
+            }
+        }
+        str sym = hasSelf
+            ? mg.methodSym(op, m->name, ownerRt, mps, mrt)
+            : mg.assocSym(op, m->name, ownerRt, mps, mrt);
         // cache hit?
         if (self.memberSyms != null)
         {
@@ -322,7 +407,9 @@ pub extend Backend
                 RType* savedRet = self.fnRetRt;
                 self.fnRetRt = self.annRt(job->decl->ret);
                 self.beginMemberFunc(job->func, job->decl, job->ownerDecl, job->ownerRt);
+                self.memberSelfRt = job->ownerRt;
                 self.lowerStmt(job->decl->body);
+                self.memberSelfRt = null;
                 self.finishFunc(job->decl);
                 self.fnRetRt = savedRet;
                 self.typeHint = savedHint;

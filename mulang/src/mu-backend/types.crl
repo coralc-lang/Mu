@@ -338,13 +338,6 @@ pub extend Backend
                 RType* st = self.substLookup(n);
                 if (st != null) return st;
                 if (n.equals("void")) return mkType(self.arena, RtKind::RtVoid, 0, n, null, null);
-                if (n.equals("Array"))
-                {
-                    RType* e = null;
-                    if (t->args != null && t->args->len > 0)
-                        e = self.resolveTypeDeep((Type*)t->args->data[0], depth + 1);
-                    return mkType(self.arena, RtKind::RtArray, 0, str::empty(), e, null);
-                }
                 Decl* al = self.findDecl(n);
                 if (al != null && al->kind == DeclKind::DcTypeAlias && al->target != null)
                     return self.resolveTypeDeep(al->target, depth + 1);
@@ -359,7 +352,19 @@ pub extend Backend
                         i++;
                     }
                 }
-                return mkType(self.arena, RtKind::RtNamed, 0, n, null, args);
+                RType* nt = mkType(self.arena, RtKind::RtNamed, 0, n, null, args);
+                Decl* fd = self.findDecl(n);
+                if (fd != null && fd->modPath.len > 0)
+                {
+                    usize cl = fd->modPath.len + 2 + fd->name.len;
+                    u8* cb = alloc<u8>(cl + 1);
+                    usize co = 0;
+                    for (usize ci = 0; ci < fd->modPath.len; ci++) cb[co++] = fd->modPath.ptr[ci];
+                    cb[co++] = ':'; cb[co++] = ':';
+                    for (usize ci = 0; ci < fd->name.len; ci++) cb[co++] = fd->name.ptr[ci];
+                    nt->canon = str { .ptr = (const u8*)cb, .len = co };
+                }
+                return nt;
             },
             TypeKind::Array => {
                 return mkType(self.arena, RtKind::RtArray, self.arrayLenOf(t), str::empty(),

@@ -1,0 +1,223 @@
+// Symbol mangling per mulang/mangle.md — the same scheme coral uses so Mu
+// and Coral declarations interoperate at link time.
+//
+//   symbol := "_C" scope kind-suffix
+//   scope  := "N" root segment* "E"
+//   root   := "f" | "l" ident | "r" ident        (ident = len+bytes)
+//   segment:= ident [ "I" type* "E" ]            (generic args on segment)
+//   ident  := <decimal len><bytes>
+//   fn     := [ "M" selftype ] "F" param* "_" ret
+//   global := "G"
+//
+// Type letters: i8 a i16 s i32 i i64 x isize y
+//               u8 h u16 t u32 j u64 m usize z
+//               f32 f f64 d bool b void v str S rawptr r char c
+//   P<T> pointer   K<T> const   A<n>_<T> array   Y<params>_<ret>E fnptr
+//   N...E user type (struct/enum/variant), I<args>E generic args on segment
+//
+// Roots: first path segment "mu" -> lib root l2mu; anything else -> 'f'
+// (file root). `extern`/`#[[no_mangle]]` symbols are never mangled.
+
+import std::mman { alloc };
+use ast::ast {
+    PtrList, RType, RtKind
+};
+
+pub struct Mangler
+{
+    Arena* arena;
+
+    pub void ident(u8* buf, usize* op, str s)
+    {
+        usize v = s.len;
+        u8[24] tmp;
+        usize nd = 0;
+        if (v == 0) buf[(*op)++] = '0';
+        while (v > 0) { tmp[nd++] = (u8)('0' + v % 10); v = v / 10; }
+        while (nd > 0) buf[(*op)++] = tmp[--nd];
+        for (usize i = 0; i < s.len; i++) buf[(*op)++] = s.ptr[i];
+    }
+
+    pub void ty(u8* buf, usize* op, RType* t)
+    {
+        if (t == null) { buf[(*op)++] = 'v'; return; }
+        switch (t->kind)
+        {
+            RtKind::RtVoid => { buf[(*op)++] = 'v'; },
+            RtKind::RtBool => { buf[(*op)++] = 'b'; },
+            RtKind::RtStr => { buf[(*op)++] = 'S'; },
+            RtKind::RtChar => { buf[(*op)++] = 'c'; },
+            RtKind::RtInt | RtKind::RtUInt => {
+                bool uns = t->kind == RtKind::RtUInt;
+                if (t->name.equals("usize")) { buf[(*op)++] = 'z'; return; }
+                if (t->name.equals("isize")) { buf[(*op)++] = 'y'; return; }
+                if (t->width == 8) buf[(*op)++] = uns ? 'h' : 'a';
+                else if (t->width == 16) buf[(*op)++] = uns ? 't' : 's';
+                else if (t->width == 32) buf[(*op)++] = uns ? 'j' : 'i';
+                else buf[(*op)++] = uns ? 'm' : 'x';
+            },
+            RtKind::RtFloat => {
+                buf[(*op)++] = (t->width == 32) ? 'f' : 'd';
+            },
+            RtKind::RtNamed => {
+                if (t->name.equals("rawptr") || t->name.equals("ptr"))
+                {
+                    buf[(*op)++] = 'r';
+                    return;
+                }
+                if (t->name.equals("const") && t->args != null && t->args->len > 0)
+                {
+                    buf[(*op)++] = 'K';
+                    self.ty(buf, op, (RType*)t->args->data[0]);
+                    return;
+                }
+                str tn = t->canon.len > 0 ? t->canon : t->name;
+                buf[(*op)++] = 'N';
+                self.path(buf, op, tn, t->args);
+                buf[(*op)++] = 'E';
+            },
+            RtKind::RtTuple => {
+                buf[(*op)++] = 'Y';
+                if (t->args != null)
+                    for (usize i = 0; i < t->args->len; i++)
+                        self.ty(buf, op, (RType*)t->args->data[i]);
+                buf[(*op)++] = 'E';
+            },
+            RtKind::RtSlice | RtKind::RtArray => {
+                buf[(*op)++] = 'Y';
+                buf[(*op)++] = 'P'; self.ty(buf, op, t->elem);
+                buf[(*op)++] = 'z';
+                buf[(*op)++] = 'E';
+            },
+            RtKind::RtRange | RtKind::RtDyn | RtKind::RtUnknown => { buf[(*op)++] = 'x'; },
+        }
+    }
+
+    // emit scope body: root letter + segments (no surrounding N/E)
+    pub void path(u8* buf, usize* op, str p, PtrList* args)
+    {
+        usize n = 1;
+        for (usize k = 0; k + 1 < p.len; k++)
+            if (p.ptr[k] == ':' && p.ptr[k + 1] == ':') n++;
+        usize e0 = p.len;
+        for (usize k = 0; k + 1 < p.len; k++)
+        {
+            if (p.ptr[k] == ':' && p.ptr[k + 1] == ':') { e0 = k; break; }
+        }
+        str first = str::fromParts(p.ptr, e0);
+        usize segStart;
+        usize idx;
+        usize lastIdx = n - 1;
+        if (first.equals("mu") && n > 1)
+        {
+            buf[(*op)++] = 'l';
+            self.ident(buf, op, first);
+            segStart = e0 + 2;
+            idx = 1;
+        }
+        else
+        {
+            buf[(*op)++] = 'f';
+            segStart = 0;
+            idx = 0;
+        }
+        while (idx < n)
+        {
+            usize end = p.len;
+            for (usize k = segStart; k + 1 < p.len; k++)
+            {
+                if (p.ptr[k] == ':' && p.ptr[k + 1] == ':') { end = k; break; }
+            }
+            str part = str::fromParts(p.ptr + segStart, end - segStart);
+            self.ident(buf, op, part);
+            if (args != null && args->len > 0 && idx == lastIdx)
+            {
+                buf[(*op)++] = 'I';
+                for (usize a = 0; a < args->len; a++)
+                    self.ty(buf, op, (RType*)args->data[a]);
+                buf[(*op)++] = 'E';
+            }
+            idx++;
+            if (end >= p.len) break;
+            segStart = end + 2;
+        }
+    }
+
+    pub void scope(u8* buf, usize* op, str path, PtrList* args)
+    {
+        buf[(*op)++] = 'N';
+        self.path(buf, op, path, args);
+        buf[(*op)++] = 'E';
+    }
+
+    void fnTail(u8* buf, usize* op, PtrList* params, RType* ret)
+    {
+        buf[(*op)++] = 'F';
+        if (params != null)
+            for (usize i = 0; i < params->len; i++)
+                self.ty(buf, op, (RType*)params->data[i]);
+        buf[(*op)++] = '_';
+        self.ty(buf, op, ret);
+    }
+
+    // _C N<owner-path+IargsE> <method> E <tail>
+    void memberScope(u8* buf, usize* op, str ownerPath, str method, PtrList* args)
+    {
+        buf[(*op)++] = 'N';
+        self.path(buf, op, ownerPath, args);
+        self.ident(buf, op, method);
+        buf[(*op)++] = 'E';
+    }
+
+    // ---- public API ----
+
+    // free/assoc function: _C N<path>E F params _ ret
+    pub str fnSym(str path, PtrList* params, RType* ret)
+    {
+        usize cap = 8 + path.len * 2 + (params != null ? params->len * 4 : 0) + 16;
+        u8* buf = alloc<u8>(cap + 1);
+        usize op = 0;
+        buf[op++] = '_'; buf[op++] = 'C';
+        self.scope(buf, &op, path, null);
+        self.fnTail(buf, &op, params, ret);
+        return str { .ptr = (const u8*)buf, .len = op };
+    }
+
+    // method: _C N<owner>::<method> E M selftype F params _ ret
+    pub str methodSym(str ownerPath, str method, RType* ownerRt, PtrList* params, RType* ret)
+    {
+        usize cap = 8 + (ownerPath.len + method.len) * 2 + (params != null ? params->len * 4 : 0) + 24;
+        u8* buf = alloc<u8>(cap + 1);
+        usize op = 0;
+        buf[op++] = '_'; buf[op++] = 'C';
+        self.memberScope(buf, &op, ownerPath, method, ownerRt != null ? ownerRt->args : null);
+        buf[op++] = 'M';
+        self.ty(buf, &op, ownerRt);
+        self.fnTail(buf, &op, params, ret);
+        return str { .ptr = (const u8*)buf, .len = op };
+    }
+
+    // assoc fn (no self): _C N<owner>::<method> E F params _ ret
+    pub str assocSym(str ownerPath, str method, RType* ownerRt, PtrList* params, RType* ret)
+    {
+        usize cap = 8 + (ownerPath.len + method.len) * 2 + (params != null ? params->len * 4 : 0) + 16;
+        u8* buf = alloc<u8>(cap + 1);
+        usize op = 0;
+        buf[op++] = '_'; buf[op++] = 'C';
+        self.memberScope(buf, &op, ownerPath, method, ownerRt != null ? ownerRt->args : null);
+        self.fnTail(buf, &op, params, ret);
+        return str { .ptr = (const u8*)buf, .len = op };
+    }
+
+    // global: _C N<path>E G
+    pub str globalSym(str path)
+    {
+        usize cap = 8 + path.len * 2 + 4;
+        u8* buf = alloc<u8>(cap + 1);
+        usize op = 0;
+        buf[op++] = '_'; buf[op++] = 'C';
+        self.scope(buf, &op, path, null);
+        buf[op++] = 'G';
+        return str { .ptr = (const u8*)buf, .len = op };
+    }
+}

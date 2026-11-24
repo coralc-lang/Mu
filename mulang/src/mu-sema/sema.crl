@@ -3,6 +3,17 @@
 
 use core::arena { Arena };
 use std::mman { alloc, dealloc };
+// flag-bit constants for packed bool fields
+const u32 SM_MOVED = 1;
+const u32 SM_HAS_DROP = 2;
+const u32 SM_CALL_INIT = 4;
+const u32 SM_ESC = 8;
+const u32 SM_HAS_POS = 16;
+const u32 SM_UNKNOWN_METH = 32;
+const u32 SM_IS_PARAM = 64;
+const u32 SM_UNION_ESC = 128;
+const u32 SM_RETAINED = 256;
+
 use ast::ast {
     Loc, Op, Expr, ExprKind, newExpr, MemClass,
     Type, TypeKind,
@@ -11,7 +22,7 @@ use ast::ast {
     FieldInit, ArrayItem, UseSpec,
     PtrList, newList, listPush,
     RtKind, RType, mkType
-};
+, RT_LIT_INT, RT_LIT_FLOAT, RT_LIT_NEG, FL_SPREAD, FL_REST, FL_LET, FL_ELSE, FL_EXTERN, FL_SELF};
 use diag::diag { Diags };
 use common::token { matchWord, BuiltinKind, parseLiteralU64, parseLiteralF64, suffixLen };
 
@@ -47,8 +58,8 @@ struct Local
 {
     str name;
     RType* type;
-    bool isLet;
     Local* next;
+    u32 flags;   // FL_LET
 }
 
 struct Scope
@@ -70,7 +81,8 @@ void addLocal(Arena* a, Scope* s, str name, RType* type, bool isLet)
     Local* l = (Local*)a->alloc(@sizeof(Local), 8);
     l->name = name;
     l->type = type;
-    l->isLet = isLet;
+    l->flags = 0;
+    if (isLet) l->flags |= FL_LET; else l->flags &= ~FL_LET;
     l->next = s->head;
     s->head = l;
 }
@@ -108,22 +120,15 @@ struct Own
     RType* type;
     Loc loc;
     MemClass cls;
-    bool moved;
-    bool hasDrop;
-    bool callInit;
+    u32 flags;   // SM_MOVED | SM_HAS_DROP | SM_CALL_INIT
 }
 
 // per-name analysis facts within one function
 struct MemVar
 {
     str name;
-    bool esc;
-    bool hasPos;
     usize firstPos;
-    bool unknownMeth;
-    bool isParam;
-    bool unionEsc;
-    bool retained;
+    u32 flags;   // SM_ESC | SM_HAS_POS | SM_UNKNOWN_METH | SM_IS_PARAM | SM_UNION_ESC | SM_RETAINED
     Own* own;
     MemVar* next;
 }
@@ -652,13 +657,13 @@ pub struct Checker
         u64 max = 0;
         if (want->kind == RtKind::RtUInt)
         {
-            if (lit->litNeg) return false;
+            if ((lit->flags & RT_LIT_NEG) != 0) return false;
             max = want->width >= 64 ? 0xFFFFFFFFFFFFFFFFu : (((u64)1 << want->width) - 1u);
             return lit->litVal <= max;
         }
         if (want->kind != RtKind::RtInt) return false;
         max = want->width >= 64 ? 0x7FFFFFFFFFFFFFFFu : (((u64)1 << (want->width - 1)) - 1u);
-        if (lit->litNeg) return lit->litVal <= max + 1;
+        if ((lit->flags & RT_LIT_NEG) != 0) return lit->litVal <= max + 1;
         return lit->litVal <= max;
     }
 
@@ -670,8 +675,8 @@ pub struct Checker
         // RtUnknown is the not-yet-inferred marker — compatible with anything
         if (got->kind == RtKind::RtUnknown || want->kind == RtKind::RtUnknown) return true;
         if (self.rtEq(got, want)) return true;
-        if (got->isLitInt && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
-        if (got->isLitFloat && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
+        if ((got->flags & RT_LIT_INT) != 0 && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
+        if ((got->flags & RT_LIT_FLOAT) != 0 && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
         return false;
     }
 
@@ -689,8 +694,8 @@ pub struct Checker
         // sites the subst has already resolved params to concrete types
         if (self.rtIsTparam(got) || self.rtIsTparam(want)) return true;
         if (self.rtEq(got, want)) return true;
-        if (got->isLitInt && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
-        if (got->isLitFloat && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
+        if ((got->flags & RT_LIT_INT) != 0 && (want->kind == RtKind::RtInt || want->kind == RtKind::RtUInt)) return self.intLitFits(got, want);
+        if ((got->flags & RT_LIT_FLOAT) != 0 && want->kind == RtKind::RtFloat) return self.floatFits(got, want);
         if (self.canWiden(got, want)) return true;
         if (want->kind == RtKind::RtArray && got->kind == RtKind::RtArray && got->elem != null && want->elem != null && self.elemCompat(got->elem, want->elem)) return true;
         if (want->kind == RtKind::RtArray && got->kind == RtKind::RtSlice && got->elem != null && want->elem != null && self.elemCompat(got->elem, want->elem)) return true;
@@ -731,7 +736,7 @@ pub struct Checker
             }
             switch (d->kind)
             {
-                DeclKind::DcFn => { if (!d->isExtern) self.addGlobal(SymKind::SkFn, d->name, d); },
+                DeclKind::DcFn => { if ((d->flags & FL_EXTERN) == 0) self.addGlobal(SymKind::SkFn, d->name, d); },
                 DeclKind::DcStruct => { self.addGlobal(SymKind::SkStruct, d->name, d); },
                 DeclKind::DcVariant => { self.addGlobal(SymKind::SkVariant, d->name, d); },
                 DeclKind::DcTrait => { self.addGlobal(SymKind::SkTrait, d->name, d); },
@@ -740,7 +745,7 @@ pub struct Checker
                 DeclKind::DcUse => {},
                 DeclKind::DcExtend => {}
             }
-            if (d->isExtern)
+            if ((d->flags & FL_EXTERN) != 0)
             {
                 self.addGlobal(SymKind::SkExtern, d->name, d);
             }
@@ -1111,7 +1116,7 @@ pub struct Checker
             {
                 Param* p = (Param*)d->params->data[i];
                 RType* pt = self.resolveType(p->type);
-                if (p->isSelf)
+                if ((p->flags & FL_SELF) != 0)
                 {
                     if (owner != null)
                     {
@@ -1225,7 +1230,7 @@ pub struct Checker
                     Prong* p = (Prong*)s->prongs->data[i];
                     Scope* saved = self.scope;
                     self.scope = pushScope(self.arena, saved);
-                    if (!p->isElse && p->pat != null) self.checkPattern(p->pat, scrut, false);
+                    if ((p->flags & FL_ELSE) == 0 && p->pat != null) self.checkPattern(p->pat, scrut, false);
                     if (p->guard != null)
                     {
                         RType* g = self.expr(p->guard);
@@ -1277,14 +1282,14 @@ pub struct Checker
         if (ann != null && initT != null && !self.assignable(initT, ann))
         {
             self.error(s->pat != null ? s->pat->loc : s->loc, "E0310", "initializer type mismatch");
-            if (initT->isLitInt)
+            if ((initT->flags & RT_LIT_INT) != 0)
             {
                 self.diags->why("the literal value does not fit the declared type");
                 self.diags->help("narrow it with an explicit suffix, or widen the declared type");
             }
         }
         RType* bindT = ann != null ? ann : (initT != null ? initT : self.unknown());
-        if (s->pat != null) self.checkPattern(s->pat, bindT, s->isLet);
+        if (s->pat != null) self.checkPattern(s->pat, bindT, (s->flags & FL_LET) != 0);
         self.stmt(s->a);
         self.stmt(s->b);
     }
@@ -1458,7 +1463,7 @@ pub struct Checker
             ExprKind::Int => {
                 if (e->lit != BuiltinKind::None) { self.checkSuffixedFit(e); return self.builtinRType(e->lit); }
                 RType* t = mkType(self.arena, RtKind::RtInt, 32, "i32", null, null);
-                t->isLitInt = true;
+                t->flags |= RT_LIT_INT;
                 if (!parseLiteralU64(e->text, &t->litVal)) t->litVal = 0xFFFFFFFFFFFFFFFFu;
                 return t;
             },
@@ -1466,7 +1471,7 @@ pub struct Checker
             ExprKind::Float => {
                 if (e->lit != BuiltinKind::None) { self.checkSuffixedFit(e); return self.builtinRType(e->lit); }
                 RType* t = mkType(self.arena, RtKind::RtFloat, 32, "f32", null, null);
-                t->isLitFloat = true;
+                t->flags |= RT_LIT_FLOAT;
                 bool ok = parseLiteralF64(e->text, &t->litFloatVal);
                 if (!ok) t->litFloatVal = 1e400; // fails every width
                 return t;
@@ -1503,7 +1508,7 @@ pub struct Checker
                 {
                     if (!self.rtIsNum(t) && t->kind != RtKind::RtUnknown) self.error(e->loc, "E0360", "cannot negate non-numeric");
                     // keep the literal fit check aware that this is negated (toggle for double negation)
-                    if (t->isLitInt) t->litNeg = !t->litNeg;
+                    if ((t->flags & RT_LIT_INT) != 0) t->flags = t->flags ^ RT_LIT_NEG;
                     return t;
                 }
                 if (e->op == Op::Not)
@@ -1645,10 +1650,10 @@ pub struct Checker
                 {
                     ArrayItem* it = (ArrayItem*)e->list->data[i];
                     RType* t = self.expr(it->value);
-                    // `...rest` contributes the element type, not the container
-                    if (it->spread && t != null && (t->kind == RtKind::RtArray || t->kind == RtKind::RtSlice) && t->elem != null)
+                    // `(...flags & FL_REST) != 0` contributes the element type, not the container
+                    if ((it->flags & FL_SPREAD) != 0 && t != null && (t->kind == RtKind::RtArray || t->kind == RtKind::RtSlice) && t->elem != null)
                         t = t->elem;
-                    if (t != null && t->isLitInt && t->litVal > maxLit) maxLit = t->litVal;
+                    if (t != null && (t->flags & RT_LIT_INT) != 0 && t->litVal > maxLit) maxLit = t->litVal;
                     if (elem == null) elem = t;
                     else if (!self.assignable(t, elem))
                     {
@@ -1660,7 +1665,7 @@ pub struct Checker
                 }
                 // fold the largest literal element into the element type so
                 // array literals keep the polymorphic-literal fit guarantee
-                if (elem != null && elem->isLitInt && maxLit > elem->litVal) elem->litVal = maxLit;
+                if (elem != null && (elem->flags & RT_LIT_INT) != 0 && maxLit > elem->litVal) elem->litVal = maxLit;
                 return mkType(self.arena, RtKind::RtArray, 0, str::empty(), elem, null);
             },
             ExprKind::If => {
@@ -1694,10 +1699,10 @@ pub struct Checker
             return b;
         }
         // mixed int/float or int/uint: error unless one is an unsuffixed literal
-        if (a->isLitInt && self.rtIsNum(b)) return b;
-        if (b->isLitInt && self.rtIsNum(a)) return a;
-        if (a->isLitFloat && b->kind == RtKind::RtFloat) return b;
-        if (b->isLitFloat && a->kind == RtKind::RtFloat) return a;
+        if ((a->flags & RT_LIT_INT) != 0 && self.rtIsNum(b)) return b;
+        if ((b->flags & RT_LIT_INT) != 0 && self.rtIsNum(a)) return a;
+        if ((a->flags & RT_LIT_FLOAT) != 0 && b->kind == RtKind::RtFloat) return b;
+        if ((b->flags & RT_LIT_FLOAT) != 0 && a->kind == RtKind::RtFloat) return a;
         return self.unknown();
     }
 
@@ -1723,7 +1728,7 @@ pub struct Checker
                     self.diags->why("only integer and floating-point values support `+ - * / %`");
                     self.diags->help("check the operand types — strings and bools don't add");
                 }
-                bool anyLit = a->isLitInt || b->isLitInt || a->isLitFloat || b->isLitFloat;
+                bool anyLit = (a->flags & RT_LIT_INT) != 0 || (b->flags & RT_LIT_INT) != 0 || (a->flags & RT_LIT_FLOAT) != 0 || (b->flags & RT_LIT_FLOAT) != 0;
                 if (a->kind != RtKind::RtUnknown && b->kind != RtKind::RtUnknown && !anyLit)
                 {
                     if (a->kind != b->kind)
@@ -1747,8 +1752,8 @@ pub struct Checker
                 {
                     // literals bridge any numeric type on either side (they carry no fixed type),
                     // everything else needs matching types or a common numeric family
-                    bool litBridge = (a->isLitInt || a->isLitFloat) && (self.rtIsNum(b))
-                        || (b->isLitInt || b->isLitFloat) && (self.rtIsNum(a));
+                    bool litBridge = ((a->flags & RT_LIT_INT) != 0 || (a->flags & RT_LIT_FLOAT) != 0) && (self.rtIsNum(b))
+                        || ((b->flags & RT_LIT_INT) != 0 || (b->flags & RT_LIT_FLOAT) != 0) && (self.rtIsNum(a));
                     bool compat = self.rtEq(a, b)
                         || (self.rtIsNum(a) && self.rtIsNum(b) && self.numFamily(a, b))
                         || (a->kind == RtKind::RtStr && b->kind == RtKind::RtStr)
@@ -1776,7 +1781,7 @@ pub struct Checker
                 }
                 else if (a->kind != RtKind::RtUnknown && b->kind != RtKind::RtUnknown && aNum && bNum
                          && !self.numFamily(a, b)
-                         && !a->isLitInt && !b->isLitInt && !a->isLitFloat && !b->isLitFloat)
+                         && (a->flags & RT_LIT_INT) == 0 && (b->flags & RT_LIT_INT) == 0 && (a->flags & RT_LIT_FLOAT) == 0 && (b->flags & RT_LIT_FLOAT) == 0)
                 {
                     self.error(e->loc, "E0371", "mismatched numeric operand types");
                     self.diags->why("signed, unsigned, and floating-point operands don't mix");
@@ -1811,7 +1816,7 @@ pub struct Checker
         if (e->a->kind == ExprKind::Name)
         {
             Local* l = findLocal(self.scope, e->a->name);
-            if (l != null && l->isLet)
+            if (l != null && (l->flags & FL_LET) != 0)
             {
                 self.error(e->a->loc, "E0380", "cannot assign to an immutable binding");
                 self.diags->why("`let` binds its value once — reassigning it is a compile error");
@@ -1827,7 +1832,7 @@ pub struct Checker
             if (root != null && root->kind == ExprKind::Name)
             {
                 Local* l = findLocal(self.scope, root->name);
-                if (l != null && l->isLet)
+                if (l != null && (l->flags & FL_LET) != 0)
                 {
                     self.error(e->a->loc, "E0380", "cannot assign to a field of an immutable binding");
                     self.diags->why("`let` binds its value once — its fields are immutable too");
@@ -2079,7 +2084,7 @@ pub struct Checker
             if (d->params != null && i < d->params->len)
             {
                 Param* p = (Param*)d->params->data[i];
-                if (p->isSelf) continue;
+                if ((p->flags & FL_SELF) != 0) continue;
                 RType* want = self.resolveType(p->type);
                 if (!self.assignable(arg, want))
                 {
@@ -2092,7 +2097,7 @@ pub struct Checker
         {
             usize expect = d->params->len;
             usize hasSelf = 0;
-            if (expect > 0 && ((Param*)d->params->data[0])->isSelf) hasSelf = 1;
+            if (expect > 0 && (((Param*)d->params->data[0])->flags & FL_SELF) != 0) hasSelf = 1;
             if (e->list->len + hasSelf != expect)
             {
                 self.error(e->loc, "E0392", "wrong number of arguments");
@@ -2185,7 +2190,7 @@ pub struct Checker
         if (m->params != null && m->params->len > 0)
         {
             Param* p = (Param*)m->params->data[0];
-            return p->isSelf;
+            return (p->flags & FL_SELF) != 0;
         }
         return false;
     }
@@ -2323,7 +2328,7 @@ pub struct Checker
         {
             FieldInit* f = (FieldInit*)e->list->data[i];
             RType* v = self.expr(f->value);
-            if (f->spread)
+            if ((f->flags & FL_SPREAD) != 0)
             {
                 if (!self.assignable(v, mkType(self.arena, RtKind::RtNamed, 0, d->name, null, null)))
                 {
@@ -2483,7 +2488,7 @@ pub struct Checker
             while (i < s->decl->params->len)
             {
                 Param* p = (Param*)s->decl->params->data[i];
-                self.memVar(p->name)->isParam = true;
+                self.memVar(p->name)->flags |= SM_IS_PARAM;
                 i++;
             }
         }
@@ -2496,7 +2501,7 @@ pub struct Checker
             Param* p = (Param*)s->decl->params->data[k];
             MemVar* v = self.memFindVar(p->name);
             bool e = false;
-            if (v != null && v->esc) e = true;
+            if (v != null && (v->flags & SM_ESC) != 0) e = true;
             if (e != s->esc[k])
             {
                 s->esc[k] = e;
@@ -2544,14 +2549,15 @@ pub struct Checker
         MemVar* v = self.memFindVar(name);
         if (v != null) return v;
         v = (MemVar*)self.arena->alloc(@sizeof(MemVar), 8);
+        v->flags = 0;
         v->name = name;
-        v->esc = false;
-        v->hasPos = false;
+        v->flags &= ~SM_ESC;
+        v->flags &= ~SM_HAS_POS;
         v->firstPos = 0;
-        v->unknownMeth = false;
-        v->isParam = false;
-        v->unionEsc = false;
-        v->retained = false;
+        v->flags &= ~SM_UNKNOWN_METH;
+        v->flags &= ~SM_IS_PARAM;
+        v->flags &= ~SM_UNION_ESC;
+        v->flags &= ~SM_RETAINED;
         v->own = null;
         v->next = self.memVars;
         self.memVars = v;
@@ -2561,11 +2567,11 @@ pub struct Checker
     void memMarkEsc(str name)
     {
         MemVar* v = self.memVar(name);
-        if (!v->esc)
+        if ((v->flags & SM_ESC) == 0)
         {
-            v->esc = true;
+            v->flags |= SM_ESC;
             v->firstPos = self.memPos;
-            v->hasPos = true;
+            v->flags |= SM_HAS_POS;
             self.memChanged = true;
         }
     }
@@ -2574,15 +2580,15 @@ pub struct Checker
     {
         MemVar* va = self.memVar(a);
         MemVar* vb = self.memVar(b);
-        if (va->esc && !vb->esc)
+        if ((va->flags & SM_ESC) != 0 && (vb->flags & SM_ESC) == 0)
         {
             self.memMarkEsc(b);
-            vb->unionEsc = true;
+            vb->flags |= SM_UNION_ESC;
         }
-        if (vb->esc && !va->esc)
+        if ((vb->flags & SM_ESC) != 0 && (va->flags & SM_ESC) == 0)
         {
             self.memMarkEsc(a);
-            va->unionEsc = true;
+            va->flags |= SM_UNION_ESC;
         }
     }
 
@@ -2842,7 +2848,7 @@ pub struct Checker
             else
             {
                 MemVar* t = self.memVar(tn);
-                if (t->esc) self.memMarkEsc(e->b->name);
+                if ((t->flags & SM_ESC) != 0) self.memMarkEsc(e->b->name);
             }
         }
     }
@@ -2882,8 +2888,8 @@ pub struct Checker
                     if (root->len > 0)
                     {
                         MemVar* rv = self.memVar(root);
-                        rv->unknownMeth = true;
-                        if (inSink) rv->retained = true;
+                        rv->flags |= SM_UNKNOWN_METH;
+                        if (inSink) rv->flags |= SM_RETAINED;
                     }
                 }
                 self.memEscExpr(callee->a, selfEsc);
@@ -2915,7 +2921,7 @@ pub struct Checker
                 Sym* sym = self.findSymOrPath(callee->name);
                 if (sym != null && (sym->kind == SymKind::SkFn || sym->kind == SymKind::SkExtern))
                 {
-                    if (!sym->decl->isExtern)
+                    if ((sym->decl->flags & FL_EXTERN) == 0)
                     {
                         sum = self.memFindSum(sym->decl);
                         if (sum != null) argsAllEsc = false;
@@ -3054,13 +3060,14 @@ pub struct Checker
     Own* memNewOwn(str name, RType* type, Loc loc, bool callInit)
     {
         Own* o = (Own*)self.arena->alloc(@sizeof(Own), 8);
+        o->flags = 0;
         o->name = name;
         o->type = type;
         o->loc = loc;
         o->cls = MemClass::McAuto;
-        o->moved = false;
-        o->hasDrop = self.memHasDrop(type);
-        o->callInit = callInit;
+        o->flags &= ~SM_MOVED;
+        if (self.memHasDrop(type)) o->flags |= SM_HAS_DROP; else o->flags &= ~SM_HAS_DROP;
+        if (callInit) o->flags |= SM_CALL_INIT; else o->flags &= ~SM_CALL_INIT;
         listPush(self.memOwns, (rawptr)o);
         return o;
     }
@@ -3265,7 +3272,7 @@ pub struct Checker
             while (i < d->params->len)
             {
                 Param* p = (Param*)d->params->data[i];
-                self.memVar(p->name)->isParam = true;
+                self.memVar(p->name)->flags |= SM_IS_PARAM;
                 i++;
             }
         }
@@ -3289,9 +3296,9 @@ pub struct Checker
         {
             Own* o = (Own*)self.memOwns->data[i];
             MemVar* v = self.memFindVar(o->name);
-            if (v != null && (v->esc || v->retained)) o->cls = MemClass::McTransfer;
-            else if (v != null && v->unknownMeth) o->cls = MemClass::McHeap;
-            else if (o->callInit) o->cls = MemClass::McHeap;
+            if (v != null && ((v->flags & SM_ESC) != 0 || (v->flags & SM_RETAINED) != 0)) o->cls = MemClass::McTransfer;
+            else if (v != null && (v->flags & SM_UNKNOWN_METH) != 0) o->cls = MemClass::McHeap;
+            else if ((o->flags & SM_CALL_INIT) != 0) o->cls = MemClass::McHeap;
             else o->cls = MemClass::McStack;
             i++;
         }
@@ -3679,7 +3686,7 @@ pub struct Checker
             {
                 MemVar* bv = self.memFindVar(sl->backing);
                 bool backingLocal = false;
-                if (bv != null && !bv->isParam) backingLocal = true;
+                if (bv != null && (bv->flags & SM_IS_PARAM) == 0) backingLocal = true;
                 if (backingLocal && !self.memRootsHave(e, sl->backing))
                 {
                     self.error(sl->loc, "E0401", "slice outlives its backing storage");
@@ -3714,7 +3721,7 @@ pub struct Checker
                     }
                     if (!later)
                     {
-                        srcOwn->moved = true;
+                        srcOwn->flags |= SM_MOVED;
                         Own* tgtOwn = self.memFindOwn(u->other);
                         if (tgtOwn != null) tgtOwn->cls = srcOwn->cls;
                     }
@@ -3776,7 +3783,7 @@ pub struct Checker
             if (o->cls == MemClass::McTransfer)
             {
                 MemVar* v = self.memFindVar(o->name);
-                if (v != null && v->hasPos)
+                if (v != null && (v->flags & SM_HAS_POS) != 0)
                 {
                     UseSite* u = self.memUses;
                     while (u != null)
@@ -3888,8 +3895,8 @@ pub struct Checker
         while (f != null && f != stop)
         {
             Own* o = f->own;
-            bool wantsDrop = o->hasDrop && !o->moved && o->cls != MemClass::McTransfer;
-            bool wantsFree = o->cls == MemClass::McHeap && !o->moved;
+            bool wantsDrop = (o->flags & SM_HAS_DROP) != 0 && (o->flags & SM_MOVED) == 0 && o->cls != MemClass::McTransfer;
+            bool wantsFree = o->cls == MemClass::McHeap && (o->flags & SM_MOVED) == 0;
             if (wantsDrop || wantsFree)
             {
                 if (wantsDrop)

@@ -9,7 +9,7 @@ use ast::ast {
     Loc, Op, Expr, ExprKind, Stmt,
     StmtKind, Prong, Pattern, PatternKind,
     Decl, DeclKind, PtrList, newList,
-    listPush, RtKind, RType
+    listPush, RtKind, RType, FL_LET
 };
 
 pub struct Binding
@@ -17,8 +17,8 @@ pub struct Binding
     str name;
     IrValue* slot;   // alloca into which the value is stored
     RType* ty;       // resolved type of the binding
-    bool isLet;
     Binding* next;
+    u32 flags;       // FL_LET
 }
 
 // one table: decl index -> built IrFunc (for direct calls)
@@ -76,6 +76,7 @@ pub struct Backend
     PtrList* externSyms; // FuncSym* — engine/runtime extern shells
     PtrList* pendingMembers; // MemberJob* — bodies to lower
     RType* memberSelfRt;  // owner RType while lowering a member fn body
+    IrFunc* trapFunc;     // lazily-created __mu_trap extern shell
 
     void error(Loc loc, str code, str msg)
     {
@@ -120,7 +121,8 @@ pub struct Backend
         b->name = name;
         b->slot = slot;
         b->ty = ty;
-        b->isLet = isLet;
+        b->flags = 0;
+        if (isLet) b->flags |= FL_LET; else b->flags &= ~FL_LET;
         b->next = self.bindings;
         self.bindings = b;
     }

@@ -2,6 +2,21 @@
 use core::arena { Arena };
 use common::token { BuiltinKind };
 
+
+// flag-bit constants for packed bool fields (u32 flags on AST nodes)
+pub const u32 RT_LIT_INT = 1;
+pub const u32 RT_LIT_FLOAT = 2;
+pub const u32 RT_LIT_NEG = 4;
+pub const u32 FL_SPREAD = 1;
+pub const u32 FL_REST = 1;
+pub const u32 FL_NEG = 2;
+pub const u32 FL_LET = 1;
+pub const u32 FL_ELSE = 1;
+pub const u32 FL_PUB = 1;
+pub const u32 FL_ASYNC = 2;
+pub const u32 FL_EXTERN = 4;
+pub const u32 FL_SELF = 1;
+
 pub struct Loc
 {
     usize line;
@@ -156,11 +171,10 @@ pub struct RType
     str name;
     RType* elem;
     PtrList* args;
-    bool isLitInt;
-    bool isLitFloat;
     u64 litVal;
-    bool litNeg;
     f64 litFloatVal;
+    u32 flags;   // RT_LIT_* bits
+    str canon;   // canonical module path for mangling ("" = use name)
 }
 
 pub RType* mkType(Arena* a, RtKind k, usize w, str n, RType* e, PtrList* args)
@@ -171,11 +185,10 @@ pub RType* mkType(Arena* a, RtKind k, usize w, str n, RType* e, PtrList* args)
     t->name = n;
     t->elem = e;
     t->args = args;
-    t->isLitInt = false;
-    t->isLitFloat = false;
+    t->flags = 0;
     t->litVal = 0;
-    t->litNeg = false;
     t->litFloatVal = 0.0;
+    t->canon = str::empty();
     return t;
 }
 
@@ -246,7 +259,7 @@ pub struct FieldInit
 {
     str name;
     Expr* value;
-    bool spread;
+    u32 flags;   // FL_SPREAD
 }
 
 pub FieldInit* newFieldInit(Arena* a)
@@ -254,7 +267,7 @@ pub FieldInit* newFieldInit(Arena* a)
     FieldInit* f = (FieldInit*)a->alloc(@sizeof(FieldInit), 8);
     f->name = "";
     f->value = null;
-    f->spread = false;
+    f->flags = 0;
     return f;
 }
 
@@ -262,7 +275,7 @@ pub struct ArrayItem
 {
     Expr* key;
     Expr* value;
-    bool spread;
+    u32 flags;   // FL_SPREAD
 }
 
 pub ArrayItem* newArrayItem(Arena* a)
@@ -270,7 +283,7 @@ pub ArrayItem* newArrayItem(Arena* a)
     ArrayItem* it = (ArrayItem*)a->alloc(@sizeof(ArrayItem), 8);
     it->key = null;
     it->value = null;
-    it->spread = false;
+    it->flags = 0;
     return it;
 }
 
@@ -295,9 +308,8 @@ pub struct Pattern
     PatternKind kind;
     Loc loc;
     str text;
-    bool rest;
-    bool neg;
     Expr* value;
+    u32 flags;   // FL_REST | FL_NEG
     Pattern* a;
     Pattern* b;
     PtrList* items;
@@ -309,8 +321,7 @@ pub Pattern* newPattern(Arena* a, PatternKind k, Loc loc)
     p->kind = k;
     p->loc = loc;
     p->text = "";
-    p->rest = false;
-    p->neg = false;
+    p->flags = 0;
     p->value = null;
     p->a = null;
     p->b = null;
@@ -337,8 +348,8 @@ pub struct Stmt
     StmtKind kind;
     Loc loc;
     str label;
-    bool isLet;
     Pattern* pat;
+    u32 flags;   // FL_LET
     Type* type;
     Expr* expr;
     Stmt* a;
@@ -353,7 +364,7 @@ pub Stmt* newStmt(Arena* a, StmtKind k, Loc loc)
     s->kind = k;
     s->loc = loc;
     s->label = "";
-    s->isLet = false;
+    s->flags ;
     s->pat = null;
     s->type = null;
     s->expr = null;
@@ -368,8 +379,8 @@ pub struct Prong
 {
     Loc loc;
     Pattern* pat;
-    bool isElse;
     Expr* guard;
+    u32 flags;   // FL_ELSE
     Stmt* body;
 }
 
@@ -379,7 +390,7 @@ pub Prong* newProng(Arena* a)
     p->loc.line = 0;
     p->loc.col = 0;
     p->pat = null;
-    p->isElse = false;
+    p->flags ;
     p->guard = null;
     p->body = null;
     return p;
@@ -422,9 +433,7 @@ pub struct Decl
     str text;
     str alias;
     str traitName;
-    bool isPub;
-    bool isAsync;
-    bool isExtern;
+    u32 flags;   // FL_PUB | FL_ASYNC | FL_EXTERN
     PtrList* attrs;
     PtrList* params;
     Loc nameLoc;
@@ -437,6 +446,7 @@ pub struct Decl
     Type* target;
     Expr* value;
     PtrList* specs;
+    str modPath;   // canonical module path ("mu::math" for lib, "" for file root)
 }
 
 pub Decl* newDecl(Arena* a, DeclKind k, Loc loc)
@@ -448,9 +458,7 @@ pub Decl* newDecl(Arena* a, DeclKind k, Loc loc)
     d->text = "";
     d->alias = "";
     d->traitName = "";
-    d->isPub = false;
-    d->isAsync = false;
-    d->isExtern = false;
+    d->flags = 0;
     d->attrs = null;
     d->params = null;
     d->nameLoc = Loc { .line = loc.line, .col = loc.col };
@@ -470,8 +478,8 @@ pub struct Param
 {
     str name;
     Type* type;
-    bool isSelf;
     Loc loc;
+    u32 flags;   // FL_SELF
 }
 
 pub Param* newParam(Arena* a)
@@ -479,7 +487,7 @@ pub Param* newParam(Arena* a)
     Param* p = (Param*)a->alloc(@sizeof(Param), 8);
     p->name = "";
     p->type = null;
-    p->isSelf = false;
+    p->flags ;
     p->loc.line = 0;
     p->loc.col = 0;
     return p;
@@ -487,8 +495,8 @@ pub Param* newParam(Arena* a)
 
 pub struct FieldDecl
 {
-    bool isPub;
     str name;
+    u32 flags;   // FL_PUB
     Type* type;
     Loc loc;
 }
@@ -496,7 +504,7 @@ pub struct FieldDecl
 pub FieldDecl* newFieldDecl(Arena* a)
 {
     FieldDecl* f = (FieldDecl*)a->alloc(@sizeof(FieldDecl), 8);
-    f->isPub = false;
+    f->flags ;
     f->name = "";
     f->type = null;
     f->loc.line = 0;

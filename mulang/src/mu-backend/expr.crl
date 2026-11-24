@@ -12,10 +12,11 @@ use ast::ast {
     Stmt, StmtKind, FieldInit, ArrayItem, Prong,
     RtKind, RType, mkType,
     PtrList, newList, listPush
-};
+, FL_SPREAD, FL_ELSE};
 use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64 };
 use core::arena { Arena };
 use decls;
+use safety;
 
 pub extend Backend
 {
@@ -412,13 +413,30 @@ pub extend Backend
         }
         if (brt->kind == RtKind::RtArray || brt->kind == RtKind::RtSlice)
         {
-            // dynamic {ptr,len[,cap]}: load field 0 (data ptr)
+            // dynamic {ptr,len[,cap]}: load field 0 (data ptr), field 1 (len)
             IrValue* baddr = self.addrOf(base);
             if (baddr == null) return null;
             IrValue* dp = self.gepField(baddr, 0);
             if (dp == null) return null;
             IrInst* ld = self.builder.load(dp->type != null && dp->type->kind == IrTypeKind::Ptr ? dp->type->elem : self.ctx->tyInt(8), dp);
             if (ld == null) return null;
+            // bounds guard: idx >= len -> __mu_trap(0, idx, len, file, line, fn)
+            IrValue* lp = self.gepField(baddr, 1);
+            if (lp != null)
+            {
+                IrType* lty = self.ctx->tyInt(64);
+                IrInst* llen = self.builder.load(lty, lp);
+                if (llen != null)
+                {
+                    IrValue* idx64 = idx;
+                    if (idx->type != null && idx->type->kind == IrTypeKind::Int && idx->type->width < 64)
+                    {
+                        IrInst* zx = self.builder.zext(idx, lty);
+                        if (zx != null) idx64 = &zx->base;
+                    }
+                    self.boundsGuard(e->loc, idx64, &llen->base, "trap.bounds");
+                }
+            }
             IrType* et = brt->elem != null ? self.irOf(brt->elem) : self.ctx->tyInt(32);
             return self.indexAddr(&ld->base, et, idx, false);
         }
@@ -473,7 +491,7 @@ pub extend Backend
         return null;
     }
 
-    // user struct literal: `Name { f = v, ..spread }`
+    // user struct literal: `Name { f = v, (..flags & FL_SPREAD) != 0 }`
     IrValue* lowerUserStructLit(Expr* e, Decl* d)
     {
         IrType* sty = self.declIrType(d, null);
@@ -488,7 +506,7 @@ pub extend Backend
             while (si < e->list->len)
             {
                 FieldInit* sfi = (FieldInit*)e->list->data[si];
-                if (sfi != null && sfi->spread) { spreadExpr = sfi->value; break; }
+                if (sfi != null && (sfi->flags & FL_SPREAD) != 0) { spreadExpr = sfi->value; break; }
                 si++;
             }
         }
@@ -689,7 +707,7 @@ pub extend Backend
             while (i < e->list->len)
             {
                 ArrayItem* it = (ArrayItem*)e->list->data[i];
-                if (it->spread) hasSpread = true; else n++;
+                if ((it->flags & FL_SPREAD) != 0) hasSpread = true; else n++;
                 i++;
             }
         }
@@ -729,7 +747,7 @@ pub extend Backend
             while (i < e->list->len)
             {
                 ArrayItem* it = (ArrayItem*)e->list->data[i];
-                if (!it->spread)
+                if ((it->flags & FL_SPREAD) == 0)
                 {
                     IrValue* v = self.lowerExpr(it->value);
                     IrValue* ea = self.indexAddr(dataV, et, self.ctx->constInt(self.ctx->tyInt(32), (u64)k), false);
@@ -1022,6 +1040,17 @@ pub extend Backend
         {
             self.error(e->loc, "E0402", self.fmt("no associated function `{}`", mname));
             return null;
+        }
+        if (ownerRt == null)
+        {
+            // infer the instantiation from the call's type / expected type
+            RType* ort = null;
+            if (self.typeHint != null && self.typeHint->kind == RtKind::RtNamed &&
+                self.typeHint->name.equals(td->name))
+                ort = self.typeHint;
+            if (ort == null) ort = e->rtype;
+            if (ort != null && ort->kind == RtKind::RtNamed && ort->name.equals(td->name))
+                ownerRt = ort;
         }
         IrFunc* mf = self.memberShellFor(td, ownerRt, m);
         if (mf == null) return null;
@@ -1369,12 +1398,21 @@ pub extend Backend
     IrValue* lowerBuiltinMethod(Expr* e, Expr* recv, str mname, RType* rr)
     {
         if (rr == null) return null;
-        // math vector ops
+        // math vector ops — declared members win; builtins cover only
+        // names the library doesn't declare
         if (rr->kind == RtKind::RtNamed && self.isMathVec(rr->name))
+        {
+            Decl* vtd = self.findTypeDecl(rr->name);
+            if (vtd != null && self.findMemberFn(vtd, mname) != null) return null;
             return self.lowerVecMethod(e, recv, mname, rr);
+        }
         if (rr->kind == RtKind::RtNamed && (rr->name.equals("AxisAngle") || rr->name.equals("Mat3") ||
             rr->name.equals("Mat4") || rr->name.equals("Plane") || rr->name.equals("Frustum")))
+        {
+            Decl* ntd = self.findTypeDecl(rr->name);
+            if (ntd != null && self.findMemberFn(ntd, mname) != null) return null;
             return self.lowerNamedMathMethod(e, recv, mname, rr);
+        }
         // str methods -> externs
         if (rr->kind == RtKind::RtStr)
             return self.lowerStrMethod(e, recv, mname, rr);
@@ -2155,7 +2193,7 @@ pub extend Backend
         while (ti < s->prongs->len && rt == null)
         {
             Prong* pr = (Prong*)s->prongs->data[ti];
-            if (pr != null && !pr->isElse) rt = self.armTailType(pr->body);
+            if (pr != null && (pr->flags & FL_ELSE) == 0) rt = self.armTailType(pr->body);
             ti++;
         }
         if (rt == null && s->prongs->len > 0)
@@ -2198,7 +2236,7 @@ pub extend Backend
 
             self.builder.pos(curTest, null);
             self.curBlock = curTest;
-            self.emitPatternTest(pr->pat, sv, sa, srt, bodyB, nextT, pr->isElse);
+            self.emitPatternTest(pr->pat, sv, sa, srt, bodyB, nextT, (pr->flags & FL_ELSE) != 0);
 
             // bodyB: optional guard then value write
             self.builder.pos(bodyB, null);

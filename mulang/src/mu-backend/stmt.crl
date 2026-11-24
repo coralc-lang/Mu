@@ -12,7 +12,7 @@ use ast::ast {
     Pattern, PatternKind, Prong,
     RtKind, RType, mkType,
     PtrList, newList, listPush
-};
+, FL_LET, FL_ELSE, FL_SELF};
 use expr;
 use common::token { BuiltinKind, parseLiteralU64 };
 
@@ -40,7 +40,7 @@ pub extend Backend
             Param* p = (Param*)d->params->data[pi];
             IrValue* arg = f->args[pi];
             RType* rt = null;
-            if (p->isSelf)
+            if ((p->flags & FL_SELF) != 0)
             {
                 // self type reconstructed from the arg's IR type is hard;
                 // member jobs set a hint via fnRetRt-like channel — use the
@@ -157,7 +157,7 @@ pub extend Backend
         if (bname.len == 0) bname = str::empty();
         // Stmt for vars uses s->type + s->expr; binding name lives in pat
         if (s->pat != null && s->pat->kind == PatternKind::PatBinding)
-            self.pushBinding(s->pat->text, slot, useTy, s->isLet);
+            self.pushBinding(s->pat->text, slot, useTy, (s->flags & FL_LET) != 0);
         else if (s->pat != null && s->pat->kind == PatternKind::PatWildcard)
         {
             // `_` — still evaluate init (done above); no binding
@@ -566,8 +566,8 @@ pub extend Backend
 
             self.builder.pos(curTest, null);
             self.curBlock = curTest;
-            bool match = self.emitPatternTest(pr->pat, sv, sa, srt, bodyB, nextT, pr->isElse);
-            if (!match && pr->isElse)
+            bool match = self.emitPatternTest(pr->pat, sv, sa, srt, bodyB, nextT, (pr->flags & FL_ELSE) != 0);
+            if (!match && (pr->flags & FL_ELSE) != 0)
             {
                 // else prong always matches
                 self.builder.br(bodyB);
