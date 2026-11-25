@@ -267,8 +267,10 @@ bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, Pt
 
 // entry: after the root file is parsed, pull in everything it `use`s.
 // `roots` are extra search dirs (manifest [lib] paths); may be null.
+// `files` (may be null) collects every module file path loaded — the
+// driver uses it for cache fingerprinting.
 // Returns false on module load/parse failure (diagnostics already printed).
-pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots)
+pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots, PtrList* files)
 {
     PtrList* loaded = newList(arena);
     bool failed = false;
@@ -281,6 +283,21 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots)
         ri++;
     }
     loadUseSpecs(rootPath, decls, decls, arena, loaded, roots, &failed);
+    if (files != null && !failed)
+    {
+        usize fi = 0;
+        while (fi < loaded->len)
+        {
+            str* p = (str*)loaded->data[fi];
+            if (p != null)
+            {
+                str* cp2 = (str*)arena->alloc(@sizeof(str), 8);
+                *cp2 = *p;
+                listPush(files, (rawptr)cp2);
+            }
+            fi++;
+        }
+    }
     return !failed;
 }
 

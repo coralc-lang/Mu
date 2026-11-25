@@ -1,0 +1,234 @@
+#[[no_drop_all]]
+// mu.toml manifest: project metadata, lib search roots, build settings and
+// named profiles. String views into the TomlDoc stay valid — the doc is
+// never disposed for the life of the process.
+//
+//   [project]  name, version, entry, entries[]
+//   [lib]      paths[], prelude
+//   [build]    opt, target, output, safety, strip, cache, profile
+//   [profile.<name>]  opt, target, output, safety, strip, cache
+import std::toml { parseToml, TomlDoc, TomlValue, TomlValueType, TomlPair, ParseError };
+import std::ios { eprintln };
+import core::io { readFile };
+import core::arena { Arena };
+import ast::ast { PtrList, newList, listPush };
+import frontend::paths { joinPath, dirOf, fileExistsLocal };
+
+// manifest flag bits (multi-bool struct -> u32 flags)
+pub const u32 MF_SAFETY = 1;
+pub const u32 MF_STRIP  = 2;
+pub const u32 MF_NOCACHE = 4;
+
+pub struct Manifest
+{
+    bool present;
+    str dir;
+    str name;
+    str version;
+    str prelude;      // [lib] prelude override ("" = default lib/prelude.mu)
+    str opt;          // [build] opt ("" = CLI/default decides)
+    str target;       // [build] target
+    str output;       // [build] output (file or dir)
+    str profile;      // [build] profile = "name" — default profile selection
+    u32 flags;        // MF_*
+    PtrList* roots;   // [lib] paths resolved against manifest dir
+    PtrList* entries; // [project] entries resolved against manifest dir
+}
+
+pub Manifest emptyManifest(Arena* arena)
+{
+    return Manifest {
+        .present = false,
+        .dir = ".",
+        .name = "",
+        .version = "",
+        .prelude = "",
+        .opt = "",
+        .target = "",
+        .output = "",
+        .profile = "",
+        .flags = 0,
+        .roots = newList(arena),
+        .entries = newList(arena)
+    };
+}
+
+str tomlStr(TomlValue* v)
+{
+    if (v == null || v->type != TomlValueType::String) return "";
+    return v->strVal.asView();
+}
+
+// arena copy of a toml string
+str arenaStr(Arena* arena, str s)
+{
+    u8* buf = (u8*)arena->alloc(s.len + 1, 1);
+    usize i = 0;
+    while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+    buf[s.len] = 0;
+    return str::fromParts(buf, s.len);
+}
+
+// table lookup two levels deep: doc[table][sub] -> then key inside it
+Option<TomlValue*> getDeep(TomlDoc* doc, str table, str sub, str key)
+{
+    Option<TomlValue*> tv = doc->get(table);
+    if (tv.isNone()) return Option<TomlValue*>::None;
+    TomlValue* t = tv.unwrap();
+    if (t->type != TomlValueType::Table) return Option<TomlValue*>::None;
+    usize i = 0;
+    while (i < t->tableVal.count())
+    {
+        TomlPair* p = t->tableVal.atPtr(i);
+        if (p->key.asView().equals(sub) && p->value.type == TomlValueType::Table)
+        {
+            usize j = 0;
+            while (j < p->value.tableVal.count())
+            {
+                TomlPair* q = p->value.tableVal.atPtr(j);
+                if (q->key.asView().equals(key))
+                    return Option<TomlValue*>::Some { .value = &q->value };
+                j++;
+            }
+        }
+        i++;
+    }
+    return Option<TomlValue*>::None;
+}
+
+// walk up from `startDir` looking for mu.toml; "" when absent
+pub str findManifest(Arena* arena, str startDir)
+{
+    str dir = startDir;
+    usize depth = 0;
+    while (depth < 12)
+    {
+        str cand = joinPath(arena, dir, "mu.toml");
+        if (fileExistsLocal(cand)) return cand;
+        str parent = dirOf(dir);
+        if (parent.equals(dir)) break;
+        dir = parent;
+        depth++;
+    }
+    return "";
+}
+
+void pushStrList(Arena* arena, PtrList* list, str s)
+{
+    str* rooted = (str*)arena->alloc(@sizeof(str), 8);
+    *rooted = s;
+    listPush(list, (rawptr)rooted);
+}
+
+// read a string array field into `out` (paths joined to baseDir when non-empty)
+void readStrArray(Arena* arena, TomlValue* arr, str baseDir, PtrList* out)
+{
+    if (arr == null || arr->type != TomlValueType::Array) return;
+    usize i = 0;
+    while (i < arr->arrVal.count())
+    {
+        TomlValue* tv = arr->arrVal.atPtr(i);
+        if (tv != null && tv->type == TomlValueType::String)
+        {
+            str v = tv->strVal.asView();
+            pushStrList(arena, out, baseDir.len > 0 ? joinPath(arena, baseDir, v) : v);
+        }
+        i++;
+    }
+}
+
+// bool field: accepts toml bool or "true"/"false" string
+bool tomlBool(TomlValue* v, bool* ok)
+{
+    *ok = true;
+    if (v == null) { *ok = false; return false; }
+    if (v->type == TomlValueType::Bool) return v->boolVal;
+    if (v->type == TomlValueType::String)
+    {
+        str s = v->strVal.asView();
+        if (s.equals("true")) return true;
+        if (s.equals("false")) return false;
+    }
+    *ok = false;
+    return false;
+}
+
+// apply one settings table ([build] or [profile.X]) onto m; only non-empty
+// values override — caller controls ordering (profile applied after build)
+void applyBuildTable(Arena* arena, TomlDoc* doc, Manifest* m, str table, str sub)
+{
+    Option<TomlValue*> v;
+    v = sub.len > 0 ? getDeep(doc, table, sub, "opt") : doc->getIn(table, "opt");
+    if (v.isSome()) m->opt = arenaStr(arena, tomlStr(v.unwrap()));
+    v = sub.len > 0 ? getDeep(doc, table, sub, "target") : doc->getIn(table, "target");
+    if (v.isSome()) m->target = arenaStr(arena, tomlStr(v.unwrap()));
+    v = sub.len > 0 ? getDeep(doc, table, sub, "output") : doc->getIn(table, "output");
+    if (v.isSome()) m->output = arenaStr(arena, tomlStr(v.unwrap()));
+    v = sub.len > 0 ? getDeep(doc, table, sub, "profile") : doc->getIn(table, "profile");
+    if (v.isSome()) m->profile = arenaStr(arena, tomlStr(v.unwrap()));
+
+    str[3] keys = { "safety", "strip", "cache" };
+    u32[3] bits = { MF_SAFETY, MF_STRIP, MF_NOCACHE };
+    usize ki = 0;
+    while (ki < 3)
+    {
+        v = sub.len > 0 ? getDeep(doc, table, sub, keys[ki]) : doc->getIn(table, keys[ki]);
+        if (v.isSome())
+        {
+            bool ok = false;
+            bool b = tomlBool(v.unwrap(), &ok);
+            if (ok)
+            {
+                // cache defaults on: only cache = false sets MF_NOCACHE
+                if (ki == 2) { if (!b) m->flags |= bits[ki]; else m->flags &= ~bits[ki]; }
+                else { if (b) m->flags |= bits[ki]; else m->flags &= ~bits[ki]; }
+            }
+        }
+        ki++;
+    }
+}
+
+// `cliProfile` (--profile) wins over [build] profile = "..."; "" means
+// use the manifest's own selection.
+pub Manifest loadManifest(Arena* arena, str manifestPath, str cliProfile)
+{
+    Manifest m = emptyManifest(arena);
+    Result<str, str> fr = readFile(manifestPath);
+    if (fr.isErr()) return m;
+    str src = fr.unwrap();
+    Result<TomlDoc, ParseError> pr = parseToml(src);
+    if (pr.isErr())
+    {
+        eprintln("muc: {}: invalid toml", manifestPath);
+        return m;
+    }
+    TomlDoc doc = pr.unwrap();
+
+    m.present = true;
+    m.dir = dirOf(manifestPath);
+
+    Option<TomlValue*> v;
+    v = doc.getIn("project", "name");
+    if (v.isSome()) m.name = arenaStr(arena, tomlStr(v.unwrap()));
+    v = doc.getIn("project", "version");
+    if (v.isSome()) m.version = arenaStr(arena, tomlStr(v.unwrap()));
+    v = doc.getIn("project", "entry");
+    if (v.isSome()) pushStrList(arena, m.entries, joinPath(arena, m.dir, tomlStr(v.unwrap())));
+    v = doc.getIn("project", "entries");
+    if (v.isSome()) readStrArray(arena, v.unwrap(), m.dir, m.entries);
+
+    v = doc.getIn("lib", "paths");
+    if (v.isSome()) readStrArray(arena, v.unwrap(), m.dir, m.roots);
+    v = doc.getIn("lib", "prelude");
+    if (v.isSome()) m.prelude = arenaStr(arena, tomlStr(v.unwrap()));
+
+    applyBuildTable(arena, &doc, &m, "build", "");
+
+    // named profile — CLI --profile beats [build] profile; applied after
+    // [build] so its keys win
+    str prof = cliProfile.len > 0 ? cliProfile : m.profile;
+    if (prof.len > 0)
+        applyBuildTable(arena, &doc, &m, "profile", prof);
+
+    return m;
+}

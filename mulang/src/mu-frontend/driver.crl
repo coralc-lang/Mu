@@ -1,0 +1,625 @@
+#[[no_drop_all]]
+// Build driver: CLI parsing, manifest resolution, per-entry compile
+// pipeline (parse -> modules -> sema -> IR -> asm -> object -> link) and
+// the incremental cache. muc.crl is a thin entry point over cli().
+import std { cmd::commandLine };
+import std::ios { print, eprintln };
+import std::fs { statPath, getFileType, Stat, FileType };
+import muvm::irPrinter { IrPrinter };
+import muvm::muvm { MuvmOptions, muvmOptions, OptLevel };
+
+use core::io { readFile, writeString };
+use core::arena { Arena };
+use diag::diag { Diags };
+use lexer::lexer { Lexer, newLexer };
+use common::token { Token, TokenKind, kindName, matchWord };
+use parser::base { Parser };
+use ast::ast { PtrList, newList, listPush };
+use sema::sema { Checker };
+use json::buf { printBufReport };
+use json::json { printJsonReport };
+use json::lsp { runLsp };
+use backend::emit { emitModule, BackendModule };
+use frontend::paths {
+    stemOf, dirOf, isDirPath, looksLikeDir, createDirAll,
+    fileExistsLocal, joinPath, outPathFor
+};
+use frontend::manifest {
+    Manifest, loadManifest, findManifest, emptyManifest,
+    MF_SAFETY, MF_STRIP, MF_NOCACHE
+};
+use frontend::modules { loadModules, loadModuleFile };
+use frontend::emitlib {
+    parseTarget, asmToObject, compileAsm, TargetSpec,
+    OBJ_ELF, OBJ_COFF, OBJ_MACHO
+};
+use frontend::linkx86 { linkX86Obj };
+
+// ---- CLI ----
+
+pub struct Options
+{
+    str path;
+    str outTarget;
+    bool outGiven;
+    str optName;
+    str targetName;
+    str profileName;
+    bool dumpTokens;
+    bool asJson;
+    bool asBuf;
+    bool asLsp;
+    bool emitIr;
+    bool help;
+}
+
+Options emptyOptions()
+{
+    Options o;
+    o.path = "";
+    o.outTarget = "";
+    o.outGiven = false;
+    o.optName = "";
+    o.targetName = "";
+    o.profileName = "";
+    o.dumpTokens = false;
+    o.asJson = false;
+    o.asBuf = false;
+    o.asLsp = false;
+    o.emitIr = false;
+    o.help = false;
+    return o;
+}
+
+Option<str> nextArg(str all, usize* pos)
+{
+    usize i = *pos;
+    while (i < all.len && all.ptr[i] == 0) i++;
+    if (i >= all.len)
+        return Option<str>::None;
+    usize start = i;
+    while (i < all.len && all.ptr[i] != 0) i++;
+    *pos = i;
+    return Option<str>::Some { .value = str::fromParts(all.ptr + start, i - start) };
+}
+
+void usage()
+{
+    print("usage: muc [FLAGS] [file.mu] [-o FILE]\n");
+    print("       muc            (uses mu.toml [project] entry/entries when present)\n");
+    print("\n");
+    print("compile Mu source to a shared library for the host target.\n");
+    print("\n");
+    print("    --tokens    dump the token stream and stop\n");
+    print("    --json      machine-readable diagnostics (one JSON document)\n");
+    print("    --buf       compact tab-separated diagnostics (engine test editor)\n");
+    print("    --lsp       act as a language server on stdin/stdout\n");
+    print("    --emit-ir   lower the unit and output wallvm IR instead of a lib\n");
+    print("    --opt LEVEL debug|O0|O1|O2|O3 (default O1)\n");
+    print("    --target T   x86_64-linux | x86_64-windows | aarch64-linux |\n");
+    print("                 aarch64-windows | aarch64-macos | host (default)\n");
+    print("    --profile N select a [profile.N] table from mu.toml\n");
+    print("    -o FILE     output path (default <name>.<so|dll|dylib>)\n");
+    print("\n");
+    print("mu.toml (searched upward from the input file / cwd):\n");
+    print("    [project] name version entry entries[]\n");
+    print("    [lib]     paths[] prelude\n");
+    print("    [build]   opt target output safety strip cache profile\n");
+    print("    [profile.<name>]  opt target output safety strip cache\n");
+    print("\n");
+    print("incremental: .mu-cache/ next to mu.toml fingerprints every input\n");
+    print("(entry + module files + flags); unchanged inputs reuse the artifact.\n");
+    print("\n");
+    print("exit codes: 0 success, 1 compile errors, 2 usage errors\n");
+}
+
+// ---- opt levels / output naming ----
+
+OptLevel optLevelOf(str name, bool* ok)
+{
+    *ok = true;
+    if (name.equals("debug") || name.equals("Debug")) return OptLevel::Debug;
+    if (name.equals("O0") || name.equals("o0")) return OptLevel::O0;
+    if (name.equals("O1") || name.equals("o1")) return OptLevel::O1;
+    if (name.equals("O2") || name.equals("o2")) return OptLevel::O2;
+    if (name.equals("O3") || name.equals("o3")) return OptLevel::O3;
+    *ok = false;
+    return OptLevel::O1;
+}
+
+str libExt(TargetSpec* t)
+{
+    if (t->objFmt == OBJ_MACHO) return "dylib";
+    if (t->objFmt == OBJ_COFF) return "dll";
+    return "so";
+}
+
+// ---- incremental cache ----
+// .mu-cache/<tag>.<hash>.<ext> artifacts + <tag>.key holding the hash.
+// Fingerprint covers entry source, every module file (path+mtime+size),
+// the prelude, and the build flags — anything that can change the output.
+
+u64 fnv1a(str s, u64 h)
+{
+    usize i = 0;
+    while (i < s.len)
+    {
+        h ^= (u64)s.ptr[i];
+        h *= 1099511628211UL;
+        i++;
+    }
+    return h;
+}
+
+void fnvBytes(str s, u64* h)
+{
+    usize i = 0;
+    while (i < s.len)
+    {
+        *h ^= (u64)s.ptr[i];
+        *h *= 1099511628211UL;
+        i++;
+    }
+}
+
+void fnvU64(u64 v, u64* h)
+{
+    usize i = 0;
+    while (i < 8)
+    {
+        *h ^= (v >> (i * 8)) & 0xFF;
+        *h *= 1099511628211UL;
+        i++;
+    }
+}
+
+u64 statSig(str path)
+{
+    Stat st;
+    Option<bool> f = statPath(path, &st);
+    if (f.isNone()) return 0xDEADBEEF;
+    return ((u64)st.st_mtime << 20) ^ ((u64)st.st_size << 1) ^ (u64)st.st_ino;
+}
+
+void fnvPathStat(str path, u64* h)
+{
+    fnv1a(path, h);
+    fnvU64(statSig(path), h);
+}
+
+str hexOf(u64 v, Arena* arena)
+{
+    u8* buf = (u8*)arena->alloc(17, 1);
+    usize i = 16;
+    buf[16] = 0;
+    while (i > 0)
+    {
+        i--;
+        u8 d = (u8)(v & 0xF);
+        buf[i] = (u8)(d < 10 ? '0' + d : 'a' + (d - 10));
+        v >>= 4;
+    }
+    return str::fromParts(buf, 16);
+}
+
+// fingerprint of everything that can change the linked artifact
+u64 fingerprint(Arena* arena, str entryPath, str entrySrc,
+                PtrList* modFiles, str preludePath, str optName,
+                str targetName, u32 manFlags)
+{
+    u64 h = 1469598103934665603UL; // FNV offset, salted below
+    fnv1a("muc-cache-v1", &h);
+    fnvBytes(entrySrc, &h);
+    fnvPathStat(entryPath, &h);
+    fnvPathStat(preludePath, &h);
+    fnv1a(optName, &h);
+    fnv1a(targetName, &h);
+    fnvU64((u64)manFlags, &h);
+    usize i = 0;
+    while (i < modFiles->len)
+    {
+        str* p = (str*)modFiles->data[i];
+        if (p != null) fnvPathStat(*p, &h);
+        i++;
+    }
+    return h;
+}
+
+str cacheDirFor(Arena* arena, Manifest* man)
+{
+    str root = man->present ? man->dir : ".";
+    return joinPath(arena, root, ".mu-cache");
+}
+
+// <tag> = <entry-stem>-<pathhash8>; disambiguates same-named entries
+str entryTag(Arena* arena, str entryPath)
+{
+    u64 ph = 1469598103934665603UL;
+    fnv1a(entryPath, &ph);
+    str hs = hexOf(ph & 0xFFFFFFFFUL, arena);
+    // keep first 8 hex chars
+    str short = str::fromParts(hs.ptr, 8);
+    str stem = stemOf(entryPath);
+    usize need = stem.len + 1 + 8;
+    u8* buf = (u8*)arena->alloc(need + 1, 1);
+    usize k = 0;
+    usize i = 0;
+    while (i < stem.len) { buf[k] = stem.ptr[i]; k++; i++; }
+    buf[k++] = '-';
+    i = 0;
+    while (i < 8) { buf[k] = short.ptr[i]; k++; i++; }
+    buf[k] = 0;
+    return str::fromParts(buf, k);
+}
+
+// ---- per-entry compile ----
+
+// resolve output path for one entry; returns "" on usage error (printed)
+str outPathForEntry(Arena* arena, Manifest* man, Options* o,
+                    str entryPath, str ext, bool single)
+{
+    str base = single && man->name.len > 0 ? man->name : stemOf(entryPath);
+    // -o FILE beats everything (single entry only)
+    if (o->outGiven && !isDirPath(o->outTarget) && !looksLikeDir(o->outTarget))
+    {
+        if (!single)
+        {
+            eprintln("muc: -o FILE with multiple entries; use a directory");
+            return "";
+        }
+        return o->outTarget;
+    }
+    str dir = ".";
+    if (o->outGiven) dir = o->outTarget;
+    else if (man->output.len > 0)
+    {
+        if (!isDirPath(man->output) && !looksLikeDir(man->output))
+        {
+            // file-like manifest output: single entry -> exact path,
+            // multi -> its directory with per-entry names
+            if (single) return man->output;
+            dir = dirOf(man->output);
+        }
+        else dir = man->output;
+    }
+    return outPathFor(arena, dir, base, ext);
+}
+
+// compile one entry end to end. `resolved` carries shared settings.
+// Returns process-style status: 0 ok, 1 errors, 2 usage.
+i32 compileEntry(Arena* arena, Manifest* man, Options* o,
+                 str entryPath, OptLevel optLevel, str optName,
+                 TargetSpec* ts, str targetName, bool single)
+{
+    Result<str, str> file = readFile(entryPath);
+    if (file.isErr())
+    {
+        print("muc: {}: cannot open file\n", entryPath);
+        return 1;
+    }
+    str src = file.unwrap();
+
+    Diags diags;
+    diags.init(entryPath, src);
+    if (o->asJson || o->asBuf) diags.quiet = true;
+    Lexer lx = newLexer(src.ptr, src.len, &diags);
+
+    if (o->dumpTokens)
+    {
+        loop {
+            Token t = lx.next();
+            print("{}:{} {}: {}\n", t.line, t.col, kindName(t.kind), t.text);
+            if (t.kind == TokenKind::Eof) break;
+        }
+        diags.summary();
+        if (!diags.ok()) return 1;
+        return 0;
+    }
+
+    Parser p;
+    p.init(&lx, &diags, arena);
+    PtrList* decls = p.parseFile();
+
+    // prelude: manifest override, else the built-in search order
+    str preludeUsed = "";
+    if (diags.errors == 0)
+    {
+        str prelude = "";
+        if (man->prelude.len > 0)
+            prelude = man->dir.equals(".") ? man->prelude : joinPath(arena, man->dir, man->prelude);
+        if (prelude.len == 0)
+        {
+            prelude = "lib/prelude.mu";
+            if (!fileExistsLocal(prelude)) prelude = "../lib/prelude.mu";
+            if (!fileExistsLocal(prelude)) prelude = "/home/cerie/Documents/Mu/mulang/lib/prelude.mu";
+        }
+        preludeUsed = prelude;
+        if (!loadModuleFile(prelude, decls, arena)) return 1;
+    }
+
+    // `use`d modules — tracked for the cache fingerprint
+    PtrList* modFiles = newList(arena);
+    if (diags.errors == 0 && !loadModules(entryPath, decls, arena,
+                                       man->present ? man->roots : null, modFiles))
+    {
+        return 1;
+    }
+
+    if (diags.errors == 0)
+    {
+        Checker chk;
+        chk.init(arena, &diags, decls);
+        chk.checkAll();
+    }
+
+    if (o->asJson) printJsonReport(&diags, entryPath);
+    else if (o->asBuf) printBufReport(&diags, entryPath);
+    else diags.summary();
+    if (!diags.ok()) return 1;
+
+    // --emit-ir: raw lowered IR, no optimize/codegen, no cache
+    if (o->emitIr)
+    {
+        BackendModule bm = emitModule(decls, arena, &diags, entryPath);
+        if (bm.modd == null || !diags.ok())
+        {
+            print("muc: backend: module build failed\n");
+            return 1;
+        }
+        str outDir = o->outGiven ? o->outTarget : ".";
+        str irOut = outPathFor(arena, outDir, stemOf(entryPath), "wir");
+        IrPrinter pr = IrPrinter::new();
+        pr.printModule(bm.modd);
+        str ir = pr.output();
+        Result<str, str> wf = writeString(irOut, ir);
+        pr.destroy();
+        if (wf.isErr()) { print("muc: cannot write {}\n", irOut); return 1; }
+        print("wrote {}\n", irOut);
+        return 0;
+    }
+
+    // default: shared library via in-memory asm -> object -> link
+    BackendModule bm = emitModule(decls, arena, &diags, entryPath);
+    if (bm.modd == null || !diags.ok())
+    {
+        print("muc: backend: module build failed\n");
+        return 1;
+    }
+
+    MuvmOptions popts = muvmOptions(optLevel);
+    popts.trapName = "__mu_trap"; // engine trap, not generic _trap
+    str asmText = compileAsm(bm.modd, bm.ctx, ts, popts);
+    if (asmText.len == 0)
+    {
+        print("muc: codegen failed for target {}\n", targetName);
+        return 1;
+    }
+
+    Result<str, str> objRes = asmToObject(asmText, ts);
+    if (objRes.isErr())
+    {
+        print("muc: assembler: {}\n", objRes.unwrapErr());
+        return 1;
+    }
+    str objData = objRes.unwrap();
+
+    str ext = libExt(ts);
+    str outPath = outPathForEntry(arena, man, o, entryPath, ext, single);
+    if (outPath.len == 0) return 2;
+
+    // incremental cache: skip the whole emit+link when the fingerprint
+    // matches a stored artifact. Cache is skipped for diagnostic modes
+    // and when [build] cache = false.
+    bool wantCache = (man->flags & MF_NOCACHE) == 0;
+    str cacheDir = "";
+    str tag = "";
+    str hashHex = "";
+    str artifact = "";
+    str keyFile = "";
+    if (wantCache)
+    {
+        u64 h = fingerprint(arena, entryPath, src, modFiles, preludeUsed,
+                            optName, targetName, man->flags);
+        hashHex = hexOf(h, arena);
+        cacheDir = cacheDirFor(arena, man);
+        tag = entryTag(arena, entryPath);
+        artifact = joinPath(arena, cacheDir, tag);
+        artifact = joinPath(arena, artifact, hashHex);
+        artifact = joinPath(arena, artifact, ext);
+        keyFile = joinPath(arena, cacheDir, tag);
+        keyFile = joinPath(arena, keyFile, "key");
+
+        Result<str, str> kr = readFile(keyFile);
+        if (kr.isOk() && kr.unwrap().equals(hashHex))
+        {
+            Result<str, str> ar = readFile(artifact);
+            if (ar.isOk())
+            {
+                str dir = dirOf(outPath);
+                if (dir.len > 1) createDirAll(dir);
+                Result<str, str> wf = writeString(outPath, ar.unwrap());
+                if (wf.isOk())
+                {
+                    print("fresh {} (cached)\n", outPath);
+                    return 0;
+                }
+            }
+        }
+    }
+
+    str modName = single && man->name.len > 0 ? man->name : stemOf(entryPath);
+    if (ts->arm64)
+    {
+        print("muc: arm64 linking unavailable (linker port in progress); object emitted only\n");
+        str objPath = outPathFor(arena, ".", stemOf(entryPath), "o");
+        Result<str, str> wf = writeString(objPath, objData);
+        if (wf.isErr()) { print("muc: cannot write {}\n", objPath); return 1; }
+        print("wrote {}\n", objPath);
+        return 0;
+    }
+    bool linked = linkX86Obj(objData, ts->linkFmt, outPath, modName);
+    if (!linked) return 1;
+
+    // store artifact for next time
+    if (wantCache)
+    {
+        createDirAll(cacheDir);
+        Result<str, str> ar = readFile(outPath);
+        if (ar.isOk())
+        {
+            Result<str, str> wf = writeString(artifact, ar.unwrap());
+            if (wf.isOk()) writeString(keyFile, hashHex);
+        }
+    }
+
+    print("wrote {}\n", outPath);
+    return 0;
+}
+
+// ---- entry point ----
+
+pub i32 cli()
+{
+    Option<str> cmdOpt = commandLine();
+    if (cmdOpt.isNone())
+    {
+        print("muc: cannot read commandline input\n");
+        return 1;
+    }
+
+    str cmd = cmdOpt.unwrap();
+    usize pos = 0;
+    Options o = emptyOptions();
+
+    loop {
+        Option<str> moreOpt = nextArg(cmd, &pos);
+        if (moreOpt.isNone()) break;
+        str arg = moreOpt.unwrap();
+
+        if (matchWord(arg, "--help") || matchWord(arg, "-h")) { o.help = true; }
+        else if (matchWord(arg, "--tokens")) o.dumpTokens = true;
+        else if (matchWord(arg, "--json")) o.asJson = true;
+        else if (matchWord(arg, "--buf")) o.asBuf = true;
+        else if (matchWord(arg, "--lsp")) o.asLsp = true;
+        else if (matchWord(arg, "--emit-ir")) o.emitIr = true;
+        else if (matchWord(arg, "-o")) {
+            Option<str> v = nextArg(cmd, &pos);
+            if (v.isNone()) { print("muc: -o needs a path\n"); return 2; }
+            o.outTarget = v.unwrap();
+            o.outGiven = true;
+        }
+        else if (matchWord(arg, "--opt")) {
+            Option<str> v = nextArg(cmd, &pos);
+            if (v.isNone()) { print("muc: --opt needs a level\n"); return 2; }
+            o.optName = v.unwrap();
+        }
+        else if (matchWord(arg, "--target")) {
+            Option<str> v = nextArg(cmd, &pos);
+            if (v.isNone()) { print("muc: --target needs a triple\n"); return 2; }
+            o.targetName = v.unwrap();
+        }
+        else if (matchWord(arg, "--profile")) {
+            Option<str> v = nextArg(cmd, &pos);
+            if (v.isNone()) { print("muc: --profile needs a name\n"); return 2; }
+            o.profileName = v.unwrap();
+        }
+        else if (arg.len > 0 && arg.ptr[0] != '-')
+        {
+            if (o.path.len != 0 || o.outGiven || o.dumpTokens || o.asJson ||
+                o.asBuf || o.asLsp || o.emitIr || o.optName.len != 0 ||
+                o.targetName.len != 0 || o.profileName.len != 0)
+            {
+                print("muc: unexpected argument: {}\n", arg);
+                usage();
+                return 2;
+            }
+            o.path = arg;
+        }
+        else
+        {
+            print("muc: unknown flag: {}\n", arg);
+            usage();
+            return 2;
+        }
+    }
+
+    if (o.help) { usage(); return 0; }
+
+    // --lsp takes no input file; nothing else applies either
+    if (o.asLsp)
+    {
+        if (o.path.len != 0 || o.outGiven || o.dumpTokens || o.asJson || o.asBuf || o.emitIr ||
+            o.optName.len != 0 || o.targetName.len != 0 || o.profileName.len != 0)
+        {
+            print("muc: --lsp takes no input file; muc --lsp\n");
+            usage();
+            return 2;
+        }
+        return runLsp();
+    }
+
+    Arena arena;
+    arena.init(0);
+
+    // manifest: searched upward from the input file's dir (or cwd)
+    str manDir = o.path.len > 0 ? dirOf(o.path) : ".";
+    str manPath = findManifest(&arena, manDir);
+    Manifest man = manPath.len > 0
+        ? loadManifest(&arena, manPath, o.profileName)
+        : emptyManifest(&arena);
+
+    // entry list: explicit file wins; else manifest entries
+    PtrList* entries = newList(&arena);
+    if (o.path.len > 0)
+    {
+        str* e = (str*)arena.alloc(@sizeof(str), 8);
+        *e = o.path;
+        listPush(entries, (rawptr)e);
+    }
+    else if (man.present)
+    {
+        usize i = 0;
+        while (i < man.entries->len)
+        {
+            listPush(entries, man.entries->data[i]);
+            i++;
+        }
+    }
+    if (entries->len == 0)
+    {
+        usage();
+        return 2;
+    }
+    bool single = entries->len == 1;
+
+    // shared settings: CLI > manifest > defaults
+    str optName = o.optName.len > 0 ? o.optName
+                 : (man.present && man.opt.len > 0 ? man.opt : "O1");
+    bool optOk = false;
+    OptLevel optLevel = optLevelOf(optName, &optOk);
+    if (!optOk)
+    {
+        print("muc: bad --opt level: {}\n", optName);
+        return 2;
+    }
+    str targetName = o.targetName.len > 0 ? o.targetName
+                     : (man.present && man.target.len > 0 ? man.target : "host");
+    TargetSpec ts;
+    if (!parseTarget(targetName, &ts))
+    {
+        print("muc: unsupported --target: {}\n", targetName);
+        return 2;
+    }
+
+    i32 status = 0;
+    usize i = 0;
+    while (i < entries->len)
+    {
+        str* ep = (str*)entries->data[i];
+        i32 r = compileEntry(&arena, &man, &o, *ep, optLevel, optName,
+                             &ts, targetName, single);
+        if (r != 0 && status == 0) status = r;
+        i++;
+    }
+    return status;
+}

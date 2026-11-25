@@ -1,6 +1,9 @@
 #[[no_drop_all]]
 pub mod muc = use muc;
 pub mod analyze = use analyze;
+pub mod paths = use paths;
+pub mod manifest = use manifest;
+pub mod driver = use driver;
 pub mod modules = use modules;
 pub mod emitlib = use emitlib;
 pub mod linkx86 = use linkx86;

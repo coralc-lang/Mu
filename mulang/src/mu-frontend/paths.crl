@@ -1,0 +1,155 @@
+#[[no_drop_all]]
+// Path and filesystem helpers shared by the driver, manifest loader and
+// module resolver. All functions are pure or take an Arena for scratch
+// allocations — nothing here owns memory.
+import std::fs { statPath, getFileType, createDir, Stat, FileType, IoError };
+import core::arena { Arena };
+import core::io { readFile };
+
+// final path component without its extension (foo.mu -> foo)
+pub str stemOf(str path)
+{
+    usize lastSep = path.len;
+    usize i = path.len;
+    while (i > 0)
+    {
+        i--;
+        if (path.ptr[i] == '/' || path.ptr[i] == '\\')
+        {
+            lastSep = i + 1;
+            break;
+        }
+    }
+    if (lastSep >= path.len) lastSep = 0;
+    usize lastDot = path.len + 1;
+    i = path.len;
+    while (i > lastSep)
+    {
+        i--;
+        if (path.ptr[i] == '.')
+        {
+            lastDot = i;
+            break;
+        }
+    }
+    if (lastDot >= path.len) lastDot = path.len;
+    return str::fromParts(path.ptr + lastSep, lastDot - lastSep);
+}
+
+// directory part of a path ("." when none)
+pub str dirOf(str path)
+{
+    usize i = path.len;
+    while (i > 0)
+    {
+        i--;
+        if (path.ptr[i] == '/' || path.ptr[i] == '\\')
+            return str::fromParts(path.ptr, i);
+    }
+    return ".";
+}
+
+pub bool isDirPath(str path)
+{
+    Stat st;
+    Option<bool> found = statPath(path, &st);
+    if (found.isNone()) return false;
+    return getFileType(&st) == FileType::Directory;
+}
+
+pub bool looksLikeDir(str path)
+{
+    if (path.len > 0)
+    {
+        u8 last = path.ptr[path.len - 1];
+        if (last == '/' || last == '\\') return true;
+        usize i = path.len;
+        while (i > 0 && path.ptr[i - 1] != '/' && path.ptr[i - 1] != '\\') i = i - 1;
+        usize j = i;
+        while (j < path.len)
+        {
+            if (path.ptr[j] == '.') return false;
+            j = j + 1;
+        }
+        return true;
+    }
+    return false;
+}
+
+pub bool createDirAll(str path)
+{
+    Stat st;
+    if (isDirPath(path)) return true;
+    usize i = 0;
+    while (i < path.len)
+    {
+        if (path.ptr[i] == '/')
+        {
+            str prefix = str::fromParts(path.ptr, i);
+            if (prefix.len > 0)
+            {
+                Result<bool, IoError> r = createDir(prefix, 0o755);
+                if (r.isErr())
+                {
+                    Option<bool> recheck = statPath(prefix, &st);
+                    if (recheck.isNone()) return false;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    if (path.len > 0 && path.ptr[path.len - 1] != '/')
+    {
+        Result<bool, IoError> r = createDir(path, 0o755);
+        if (r.isErr())
+        {
+            Option<bool> recheck = statPath(path, &st);
+            if (recheck.isNone()) return false;
+        }
+    }
+    return true;
+}
+
+pub bool fileExistsLocal(str path)
+{
+    Result<str, str> r = readFile(path);
+    return r.isOk();
+}
+
+pub str joinPath(Arena* arena, str dir, str name)
+{
+    usize need = dir.len + 1 + name.len;
+    u8* buf = (u8*)arena->alloc(need + 1, 1);
+    usize k = 0;
+    usize i = 0;
+    while (i < dir.len) { buf[k] = dir.ptr[i]; k = k + 1; i = i + 1; }
+    buf[k] = '/';
+    k = k + 1;
+    i = 0;
+    while (i < name.len) { buf[k] = name.ptr[i]; k = k + 1; i = i + 1; }
+    buf[k] = 0;
+    return str::fromParts(buf, k);
+}
+
+// dir + "/" + name + "." + ext
+pub str outPathFor(Arena* arena, str outDir, str base, str ext)
+{
+    usize need = outDir.len + 1 + base.len + 1 + ext.len;
+    u8* buf = (u8*)arena->alloc(need + 1, 1);
+    usize k = 0;
+    usize i = 0;
+    while (i < outDir.len) { buf[k] = outDir.ptr[i]; k = k + 1; i = i + 1; }
+    if (outDir.len > 0 && outDir.ptr[outDir.len - 1] != '/' && outDir.ptr[outDir.len - 1] != '\\')
+    {
+        buf[k] = '/';
+        k = k + 1;
+    }
+    i = 0;
+    while (i < base.len) { buf[k] = base.ptr[i]; k = k + 1; i = i + 1; }
+    buf[k] = '.';
+    k = k + 1;
+    i = 0;
+    while (i < ext.len) { buf[k] = ext.ptr[i]; k = k + 1; i = i + 1; }
+    buf[k] = 0;
+    return str::fromParts(buf, k);
+}
