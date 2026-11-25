@@ -1,0 +1,235 @@
+#[[no_drop_all]]
+// emitlib: in-memory pipeline from MuVM asm text to a relocatable object
+// buffer. Nothing touches disk between codegen and the linker.
+//   asm text -> assembleText/a64AssembleText -> emitElf/emitCoff/emitMachO
+// TargetSpec selects arch + object format; linkFmt matches the linker
+// FMT_* constants (same numbering in x86 and arm64 linkers).
+import muvm::muvm { MuvmTarget, TargetArch, TargetOS, BackendKind, muvmTarget, muvmCompileAsmForTarget, MuvmOptions };
+import muvm::irtypes { IrModule, IrContext };
+import muvm::assembly::common { AsmParseError };
+import muvm::assembly::x86::common { AsmBytes };
+import muvm::assembly::x86::obj { AsmObject, AsmSymbol, asmObjectNew, asmObjectDeinit, emitElf, emitCoff };
+import muvm::assembly::x86::x86_64 { assembleText };
+import muvm::assembly::arm64::encode { a64AssembleText };
+import muvm::assembly::arm64::obj { emitElfA64, emitCoffA64, emitMachOa64 };
+import std::mman { alloc };
+
+pub const u8 OBJ_ELF = 0;
+pub const u8 OBJ_COFF = 1;
+pub const u8 OBJ_MACHO = 2;
+
+pub const u8 LINK_ELF_DYN = 1;    // FMT_ELF_DYN (x86 & arm64)
+pub const u8 LINK_PE_DLL = 3;     // FMT_PE_DLL  (x86 & arm64)
+pub const u8 LINK_MACHO_DYLIB = 5; // FMT_MACHO_DYLIB (arm64 only)
+
+pub struct TargetSpec
+{
+    MuvmTarget target;
+    u8 objFmt;
+    u8 linkFmt;
+    bool arm64;
+}
+
+// ---- host platform (same compile-time flag() pattern as
+// coral-common/platform.crl; override with --flag {platform=...} /
+// --flag {arch=...} when building muc itself) ----
+pub str hostOsName()
+{
+    return flag (platform) {
+        windows => "windows",
+        macos   => "macos",
+        darwin  => "macos",
+        else    => "linux",
+    };
+}
+
+pub str hostArchName()
+{
+    return flag (arch) {
+        arm64  => "arm64",
+        aarch64 => "aarch64",
+        wasm32 => "wasm32",
+        wasm64 => "wasm64",
+        else   => "x86_64",
+    };
+}
+
+bool hasPrefix(str s, str p)
+{
+    if (s.len < p.len) return false;
+    usize i = 0;
+    while (i < p.len) { if (s.ptr[i] != p.ptr[i]) return false; i++; }
+    return true;
+}
+
+// "" / "host" -> build host from compile-time flags. Triples:
+//   x86_64-linux | x86_64-windows | x86_64-macos(unsupported)
+//   aarch64-linux | aarch64-windows | aarch64-macos | arm64-*
+// bare os names ("linux", "windows", "macos") keep the host arch.
+pub bool parseTarget(str name, TargetSpec* out)
+{
+    str n = name;
+    if (n.len == 0 || n.equals("host"))
+    {
+        // host = <hostArch>-<hostOs>
+        str a = hostArchName();
+        str o = hostOsName();
+        usize need = a.len + 1 + o.len;
+        u8* buf = alloc<u8>(need + 1);
+        usize k = 0;
+        usize i = 0;
+        while (i < a.len) { buf[k] = a.ptr[i]; k++; i++; }
+        buf[k++] = '-';
+        i = 0;
+        while (i < o.len) { buf[k] = o.ptr[i]; k++; i++; }
+        buf[k] = 0;
+        n = str::fromParts((const u8*)buf, need);
+    }
+
+    bool isX64 = false;
+    bool isArm = false;
+    bool isLinux = false;
+    bool isWin = false;
+    bool isMac = false;
+
+    // known arch prefixes (longest first); '_' allowed inside arch names
+    usize alen = 0;
+    if (hasPrefix(n, "aarch64")) { isArm = true; alen = 7; }
+    else if (hasPrefix(n, "arm64")) { isArm = true; alen = 5; }
+    else if (hasPrefix(n, "x86_64") || hasPrefix(n, "x86-64") || hasPrefix(n, "amd64"))
+    {
+        isX64 = true;
+        if (hasPrefix(n, "amd64")) alen = 5;
+        else if (hasPrefix(n, "x86-64")) alen = 6;
+        else alen = 6; // x86_64
+    }
+    else
+    {
+        // bare os name -> host arch
+        isX64 = hostArchName().equals("x86_64");
+        isArm = !isX64;
+        alen = 0;
+        if (!(n.equals("linux") || n.equals("windows") || n.equals("macos") ||
+              n.equals("darwin")))
+            return false;
+    }
+
+    // remainder after arch prefix: "-os" or "_os" or ""
+    usize ri = alen;
+    while (ri < n.len && (n.ptr[ri] == '-' || n.ptr[ri] == '_')) ri++;
+    usize oend = ri;
+    while (oend < n.len && n.ptr[oend] != '-' && n.ptr[oend] != '_') oend++;
+    str os = str::fromParts(n.ptr + ri, oend - ri);
+
+    if (os.len == 0)
+    {
+        // no os token: bare arch -> host os
+        os = hostOsName();
+    }
+    if (os.equals("linux") || os.equals("gnu") || os.equals("elf")) isLinux = true;
+    else if (os.equals("windows") || os.equals("win32") || os.equals("mingw")) isWin = true;
+    else if (os.equals("macos") || os.equals("darwin") || os.equals("apple")) isMac = true;
+    else return false;
+
+    TargetOS tos;
+    u8 objFmt;
+    u8 linkFmt;
+    if (isLinux)
+    {
+        tos = TargetOS::Linux;
+        objFmt = OBJ_ELF;
+        linkFmt = LINK_ELF_DYN;
+    }
+    else if (isWin)
+    {
+        tos = TargetOS::Windows;
+        objFmt = OBJ_COFF;
+        linkFmt = LINK_PE_DLL;
+    }
+    else if (isMac)
+    {
+        tos = TargetOS::MacOS;
+        if (isX64) return false; // no x86-64 macho emitter yet
+        objFmt = OBJ_MACHO;
+        linkFmt = LINK_MACHO_DYLIB;
+    }
+    else return false;
+
+    TargetArch ta = isArm ? TargetArch::Arm64 : TargetArch::X86_64;
+    out->target = muvmTarget(ta, tos, BackendKind::Fast);
+    out->objFmt = objFmt;
+    out->linkFmt = linkFmt;
+    out->arm64 = isArm;
+    return true;
+}
+
+// host-provided symbols: every undefined symbol that is NOT a _C-mangled
+// Mu symbol becomes weak-undef. The dynamic loader resolves them from the
+// host executable's global scope at load time (engine runtime __mu_*,
+// FFI externs, libc). Undefined _C symbols stay strong so genuinely
+// missing modules still fail at link time.
+void weakHostSyms(AsmObject* obj)
+{
+    u32 i = 0;
+    while (i < obj->nsyms)
+    {
+        AsmSymbol* s = &obj->syms[i];
+        i++;
+        if (s->defined || s->section != 0) continue;
+        if (s->name.len > 2 && s->name.ptr[0] == '_' && s->name.ptr[1] == 'C') continue;
+        s->weak = true;
+        s->global = true;
+    }
+}
+
+// asm text -> relocatable object bytes (in-memory; never written to disk)
+pub Result<str, str> asmToObject(str asmText, TargetSpec* t)
+{
+    AsmObject obj = asmObjectNew();
+    AsmBytes out = AsmBytes::new();
+    AsmParseError err = AsmParseError { .msg = str::empty(), .lineNo = 0 };
+    bool ok = false;
+    str emsg = str::empty();
+
+    if (t->arm64)
+    {
+        i32 esec = 0;
+        u32 eoff = 0;
+        u32 eline = 0;
+        str em = str::empty();
+        ok = a64AssembleText(asmText, &obj, &esec, &eoff, &eline, &em);
+        if (ok) weakHostSyms(&obj);
+        if (ok)
+        {
+            if (t->objFmt == OBJ_ELF) ok = emitElfA64(&obj, &out, &err);
+            else if (t->objFmt == OBJ_COFF) ok = emitCoffA64(&obj, &out, &err);
+            else ok = emitMachOa64(&obj, &out, &err);
+        }
+        if (!ok && em.len > 0) emsg = em;
+    }
+    else
+    {
+        ok = assembleText(asmText, &obj, &err);
+        if (ok) weakHostSyms(&obj);
+        if (ok)
+        {
+            if (t->objFmt == OBJ_ELF) ok = emitElf(&obj, &out, &err);
+            else ok = emitCoff(&obj, &out, &err);
+        }
+    }
+    asmObjectDeinit(&obj);
+
+    if (!ok)
+    {
+        str m = emsg.len > 0 ? emsg : (err.msg.len > 0 ? err.msg : "assembly failed");
+        return Result<str, str>::Err { .error = m };
+    }
+    // object bytes live as long as the process; compiler exits anyway
+    return Result<str, str>::Ok { .value = str::fromParts(out.data, (usize)out.len) };
+}
+
+// IR module -> asm text (optimize + codegen, all in memory)
+pub str compileAsm(IrModule* modd, IrContext* ctx, TargetSpec* t, MuvmOptions o)
+{
+    return muvmCompileAsmForTarget(modd, ctx, t->target, o);
+}

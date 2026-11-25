@@ -16,15 +16,21 @@ use backend::types;
 
 pub extend Backend
 {
-    // lazily-created extern shell: __mu_trap(usize kind, usize a, usize b,
-    // usize file, usize line, usize fn) -> void  ("c" linkage, raw name)
+    // lazily-created extern shell matching coral's `_trap` and the muvm
+    // safety pass: __mu_trap(i64 kind, i64 a, i64 b, i8* file, i64 line,
+    // i8* fn) -> void  ("c" linkage, raw name)
     IrFunc* trapFuncFor()
     {
         if (self.trapFunc != null) return self.trapFunc;
         IrType* ty64 = self.ctx->tyInt(64);
+        IrType* cstr = self.ctx->tyPtr(self.ctx->tyInt(8));
         IrType** pts = (IrType**)self.arena->alloc(6 * @sizeof(IrType*), 8);
-        usize i = 0;
-        while (i < 6) { pts[i] = ty64; i++; }
+        pts[0] = ty64;
+        pts[1] = ty64;
+        pts[2] = ty64;
+        pts[3] = cstr;
+        pts[4] = ty64;
+        pts[5] = cstr;
         self.trapFunc = self.externShellForTy("__mu_trap", self.ctx->tyVoid(), pts, 6);
         return self.trapFunc;
     }
@@ -68,6 +74,21 @@ pub extend Backend
         return b != null ? &b->base : v;
     }
 
+    // bitcast a string-const value to i8* for the trap's file/fn params
+    IrValue* trapCStr(IrValue* v)
+    {
+        IrType* cstr = self.ctx->tyPtr(self.ctx->tyInt(8));
+        if (v->type == cstr) return v;
+        IrInst* b = self.builder.bitcast(v, cstr);
+        return b != null ? &b->base : v;
+    }
+
+    IrValue* nullCStr()
+    {
+        // last-resort null i8* (only reached on alloc failure)
+        return self.ctx->constInt(self.ctx->tyPtr(self.ctx->tyInt(8)), 0);
+    }
+
     // emit `__mu_trap(kind, a, b, file, line, fn)` + unreachable in the
     // CURRENT block (caller has already branched here on the failing check)
     void emitTrapNow(Loc loc, u64 kind, IrValue* a, IrValue* b)
@@ -80,11 +101,11 @@ pub extend Backend
         args[1] = self.trapArgI64(a);
         args[2] = self.trapArgI64(b);
         IrValue* fv = self.cstrConst(self.diags != null ? self.diags->file : str::empty());
-        args[3] = fv != null ? self.trapArgI64(fv) : self.ctx->constInt(ty64, 0);
+        args[3] = fv != null ? self.trapCStr(fv) : self.nullCStr();
         args[4] = self.ctx->constInt(ty64, (u64)loc.line);
         str fn = self.func != null ? self.func->base.name : str::empty();
         IrValue* nv = self.cstrConst(fn);
-        args[5] = nv != null ? self.trapArgI64(nv) : self.ctx->constInt(ty64, 0);
+        args[5] = nv != null ? self.trapCStr(nv) : self.nullCStr();
         self.builder.call(&tf->base, args, 6);
         self.builder.unreachable();
     }

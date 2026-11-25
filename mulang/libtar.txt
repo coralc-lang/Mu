@@ -1,0 +1,38 @@
+
+/home/cerie/Documents/Mu/mulang/libtest.so:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000000000120 <_CNf3addEFii_i>:
+ 120:	55                   	push   %rbp
+ 121:	48 89 e5             	mov    %rsp,%rbp
+ 124:	48 83 ec 60          	sub    $0x60,%rsp
+ 128:	48 89 7d f8          	mov    %rdi,-0x8(%rbp)
+ 12c:	48 89 75 f0          	mov    %rsi,-0x10(%rbp)
+ 130:	48 8b 45 f8          	mov    -0x8(%rbp),%rax
+ 134:	48 8b 4d f0          	mov    -0x10(%rbp),%rcx
+ 138:	48 01 c8             	add    %rcx,%rax
+ 13b:	48 89 45 e8          	mov    %rax,-0x18(%rbp)
+ 13f:	48 8b 45 e8          	mov    -0x18(%rbp),%rax
+ 143:	eb 00                	jmp    145 <.L_CNf3addEFii_i_epilogue>
+
+0000000000000145 <.L_CNf3addEFii_i_epilogue>:
+ 145:	48 89 ec             	mov    %rbp,%rsp
+ 148:	5d                   	pop    %rbp
+ 149:	c3                   	ret
+
+000000000000014a <_CNf6answerEF_i>:
+ 14a:	55                   	push   %rbp
+ 14b:	48 89 e5             	mov    %rsp,%rbp
+ 14e:	48 83 ec 50          	sub    $0x50,%rsp
+
+0000000000000152 <.L_CNf6answerEF_i_BB6>:
+ 152:	48 b8 2a 00 00 00 00 	movabs $0x2a,%rax
+ 159:	00 00 00 
+ 15c:	eb 00                	jmp    15e <.L_CNf6answerEF_i_epilogue>
+
+000000000000015e <.L_CNf6answerEF_i_epilogue>:
+ 15e:	48 89 ec             	mov    %rbp,%rsp
+ 161:	5d                   	pop    %rbp
+ 162:	c3                   	ret

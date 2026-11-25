@@ -4,7 +4,7 @@ strict = true;
 build "muc" {
     root       = "src/";
     entry      = "mu-frontend/muc.crl";
-    opt        = "debug";
+    opt        = "release";
     output     = "build/muc";
     module_map = ".coral/modules.map";
     cache_dir  = ".coral/cache";

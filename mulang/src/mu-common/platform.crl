@@ -1,0 +1,20 @@
+pub str hostOs()
+{
+    return flag (host) {
+        windows => "windows",
+        linux => "linux",
+        android => "android",
+        macos => "macos",
+        else => "Invalid platform! select one at compiler build time!",
+    };
+}
+
+pub str hostArch()
+{
+    return flag (arch) {
+        arm64 => "arm64",
+        x86_64 => "x86_64",
+        wasm32 => "wasm32",
+        else => "Invalid Arch! select one at compiler build time!",
+    };
+}

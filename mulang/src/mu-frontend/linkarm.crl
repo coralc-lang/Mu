@@ -1,0 +1,45 @@
+#[[no_drop_all]]
+// aarch64 linker shim: object bytes -> shared lib, all in memory.
+// linkFmt: LINK_ELF_DYN (1), LINK_PE_DLL (3) or LINK_MACHO_DYLIB (5).
+import muvm::linker::arm64::link { Linker, configFor, Arch, Config };
+import muvm::linker::arm64::elf { FMT_ELF_DYN, FMT_PE_DLL, FMT_MACHO_DYLIB };
+import std::string { String };
+import std::ios { eprintln };
+
+pub bool linkArm64Obj(str objData, u8 linkFmt, str outPath, str moduleName)
+{
+    Config cfg = configFor(Arch::AArch64);
+    if (linkFmt == FMT_ELF_DYN)
+    {
+        cfg.outFmt = FMT_ELF_DYN;
+        cfg.entry = str::empty();
+    }
+    else if (linkFmt == FMT_PE_DLL)
+    {
+        cfg.outFmt = FMT_PE_DLL;
+        cfg.isDll = true;
+        cfg.entry = str::empty();
+    }
+    else if (linkFmt == FMT_MACHO_DYLIB)
+    {
+        cfg.outFmt = FMT_MACHO_DYLIB;
+        cfg.entry = str::empty();
+    }
+    else
+    {
+        eprintln("muc: unsupported arm64 link format {}", linkFmt);
+        return false;
+    }
+
+    Linker lk = Linker::new(cfg);
+    lk.setExportAll(true);
+    if (moduleName.len > 0) lk.setModuleName(moduleName);
+    lk.addObject("muc.o", objData);
+
+    String err = String::new();
+    bool ok = lk.write(outPath, &err);
+    if (!ok) eprintln("muc: link: {}", err.asView());
+    err.free();
+    lk.dispose();
+    return ok;
+}

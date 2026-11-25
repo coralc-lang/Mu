@@ -2,3 +2,6 @@
 pub mod muc = use muc;
 pub mod analyze = use analyze;
 pub mod modules = use modules;
+pub mod emitlib = use emitlib;
+pub mod linkx86 = use linkx86;
+// pub mod linkarm = use linkarm; // arm64 linker port WIP — uncomment when done

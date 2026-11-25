@@ -158,10 +158,20 @@ str canonModPath(Arena* arena, str filePath, PtrList* segs, usize k)
 }
 
 // forward decl
-bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed);
+bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, PtrList* roots, bool* failed);
 
-// process one file's DcUse decls: resolve spec paths to files, load them
-void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
+// does `segs[0,k)` resolve to a file under `dir`? returns path or ""
+str resolveUnder(Arena* arena, str dir, PtrList* segs, usize k)
+{
+    str mp = modPathFor(arena, dir, segs, k);
+    if (fileExists(mp)) return mp;
+    return str::empty();
+}
+
+// process one file's DcUse decls: resolve spec paths to files, load them.
+// Resolution order per prefix length: importing file's dir first, then
+// each manifest search root in order.
+void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* arena, PtrList* loaded, PtrList* roots, bool* failed)
 {
     str dir = dirName(filePath);
     usize i = 0;
@@ -186,11 +196,21 @@ void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* ar
             usize k = segs->len;
             while (k > 0 && !*failed)
             {
-                str mp = modPathFor(arena, dir, segs, k);
-                if (fileExists(mp))
+                str mp = resolveUnder(arena, dir, segs, k);
+                if (mp.len == 0 && roots != null)
+                {
+                    usize ri = 0;
+                    while (ri < roots->len && mp.len == 0)
+                    {
+                        str* root = (str*)roots->data[ri];
+                        ri++;
+                        if (root != null) mp = resolveUnder(arena, *root, segs, k);
+                    }
+                }
+                if (mp.len > 0)
                 {
                     str cp = canonModPath(arena, mp, segs, k);
-                    loadFileModules(mp, cp, rootDecls, arena, loaded, failed);
+                    loadFileModules(mp, cp, rootDecls, arena, loaded, roots, failed);
                 }
                 if (k == 0) break;
                 k--;
@@ -201,7 +221,7 @@ void loadUseSpecs(str filePath, PtrList* ownDecls, PtrList* rootDecls, Arena* ar
 
 // parse `path` and append its decls to `decls`; recurse into its uses.
 // `loaded` holds canonical path strings already processed.
-bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, bool* failed)
+bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, PtrList* loaded, PtrList* roots, bool* failed)
 {
     // dedupe by path string
     usize i = 0;
@@ -241,13 +261,14 @@ bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, Pt
         i++;
     }
     // recurse into this module's own uses
-    loadUseSpecs(path, mdecls, rootDecls, arena, loaded, failed);
+    loadUseSpecs(path, mdecls, rootDecls, arena, loaded, roots, failed);
     return !*failed;
 }
 
 // entry: after the root file is parsed, pull in everything it `use`s.
+// `roots` are extra search dirs (manifest [lib] paths); may be null.
 // Returns false on module load/parse failure (diagnostics already printed).
-pub bool loadModules(str rootPath, PtrList* decls, Arena* arena)
+pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots)
 {
     PtrList* loaded = newList(arena);
     bool failed = false;
@@ -259,7 +280,7 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena)
         if (rd != null && rd->modPath.len == 0) rd->modPath = str::empty();
         ri++;
     }
-    loadUseSpecs(rootPath, decls, decls, arena, loaded, &failed);
+    loadUseSpecs(rootPath, decls, decls, arena, loaded, roots, &failed);
     return !failed;
 }
 
@@ -296,6 +317,7 @@ pub bool loadModuleFile(str path, PtrList* decls, Arena* arena)
         else mb[o++] = path.ptr[i];
     }
     str cp = str::fromParts(mb, o);
-    loadFileModules(path, cp, decls, arena, loaded, &failed);
+    PtrList* noRoots = newList(arena);
+    loadFileModules(path, cp, decls, arena, loaded, noRoots, &failed);
     return !failed;
 }
