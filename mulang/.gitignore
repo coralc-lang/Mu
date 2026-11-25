@@ -1,2 +1,5 @@
 **/.coral/
-**/build/
+**/build/*.so
+*.wir
+.mu-cache/
+*.o

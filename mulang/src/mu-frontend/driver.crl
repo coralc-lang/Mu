@@ -139,16 +139,15 @@ str libExt(TargetSpec* t)
 // Fingerprint covers entry source, every module file (path+mtime+size),
 // the prelude, and the build flags — anything that can change the output.
 
-u64 fnv1a(str s, u64 h)
+void fnv1a(str s, u64* h)
 {
     usize i = 0;
     while (i < s.len)
     {
-        h ^= (u64)s.ptr[i];
-        h *= 1099511628211UL;
+        *h ^= (u64)s.ptr[i];
+        *h *= 1099511628211UL;
         i++;
     }
-    return h;
 }
 
 void fnvBytes(str s, u64* h)
@@ -236,9 +235,9 @@ str entryTag(Arena* arena, str entryPath)
 {
     u64 ph = 1469598103934665603UL;
     fnv1a(entryPath, &ph);
-    str hs = hexOf(ph & 0xFFFFFFFFUL, arena);
-    // keep first 8 hex chars
-    str short = str::fromParts(hs.ptr, 8);
+    str hs = hexOf(ph, arena);
+    // keep last 8 hex chars (low 32 bits of the hash)
+    str short = str::fromParts(hs.ptr + 8, 8);
     str stem = stemOf(entryPath);
     usize need = stem.len + 1 + 8;
     u8* buf = (u8*)arena->alloc(need + 1, 1);
@@ -334,7 +333,11 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
             if (!fileExistsLocal(prelude)) prelude = "/home/cerie/Documents/Mu/mulang/lib/prelude.mu";
         }
         preludeUsed = prelude;
-        if (!loadModuleFile(prelude, decls, arena)) return 1;
+        if (!loadModuleFile(prelude, decls, arena))
+        {
+            eprintln("muc: cannot load prelude: {}", prelude);
+            return 1;
+        }
     }
 
     // `use`d modules — tracked for the cache fingerprint
@@ -342,6 +345,7 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
     if (diags.errors == 0 && !loadModules(entryPath, decls, arena,
                                        man->present ? man->roots : null, modFiles))
     {
+        eprintln("muc: module load failed");
         return 1;
     }
 
@@ -412,6 +416,7 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
     // and when [build] cache = false.
     bool wantCache = (man->flags & MF_NOCACHE) == 0;
     str cacheDir = "";
+    str tagDir = "";
     str tag = "";
     str hashHex = "";
     str artifact = "";
@@ -423,25 +428,37 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
         hashHex = hexOf(h, arena);
         cacheDir = cacheDirFor(arena, man);
         tag = entryTag(arena, entryPath);
-        artifact = joinPath(arena, cacheDir, tag);
-        artifact = joinPath(arena, artifact, hashHex);
-        artifact = joinPath(arena, artifact, ext);
-        keyFile = joinPath(arena, cacheDir, tag);
-        keyFile = joinPath(arena, keyFile, "key");
+        tagDir = joinPath(arena, cacheDir, tag);
+        // artifact name: <hash>.<ext>
+        usize hn = hashHex.len + 1 + ext.len;
+        u8* hbuf = (u8*)arena->alloc(hn + 1, 1);
+        usize hk = 0;
+        usize hi = 0;
+        while (hi < hashHex.len) { hbuf[hk] = hashHex.ptr[hi]; hk++; hi++; }
+        hbuf[hk++] = '.';
+        hi = 0;
+        while (hi < ext.len) { hbuf[hk] = ext.ptr[hi]; hk++; hi++; }
+        hbuf[hk] = 0;
+        str hashName = str::fromParts(hbuf, hk);
+        artifact = joinPath(arena, tagDir, hashName);
+        keyFile = joinPath(arena, tagDir, "key");
 
         Result<str, str> kr = readFile(keyFile);
-        if (kr.isOk() && kr.unwrap().equals(hashHex))
+        if (kr.isOk())
         {
-            Result<str, str> ar = readFile(artifact);
-            if (ar.isOk())
+            if (kr.unwrap().equals(hashHex))
             {
-                str dir = dirOf(outPath);
-                if (dir.len > 1) createDirAll(dir);
-                Result<str, str> wf = writeString(outPath, ar.unwrap());
-                if (wf.isOk())
+                Result<str, str> ar = readFile(artifact);
+                if (ar.isOk())
                 {
-                    print("fresh {} (cached)\n", outPath);
-                    return 0;
+                    str dir = dirOf(outPath);
+                    if (dir.len > 1) createDirAll(dir);
+                    Result<str, str> wf = writeString(outPath, ar.unwrap());
+                    if (wf.isOk())
+                    {
+                        print("fresh {} (cached)\n", outPath);
+                        return 0;
+                    }
                 }
             }
         }
@@ -463,7 +480,7 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
     // store artifact for next time
     if (wantCache)
     {
-        createDirAll(cacheDir);
+        createDirAll(tagDir);
         Result<str, str> ar = readFile(outPath);
         if (ar.isOk())
         {
@@ -490,6 +507,10 @@ pub i32 cli()
     str cmd = cmdOpt.unwrap();
     usize pos = 0;
     Options o = emptyOptions();
+
+    // skip argv[0] (program name)
+    Option<str> prog = nextArg(cmd, &pos);
+    (void)prog;
 
     loop {
         Option<str> moreOpt = nextArg(cmd, &pos);

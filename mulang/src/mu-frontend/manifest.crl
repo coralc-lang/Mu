@@ -213,11 +213,19 @@ pub Manifest loadManifest(Arena* arena, str manifestPath, str cliProfile)
     v = doc.getIn("project", "version");
     if (v.isSome()) m.version = arenaStr(arena, tomlStr(v.unwrap()));
     v = doc.getIn("project", "entry");
-    if (v.isSome()) pushStrList(arena, m.entries, joinPath(arena, m.dir, tomlStr(v.unwrap())));
+    if (v.isSome())
+    {
+        TomlValue* ev = v.unwrap();
+        if (ev->type == TomlValueType::String)
+            pushStrList(arena, m.entries, joinPath(arena, m.dir, tomlStr(ev)));
+        else
+            readStrArray(arena, ev, m.dir, m.entries);
+    }
     v = doc.getIn("project", "entries");
     if (v.isSome()) readStrArray(arena, v.unwrap(), m.dir, m.entries);
 
     v = doc.getIn("lib", "paths");
+    if (v.isNone()) v = doc.getIn("lib", "roots");
     if (v.isSome()) readStrArray(arena, v.unwrap(), m.dir, m.roots);
     v = doc.getIn("lib", "prelude");
     if (v.isSome()) m.prelude = arenaStr(arena, tomlStr(v.unwrap()));
