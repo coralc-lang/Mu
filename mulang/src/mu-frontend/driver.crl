@@ -204,7 +204,7 @@ str hexOf(u64 v, Arena* arena)
 // fingerprint of everything that can change the linked artifact
 u64 fingerprint(Arena* arena, str entryPath, str entrySrc,
                 PtrList* modFiles, str preludePath, str optName,
-                str targetName, u32 manFlags)
+                str targetName, u32 manFlags, str manName, str manVersion)
 {
     u64 h = 1469598103934665603UL; // FNV offset, salted below
     fnv1a("muc-cache-v1", &h);
@@ -214,6 +214,8 @@ u64 fingerprint(Arena* arena, str entryPath, str entrySrc,
     fnv1a(optName, &h);
     fnv1a(targetName, &h);
     fnvU64((u64)manFlags, &h);
+    fnv1a(manName, &h);
+    fnv1a(manVersion, &h);
     usize i = 0;
     while (i < modFiles->len)
     {
@@ -424,7 +426,8 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
     if (wantCache)
     {
         u64 h = fingerprint(arena, entryPath, src, modFiles, preludeUsed,
-                            optName, targetName, man->flags);
+                            optName, targetName, man->flags,
+                            man->name, man->version);
         hashHex = hexOf(h, arena);
         cacheDir = cacheDirFor(arena, man);
         tag = entryTag(arena, entryPath);
