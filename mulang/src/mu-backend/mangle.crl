@@ -183,7 +183,11 @@ pub struct Mangler
         return str { .ptr = (const u8*)buf, .len = op };
     }
 
-    // method: _C N<owner>::<method> E M selftype F params _ ret
+    // method: _C N<owner>::<method> E M<self-kind> F params _ ret
+    // self-kind per mangle.md: v = implicit self (pointer is an impl
+    // detail), p = self*, c = const self*. Mu only has implicit `self`,
+    // so every method encodes 'v'; the receiver type lives in the owner
+    // segment and the self param is excluded from F (it "lives in M").
     pub str methodSym(str ownerPath, str method, RType* ownerRt, PtrList* params, RType* ret)
     {
         usize cap = 8 + (ownerPath.len + method.len) * 2 + (params != null ? params->len * 4 : 0) + 24;
@@ -192,7 +196,7 @@ pub struct Mangler
         buf[op++] = '_'; buf[op++] = 'C';
         self.memberScope(buf, &op, ownerPath, method, ownerRt != null ? ownerRt->args : null);
         buf[op++] = 'M';
-        self.ty(buf, &op, ownerRt);
+        buf[op++] = 'v';
         self.fnTail(buf, &op, params, ret);
         return str { .ptr = (const u8*)buf, .len = op };
     }

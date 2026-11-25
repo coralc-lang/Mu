@@ -20,6 +20,7 @@ Length-prefixed identifiers make the format unambiguous. Any identifier characte
 
 ```
 function : [ "M" self ] "F" param* "_" ret
+           self := v (by value) | p (self*) | c (const self*)
 global   : "G"
 trait impl segment : "X" scope   // inside the path: Point, then X<trait>, then method
 ```
