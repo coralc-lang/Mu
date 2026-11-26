@@ -5,7 +5,7 @@ import muvm::irtypes { IrContext, IrInst, IrValue, IrBlock, IrFunc, IrType, IrOp
 import muvm::irOps { IrICmpPred };
 import std::mman { alloc };
 
-use backend::base { Backend, LoopCtx };
+use backend::base { Backend, LoopCtx, Binding };
 use backend::types;
 use ast::ast {
     Loc, Op, Expr, ExprKind, Type, TypeKind, Stmt, StmtKind, Decl, DeclKind, Param,
@@ -329,6 +329,7 @@ pub extend Backend
         if (iv == null) return;
         self.builder.store(start, iv);
         str vn = s->pat != null && s->pat->kind == PatternKind::PatBinding ? s->pat->text : str::empty();
+        Binding* savedB = self.bindings;
         self.pushBinding(vn, iv, rt->elem, true);
 
         self.builder.pos(header, null);
@@ -358,7 +359,7 @@ pub extend Backend
         self.builder.pos(exit, null);
         self.curBlock = exit;
         self.loops = lp->next;
-        self.discardBindings(); // pop loop var (bindings stack is flat — see note)
+        self.bindings = savedB; // pop loop var + body bindings, keep outer scope
     }
 
     // for x in array/slice — index loop 0..len
@@ -404,6 +405,7 @@ pub extend Backend
         if (iv == null) return;
         self.builder.store(self.ctx->constInt(self.ctx->tyInt(64), 0), iv);
         str vn = s->pat != null && s->pat->kind == PatternKind::PatBinding ? s->pat->text : str::empty();
+        Binding* savedB = self.bindings;
         self.pushBinding(vn, iv, mkType(self.arena, RtKind::RtUInt, 64, "usize", null, null), true);
 
         self.builder.pos(header, null);
@@ -458,7 +460,7 @@ pub extend Backend
         self.builder.pos(exit, null);
         self.curBlock = exit;
         self.loops = lp->next;
-        self.discardBindings();
+        self.bindings = savedB; // pop loop var + body bindings, keep outer scope
     }
 
     void lowerBreak(Stmt* s)

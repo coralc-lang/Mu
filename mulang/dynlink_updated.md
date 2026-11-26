@@ -483,3 +483,144 @@ nm -D out.so                              # real_host_sym shows U
 # runtime: host exports it; dlopen binds. Missing -> loud dlopen error.
 ```
 win64 style inconsistency (intentional): defined funcs on win64 emit .def name; .scl 2; .type 32; .endef — but .def isn't even in this assembler's directive table (dead text). My dyn externs emit .type @function unconditionally, which the assembler does parse → real ComplexType: Function in COFF. Functionally better; just not byte-identical convention. will be fixed later.
+
+---
+
+# Implementation status — x86 ELF linker (done)
+
+## Final names
+
+- **Config flag**: `Config.allowDynUndef` (`linker/x86/link.crl`),
+  default `false`, set by the caller — not implied by `outFmt`.
+- **Object marker**: `GlobalDef.isDynUndef` (`linker/x86/resolve.crl`),
+  sibling to `isImport`.
+- **IR side** (unchanged): `EXTERN_LIB_DYN` = `"dyn"` in
+  `lib/muvm/base/irtypes.crl`; text form
+  `func @name(args) ret extern "dyn" "sym";` (two strings required).
+
+## What the linker does (x86-64, `FMT_ELF_DYN` only)
+
+- `resolveSyms(..., allowDynUndef, ...)`: unresolved **strong**
+  `SHN_UNDEF`s become `GlobalDef { shndx=SHN_UNDEF, bind=STB_GLOBAL,
+  type=sym->type, isDynUndef=true }` instead of erroring. Weak-undef→0
+  and script-symbol/`imps` precedence are unchanged; a real definition
+  or archive member anywhere still wins.
+- Any other `outFmt` + `isDynUndef` defs → hard error
+  ("only supported for ELF shared object output"); i386 → hard error
+  (i386 PLT needs absolute addressing that cannot slide).
+- Layout (`linker/x86/layout.crl`): `.plt` = nDynUndef × 16 appended to
+  `.text`; `.got.plt` = nDynUndef × 8 inside `.data` (`L->gotOff`);
+  `.rela.plt` = nDynUndef × 24 after `.rela.dyn` in `.rodata`
+  (`L->jmpRelOff`/`jmpRelSize`). `.dynamic` grows 9 → 14 entries:
+  adds `DT_PLTGOT`, `DT_JMPREL`, `DT_PLTRELSZ`, `DT_PLTREL=DT_RELA`,
+  `DT_BIND_NOW`.
+- Canonical-PLT simplification (v1, functions only): `def->value` =
+  PLT stub vaddr, `def->iatAddr` = GOT slot vaddr, assigned post-layout.
+  `defAddress` returns the stub for `isDynUndef`, so `PC32`/`PLT32`
+  (S+A−P) and `ABS64` (S+A + `RELATIVE` fixup, already counted by
+  `_countAbs`) all work unchanged. `ABS32`/`32S` still error
+  ("cannot slide") — GLOB_DAT/GOT data refs are the v2 item.
+- Emit (`linker/x86/emit.crl`): `.dynsym` gets `UND GLOBAL DEFAULT
+  <type>` entries (index = defs position + 1, shared with `.hash`);
+  `.rela.plt` gets `R_X86_64_JUMP_SLOT` (r_offset = GOT slot vaddr,
+  addend 0); PLT stubs are `ff 25 <disp32>` `jmp *got(%rip)` with
+  zeroed GOT slots (safe under `DT_BIND_NOW`). `.symtab` writes the
+  undef with `shndx=0, value=0`.
+
+## Verified
+
+- `readelf -sW out.so`: `FUNC GLOBAL DEFAULT UND <sym>` in `.dynsym`
+  and `.symtab`; `nm -D` shows `U`.
+- `readelf -dW`: `DT_PLTGOT/DT_JMPREL/DT_PLTRELSZ/DT_PLTREL/
+  DT_BIND_NOW`, **no `DT_NEEDED`** for the provider.
+- `readelf -rW`: `R_X86_64_JUMP_SLOT` per dyn-undef;
+  `.quad sym` data refs → `R_X86_64_RELATIVE` with addend = PLT stub.
+- Runtime: host compiled `-rdynamic` exporting the symbol;
+  `dlopen(RTLD_NOW)` + `dlsym` + call returns correctly; absent
+  symbol → loud `dlopen` error. Two-undef ordering verified.
+- Regression: plain `.so` (no undefs) emits no `.plt`/`.rela.plt`;
+  exe link unaffected; `--dyn-undef` without `--shared` errors.
+
+## Remaining
+
+- Exe opt-in (`FMT_ELF_EXE` + flag → reuse `elfDynExe` PLT machinery).
+- PE-dll path (COFF `__imp_`/use records).
+- arm64 linker port (`linker/arm64/` — same design, Mach-O bind
+  opcodes for `FMT_MACHO_DYLIB`).
+- v2 data externs: `IrGlobal` `externLib`/`externSym` fields +
+  `global dyn @name` IR syntax, `R_X86_64_GOTPCREL` asm reloc kind,
+  GLOB_DAT relocs.
+# Implementation status — all backends (done)
+
+`Config.allowDynUndef` + `Config.dynUndefDll` (`linker/{x86,arm64}/link.crl`)
+now cover every supported output. Per-format mechanism:
+
+## ELF shared object (`FMT_ELF_DYN`) — x86-64 and AArch64
+
+Same design on both arches (`isDynUndef` defs, canonical PLT, JUMP_SLOT,
+`DT_BIND_NOW`, no `DT_NEEDED`). arm64 stub is
+`adrp x16,slot@PAGE; ldr x17,[x16,#off]; br x17; nop` (16-byte stride);
+relocs are `R_AARCH64_JUMP_SLOT` (1026) / `R_AARCH64_RELATIVE` (1027).
+
+## ELF executable (`FMT_ELF_EXE`) — x86-64 and AArch64
+
+Opt-in via the same flag. Instead of `isDynUndef` defs, leftover strong
+undefs become `Imports.addElf("", name)` records (kind=1, empty dll) →
+ordinary `isImport` defs → the existing `elfDynExe` machinery emits
+dynsym UND entries, `JUMP_SLOT`s, PLT stubs and GOT slots. `elfLibs`
+skips empty dll names so **no `DT_NEEDED`** is produced; real shared-lib
+inputs still contribute theirs. Result: `ET_EXEC`/`ET_DYN` exe with
+`PT_INTERP`, `.dynsym`, `.hash`, `.rela.plt`, `DT_BIND_NOW` — symbols
+resolve from the global scope (exe, preloads, libc).
+
+Verified: x86 exe runs under `LD_PRELOAD=libprov.so` (exit 0) and fails
+loudly (`symbol lookup error`) without it; arm64 exe verified under
+qemu-aarch64 with the same preload pattern.
+
+## PE (`FMT_PE_EXE` / `FMT_PE_DLL`) — x86-64 and AArch64
+
+Windows has no global-scope resolution — imports must name a DLL.
+`allowDynUndef` on PE output therefore requires
+`Config.dynUndefDll`; leftover strong undefs become ordinary import
+records (`Imports.add(dll, name)`) → the existing thunk + `.idata`
+machinery, unchanged. `dynUndefDll` empty → hard error at link time.
+
+Verified: `llvm-objdump -p` shows `DLL Name: hostapp.exe` /
+`real_host_sym` hint-name import on both arches; arm64 thunk is
+`adrp/ldr/br` through the IAT (was x86 `ff 25` bytes — fixed), and
+`.quad sym` gets a `DIR64` base reloc.
+
+## Mach-O (`FMT_MACHO_EXE` / `FMT_MACHO_DYLIB`) — AArch64
+
+No flag needed and none used: `machoImports` already converts **every**
+unresolved symbol into a loader-resolved import (bind opcodes). Verified:
+`llvm-objdump --macho --bind` shows `real_host_sym` bound flat-namespace
+in both `__data` slots.
+
+## wasm32
+
+No linker work: `extern "dyn" "sym"` emits `(import "dyn" "sym")` and
+every wasm import is host-resolved. Verified the import survives
+`wasmlink` into the output module.
+
+## Latent arm64 clone bugs fixed along the way
+
+- `finalizeElfDyn` emitted `R_X86_64_RELATIVE` (8) → now
+  `R_AARCH64_RELATIVE` (1027).
+- `_writeDynExeTables` emitted `R_X86_64_JUMP_SLOT` (7) → now 1026.
+- `_writeDynExeStubs` emitted x86 `ff 25` PLT bytes → now aarch64
+  `adrp/ldr/br` (16-byte stride kept).
+- PE `.text` thunks emitted `ff 25` → now 12-byte `adrp/ldr/br`, stride
+  8→12 in layout + `thunkAddr` assignment.
+- `elfInterp` returned `/lib64/ld-linux-x86-64.so.2` → now
+  `/lib/ld-linux-aarch64.so.1`.
+- `emitCoffA64` wrote long symbol names in the `/nnn` *section-name*
+  form → now `{0,0,0,0,strtabOff}` per the COFF symbol convention
+  (matches `assembly/x86/obj.crl`). This broke every arm64 COFF object
+  with a >8-char global name.
+
+## Remaining
+
+- v2 data externs (IR `externLib`/`externSym` on `IrGlobal`,
+  `global dyn @name` syntax, `R_*_GOTPCREL` asm reloc, GLOB_DAT) —
+  unchanged from before; canonical-PLT covers `.quad`/address-of today.

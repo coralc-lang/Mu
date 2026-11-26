@@ -366,12 +366,15 @@ pub struct Checker
 
     RType* substLookup(str n)
     {
-        usize i = 0;
-        while (i < self.substNames->len)
+        // most-recent binding wins — nested generics push an inner `T`
+        // that must shadow the outer one (scanning forward returns the
+        // stale outer binding)
+        usize i = self.substNames->len;
+        while (i > 0)
         {
+            i--;
             str* p = (str*)self.substNames->data[i];
             if (p != null && (*p).equals(n)) return (RType*)self.substVals->data[i];
-            i++;
         }
         return null;
     }
