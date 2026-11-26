@@ -176,10 +176,10 @@ pub MuStrRet __mu_str_upper(usize lp, usize ll)
             i++;
         }
     }
-    MuStrRet r;
-    r.data = np;
-    r.len = ll;
-    return r;
+    return MuStrRet {
+        .data = np,
+        .len = ll
+    };
 }
 
 // trim ASCII whitespace (space, \t, \n, \r) from both ends; returns a view
@@ -199,8 +199,32 @@ pub MuStrRet __mu_str_trim(usize lp, usize ll)
         u8 c = s[e - 1];
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { e--; } else { break; }
     }
-    MuStrRet r;
+    MuStrRet {
+        .
+    }
     r.data = lp + b;
     r.len = e - b;
     return r;
+}
+
+// reverse bytes in place into a fresh allocation — O(n), engine-side
+#[[no_mangle]]
+pub MuStrRet __mu_str_reverse(usize lp, usize ll)
+{
+    usize np = muStrAlloc(ll);
+    if (ll > 0 && np != 0)
+    {
+        u8* s = (u8*)lp;
+        u8* d = (u8*)np;
+        usize i = 0;
+        while (i < ll)
+        {
+            d[i] = s[ll - 1 - i];
+            i++;
+        }
+    }
+    return MuStrRet {
+        .data = np,
+        .len = ll
+    };
 }

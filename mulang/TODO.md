@@ -31,7 +31,7 @@
 - [ ] `mulang/lib/` string module: `str` methods already lower to
   `__mu_str_*` externs (implemented engine-side in `src/script/mustr.crl`);
   add Mu-side `lib/string.mu` wrappers if the language wants them
-- [ ] `Array<T> = [literal]` conversion (lib Array {data,cap} vs builtin
+- [x] ~~`Array<T> = [literal]`~~ — REJECTED by user (builtin RtArray vs lib Array layouts intentionally differ)
   {ptr,len,cap} layouts differ — needs lowering in `lowerVar`)
 - [ ] Builtin containers `Set/Queue/Pool/Map/Bitset` `.new()` + methods
   (backend has no `Type::new()` resolution — engine-side opaque handles)
