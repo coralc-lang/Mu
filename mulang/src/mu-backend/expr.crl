@@ -1415,6 +1415,23 @@ pub extend Backend
         IrValue* cur = self.loadVal(addr, dt != null ? dt : self.ctx->tyInt(32));
         IrValue* rhs = self.lowerExpr(e->b);
         if (cur == null || rhs == null) return null;
+        // str += str -> concat + store (same lowering as binary `+`)
+        if (e->op == Op::AddA && tt != null && tt->kind == RtKind::RtStr)
+        {
+            RType* rt2 = self.rtOfExpr(e->b);
+            if (rt2 != null && rt2->kind == RtKind::RtStr && dt != null)
+            {
+                Expr* be = newExpr(self.arena, ExprKind::Binary, e->loc);
+                be->a = e->a;
+                be->b = e->b;
+                be->op = Op::Add;
+                be->rtype = tt;
+                IrValue* cat = self.lowerStrBinary(be, tt);
+                if (cat == null) return null;
+                self.copyAgg(addr, cat, dt, 0);
+                return cat;
+            }
+        }
         // aggregate compound -> builtin method (v += w -> v.add(w))
         if (self.irIsAgg(cur->type) || (dt != null && self.irIsAgg(dt)))
         {
