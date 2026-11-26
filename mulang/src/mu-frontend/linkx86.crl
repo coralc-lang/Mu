@@ -13,6 +13,9 @@ pub bool linkX86Obj(str objData, u8 linkFmt, str outPath, str moduleName)
     {
         cfg.outFmt = FMT_ELF_DYN;
         cfg.entry = str::empty();
+        // __mu_* externs are extern "dyn" — loader-resolved undefs the
+        // engine/host provides at dlopen time (see muvm dynlink spec)
+        cfg.allowDynUndef = true;
     }
     else if (linkFmt == FMT_PE_DLL)
     {

@@ -163,25 +163,6 @@ pub bool parseTarget(str name, TargetSpec* out)
     return true;
 }
 
-// host-provided symbols: every undefined symbol that is NOT a _C-mangled
-// Mu symbol becomes weak-undef. The dynamic loader resolves them from the
-// host executable's global scope at load time (engine runtime __mu_*,
-// FFI externs, libc). Undefined _C symbols stay strong so genuinely
-// missing modules still fail at link time.
-void weakHostSyms(AsmObject* obj)
-{
-    u32 i = 0;
-    while (i < obj->nsyms)
-    {
-        AsmSymbol* s = &obj->syms[i];
-        i++;
-        if (s->defined || s->section != 0) continue;
-        if (s->name.len > 2 && s->name.ptr[0] == '_' && s->name.ptr[1] == 'C') continue;
-        s->weak = true;
-        s->global = true;
-    }
-}
-
 // asm text -> relocatable object bytes (in-memory; never written to disk)
 pub Result<str, str> asmToObject(str asmText, TargetSpec* t)
 {
@@ -198,7 +179,6 @@ pub Result<str, str> asmToObject(str asmText, TargetSpec* t)
         u32 eline = 0;
         str em = str::empty();
         ok = a64AssembleText(asmText, &obj, &esec, &eoff, &eline, &em);
-        if (ok) weakHostSyms(&obj);
         if (ok)
         {
             if (t->objFmt == OBJ_ELF) ok = emitElfA64(&obj, &out, &err);
@@ -210,7 +190,6 @@ pub Result<str, str> asmToObject(str asmText, TargetSpec* t)
     else
     {
         ok = assembleText(asmText, &obj, &err);
-        if (ok) weakHostSyms(&obj);
         if (ok)
         {
             if (t->objFmt == OBJ_ELF) ok = emitElf(&obj, &out, &err);

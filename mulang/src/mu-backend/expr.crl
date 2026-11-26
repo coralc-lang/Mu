@@ -2074,21 +2074,32 @@ pub extend Backend
             self.error(e->loc, "E0410", self.fmt("unsupported str method `{}`", mname));
             return null;
         }
-        IrFunc* f = self.externShellFor(en);
+        // typed shells — all params i64 (ptr,len pairs flattened);
+        // view-returning ops produce the {ptr,len} str struct
+        bool isView = en.equals("__mu_str_sub") || en.equals("__mu_str_lower") ||
+                      en.equals("__mu_str_upper") || en.equals("__mu_str_trim");
+        bool isPred = en.equals("__mu_str_contains") || en.equals("__mu_str_starts") ||
+                      en.equals("__mu_str_ends") || en.equals("__mu_str_indexOf");
+        u32 nparams = 2; // self ptr,len
+        if (isPred || en.equals("__mu_str_sub")) nparams = 4;
+        IrType* i64t = self.ctx->tyInt(64);
+        IrType** pts = (IrType**)self.arena->alloc((usize)(nparams == 0 ? 1 : nparams) * @sizeof(IrType*), 8);
+        for (u32 pi = 0; pi < nparams; pi++) pts[pi] = i64t;
+        IrFunc* f = self.externShellForTy(en, isView ? self.strViewTy() : i64t, pts, nparams);
         if (f == null) return null;
-        // args: self ptr,len then method args (each expr lowered; str args
-        // passed as their ptr — MVP scalar/str args only)
-        u32 na = e->list != null ? (u32)e->list->len : 0;
-        IrValue** cargs = (IrValue**)alloc<IrValue*>((usize)(2 + na + 2));
-        cargs[0] = sp; cargs[1] = sl;
-        u32 k = 0;
-        while (k < na)
+        // args: self ptr,len then method args — str args expand to ptr+len
+        usize na = e->list != null ? e->list->len : 0;
+        IrValue** cargs = (IrValue**)alloc<IrValue*>((usize)(nparams == 0 ? 1 : nparams));
+        u32 ai = 0;
+        cargs[ai++] = self.asI64(sp);
+        cargs[ai++] = sl;
+        usize k = 0;
+        while (k < na && ai < nparams)
         {
             Expr* ax = (Expr*)e->list->data[k];
             RType* art = self.rtOfExpr(ax);
-            if (art != null && art->kind == RtKind::RtStr)
+            if (ax->kind == ExprKind::Str || (art != null && art->kind == RtKind::RtStr))
             {
-                // pass arg str's ptr+len as two slots — need space; allocate +2
                 IrValue* aa = self.addrOf(ax);
                 if (aa == null) { dealloc<IrValue*>(cargs); return null; }
                 IrValue* ap = self.gepField(aa, 0);
@@ -2096,36 +2107,46 @@ pub extend Backend
                 IrInst* apl = ap != null ? self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), ap) : null;
                 IrInst* all = al != null ? self.builder.load(self.ctx->tyInt(64), al) : null;
                 if (apl == null || all == null) { dealloc<IrValue*>(cargs); return null; }
-                // shift remaining and insert pair — simplify: store at k*2 offsets
-                // (rebuild below)
-                cargs[2 + k] = &apl->base; // placeholder; pairs handled after loop
-                (void)all;
+                cargs[ai++] = self.asI64(&apl->base);
+                cargs[ai++] = &all->base;
             }
             else
             {
-                cargs[2 + k] = self.lowerExpr(ax);
+                IrValue* av = self.lowerExpr(ax);
+                if (av == null) { dealloc<IrValue*>(cargs); return null; }
+                cargs[ai++] = self.asI64Wide(av);
             }
             k++;
         }
-        // NOTE: mixed str/scalar arg lists need pair expansion; for MVP only
-        // single-str-arg methods (contains/startsWith/endsWith) and scalar
-        // args (indexOf/substring) are precise. substring(a,b) scalar args OK.
-        IrInst* call = self.builder.call(&f->base, cargs, 2 + na);
+        while (ai < nparams) { cargs[ai++] = self.ctx->constInt(i64t, 0); }
+        IrInst* call = self.builder.call(&f->base, cargs, ai);
         dealloc<IrValue*>(cargs);
         if (call == null) return null;
-        // predicate externs return i64 -> i1
+        // predicate externs return i64 -> i1 for the three bool ops;
+        // indexOf returns the raw i64 index; view ops return the str struct
         if (en.equals("__mu_str_contains") || en.equals("__mu_str_starts") || en.equals("__mu_str_ends"))
         {
             IrValue* z = self.ctx->constInt(call->base.type, 0);
             return self.emitBinaryOp(Op::Ne, &call->base, z, e->loc);
         }
-        if (en.equals("__mu_str_sub") || en.equals("__mu_str_lower") || en.equals("__mu_str_upper") || en.equals("__mu_str_trim"))
-        {
-            // extern returns {ptr,len} aggregate -> address-valued already?
-            // call result type is the struct -> address convention
-            return &call->base;
-        }
         return &call->base;
+    }
+
+    // widen any scalar/ptr value to i64 for extern (ptr,len) ABIs —
+    // ints <64 zext, pointers bitcast, i64 passthrough
+    IrValue* asI64Wide(IrValue* v)
+    {
+        if (v == null) return null;
+        if (v->type != null && v->type->kind == IrTypeKind::Int)
+        {
+            if (v->type->width == 64) return v;
+            if (v->type->width > 0 && v->type->width < 64)
+            {
+                IrInst* z = self.builder.zext(v, self.ctx->tyInt(64));
+                return z != null ? &z->base : v;
+            }
+        }
+        return self.asI64(v);
     }
 
     // array/slice methods: len, isEmpty, push/pop/get/set (dynamic only)

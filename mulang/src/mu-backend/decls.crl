@@ -382,7 +382,12 @@ pub extend Backend
         IrFunc* f = self.ctx->createFunc(sym, retT, pt, npts);
         if (f == null) return null;
         f->isExtern = true;
-        f->externLib = "c";
+        // __mu_* runtime entry points are loader-resolved (engine/host
+        // provides them) — "dyn" keeps them strong-UND in .dynsym;
+        // everything else stays a plain C-ABI import
+        bool isMuRt = sym.len >= 5 && sym.ptr[0] == '_' && sym.ptr[1] == '_' &&
+                      sym.ptr[2] == 'm' && sym.ptr[3] == 'u' && sym.ptr[4] == '_';
+        f->externLib = isMuRt ? "dyn" : "c";
         f->externSym = sym;
         for (u32 k = 0; k < npts; k++)
         {
