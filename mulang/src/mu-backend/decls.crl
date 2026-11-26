@@ -370,6 +370,15 @@ pub extend Backend
             pt = (IrType**)self.arena->alloc((usize)(npts == 0 ? 1 : npts) * @sizeof(IrType*), 8);
             for (u32 k = 0; k < npts; k++) pt[k] = self.ctx->tyInt(64);
         }
+        else
+        {
+            // createFunc/tyFunc retains the params pointer — callers pass
+            // stack arrays, so copy into the arena or the interned type
+            // dangles (observed: irTypeEqual on garbage param ptr)
+            IrType** cp = (IrType**)self.arena->alloc((usize)(npts == 0 ? 1 : npts) * @sizeof(IrType*), 8);
+            for (u32 k = 0; k < npts; k++) cp[k] = pt[k];
+            pt = cp;
+        }
         IrFunc* f = self.ctx->createFunc(sym, retT, pt, npts);
         if (f == null) return null;
         f->isExtern = true;

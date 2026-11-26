@@ -13,7 +13,7 @@ use ast::ast {
     RtKind, RType, mkType, typeTextParse,
     PtrList, newList, listPush
 , FL_SPREAD, FL_ELSE};
-use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64 };
+use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64, suffixLen };
 use core::arena { Arena };
 use decls;
 use safety;
@@ -82,8 +82,12 @@ pub extend Backend
     // lower a literal int expr honouring suffix/annotation width
     IrValue* lowerIntLit(Expr* e, IrType* want)
     {
+        // e->text keeps the suffix ("42u8") — strip it before parsing
+        str num = e->text;
+        usize sl = suffixLen(e->lit);
+        if (sl > 0 && sl < num.len) num = str::fromParts(num.ptr, num.len - sl);
         u64 bits = 0;
-        bool ok = parseLiteralU64(e->text, &bits);
+        bool ok = parseLiteralU64(num, &bits);
         if (!ok)
         {
             self.error(e->loc, "E0300", "invalid integer literal");
@@ -95,10 +99,14 @@ pub extend Backend
 
     IrValue* lowerFloatLit(Expr* e, IrType* want)
     {
+        // e->text keeps the suffix ("2.5f64") — strip it before parsing
+        str num = e->text;
+        usize sl = suffixLen(e->lit);
+        if (sl > 0 && sl < num.len) num = str::fromParts(num.ptr, num.len - sl);
         f64 v = 0.0;
-        parseLiteralF64(e->text, &v);
+        parseLiteralF64(num, &v);
         if (want != null && want->kind == IrTypeKind::Float)
-            return self.ctx->constFloat(self.ctx->tyDouble(), v);
+            return self.ctx->constFloat(want, v);
         return self.ctx->constFloat(self.ctx->tyFloat(), (f64)v);
     }
 
@@ -886,6 +894,8 @@ pub extend Backend
             if (f == null) return null;
             return self.emitCallTo(f, e);
         }
+        // `log(...)` prelude intrinsic — only when no decl shadows it
+        if (name.equals("log")) return self.lowerLogCall(e);
         // extern / engine native (`print`, `frame`, `__mu_free`, ...)
         return self.lowerExternNamed(e, name);
     }
@@ -998,6 +1008,262 @@ pub extend Backend
         IrInst* call = self.builder.call(&f->base, args, n);
         dealloc<IrValue*>(args);
         return call != null ? &call->base : null;
+    }
+
+    // ---------- log(...) intrinsic ----------
+    // `log(a, b, ...)` unrolls left-to-right into `__mu_log_<type>` extern
+    // calls (engine-provided) plus a trailing `__mu_log_nl`. Scalars, str,
+    // Option/Result discriminants, and arrays/slices of loggable elements
+    // are supported; other aggregates are a compile error. A user fn named
+    // `log` shadows this (lowerFnCall only reaches here when no decl exists).
+
+    // str literal -> {ptr,len} alloca (same convention as lowerStrLit)
+    IrValue* logStrConst(str s)
+    {
+        IrStringConst* sc = self.out->findConstString(s, (u32)s.len);
+        if (sc == null)
+        {
+            sc = self.ctx->createStringConst(s, (u32)s.len);
+            if (sc == null) return null;
+            self.out->addConstString(sc);
+        }
+        IrType* strTy = self.strViewTy();
+        IrValue* slot = self.slotAlloc(strTy);
+        if (slot == null) return null;
+        IrValue* dp = self.gepField(slot, 0);
+        IrValue* lp = self.gepField(slot, 1);
+        if (dp == null || lp == null) return null;
+        IrType* pty = strTy->params[0];
+        IrInst* dptr = self.builder.bitcast(&sc->base, pty);
+        self.builder.store(dptr != null ? &dptr->base : &sc->base, dp);
+        self.builder.store(self.ctx->constInt(strTy->params[1], (u64)s.len), lp);
+        return slot;
+    }
+
+    // emit `__mu_log_str("<s>")`
+    IrValue* emitLogStr(str s)
+    {
+        IrValue* sv = self.logStrConst(s);
+        if (sv == null) return null;
+        IrType*[1] pts;
+        pts[0] = self.strViewTy();
+        IrFunc* f = self.externShellForTy("__mu_log_str", self.ctx->tyVoid(), pts, 1);
+        if (f == null) return null;
+        IrValue*[1] cargs;
+        cargs[0] = sv;
+        IrInst* c = self.builder.call(&f->base, cargs, 1);
+        return c != null ? &c->base : null;
+    }
+
+    // intrinsic symbol for a scalar/str/option-result type; "" + error otherwise
+    str logSymFor(RType* t, Loc loc)
+    {
+        switch (t->kind)
+        {
+            RtKind::RtInt => {
+                if (t->name.equals("isize")) return "__mu_log_isize";
+                if (t->width == 8) return "__mu_log_i8";
+                if (t->width == 16) return "__mu_log_i16";
+                if (t->width == 64) return "__mu_log_i64";
+                return "__mu_log_i32";
+            },
+            RtKind::RtUInt => {
+                if (t->name.equals("usize")) return "__mu_log_usize";
+                if (t->width == 8) return "__mu_log_u8";
+                if (t->width == 16) return "__mu_log_u16";
+                if (t->width == 64) return "__mu_log_u64";
+                return "__mu_log_u32";
+            },
+            RtKind::RtFloat => { return t->width == 64 ? "__mu_log_f64" : "__mu_log_f32"; },
+            RtKind::RtBool => { return "__mu_log_bool"; },
+            RtKind::RtChar => { return "__mu_log_char"; },
+            RtKind::RtStr => { return "__mu_log_str"; },
+            RtKind::RtDyn => { return "__mu_log_ptr"; },
+            RtKind::RtNamed => {
+                str ls = self.lastSeg(t->name);
+                if (ls.equals("Option")) return "__mu_log_opt";
+                if (ls.equals("Result")) return "__mu_log_res";
+            },
+            else => { }
+        }
+        self.error(loc, "E0417", self.fmt("log: cannot log type `{}`", self.mangleTypeArg(t)));
+        self.diags->why("only scalars, str, Option/Result, and arrays/slices of those are loggable");
+        return str::empty();
+    }
+
+    // emit `__mu_log_<sym>(v)` for an already-lowered value
+    IrValue* emitLogCall1(str sym, RType* t, IrValue* v)
+    {
+        IrType* pt = t != null ? self.irOf(t) : null;
+        if (pt == null) pt = self.ctx->tyInt(64);
+        IrType*[1] pts;
+        pts[0] = pt;
+        IrFunc* f = self.externShellForTy(sym, self.ctx->tyVoid(), pts, 1);
+        if (f == null) return null;
+        IrValue*[1] cargs;
+        cargs[0] = v;
+        IrInst* c = self.builder.call(&f->base, cargs, 1);
+        return c != null ? &c->base : null;
+    }
+
+    // loggable-container check: builtin slice/dynamic/fixed arrays plus the
+    // lib `Array<T>` newtype ({ data: T[]; cap })
+    bool isLogContainer(RType* t)
+    {
+        if (t == null) return false;
+        if (t->kind == RtKind::RtArray || t->kind == RtKind::RtSlice) return true;
+        if (t->kind == RtKind::RtNamed && self.lastSeg(t->name).equals("Array")) return true;
+        return false;
+    }
+
+    // log one already-lowered value of type t (aggregates arrive address-valued)
+    void lowerLogValue(RType* t, IrValue* v, Loc loc)
+    {
+        if (t == null || v == null) return;
+        if (self.isLogContainer(t))
+        {
+            self.lowerLogContainer(t, v, loc);
+            return;
+        }
+        str sym = self.logSymFor(t, loc);
+        if (sym.len == 0) return;
+        self.emitLogCall1(sym, t, v);
+    }
+
+    // emit `[e0, e1, ...]` for an array/slice value `coll` (address-valued
+    // aggregate {ptr,len} for dynamic, array alloca for fixed [T; N])
+    void lowerLogContainer(RType* t, IrValue* coll, Loc loc)
+    {
+        RType* et = t->elem;
+        if ((et == null || et->kind == RtKind::RtUnknown) && t->kind == RtKind::RtNamed &&
+            t->args != null && t->args->len > 0)
+            et = (RType*)t->args->data[0];
+        IrType* eit = et != null ? self.irOf(et) : self.ctx->tyInt(32);
+        if (eit == null) eit = self.ctx->tyInt(32);
+        IrValue* dataV = null;
+        IrValue* lenV = null;
+        if (t->kind == RtKind::RtNamed)
+        {
+            // lib Array<T>: { data: T[]; cap } — field0 is the slice {ptr,len}
+            IrValue* sp = self.gepField(coll, 0);
+            if (sp == null) return;
+            IrValue* fp = self.gepField(sp, 0);
+            IrValue* lp = self.gepField(sp, 1);
+            if (fp == null || lp == null) return;
+            IrInst* ld = self.builder.load(self.ctx->tyPtr(eit), fp);
+            IrInst* ln = self.builder.load(self.ctx->tyInt(64), lp);
+            if (ld == null || ln == null) return;
+            dataV = &ld->base;
+            lenV = &ln->base;
+        }
+        else if (t->kind == RtKind::RtSlice || (t->kind == RtKind::RtArray && t->width == 0))
+        {
+            IrValue* fp = self.gepField(coll, 0);
+            IrValue* lp = self.gepField(coll, 1);
+            if (fp == null || lp == null) return;
+            IrInst* ld = self.builder.load(self.ctx->tyPtr(eit), fp);
+            IrInst* ln = self.builder.load(self.ctx->tyInt(64), lp);
+            if (ld == null || ln == null) return;
+            dataV = &ld->base;
+            lenV = &ln->base;
+        }
+        else
+        {
+            dataV = coll;
+            lenV = self.ctx->constInt(self.ctx->tyInt(64), (u64)t->width);
+        }
+        if (self.emitLogStr("[") == null) return;
+        IrBlock* header = self.ctx->createBlock("log_hdr");
+        IrBlock* body = self.ctx->createBlock("log_body");
+        IrBlock* sep = self.ctx->createBlock("log_sep");
+        IrBlock* elem = self.ctx->createBlock("log_elem");
+        IrBlock* exit = self.ctx->createBlock("log_exit");
+        self.func->addBlock(header);
+        self.func->addBlock(body);
+        self.func->addBlock(sep);
+        self.func->addBlock(elem);
+        self.func->addBlock(exit);
+        IrValue* iv = self.slotAlloc(self.ctx->tyPtr(self.ctx->tyInt(64)));
+        if (iv == null) { self.builder.unreachable(); return; }
+        self.builder.store(self.ctx->constInt(self.ctx->tyInt(64), 0), iv);
+        self.builder.pos(header, null);
+        self.curBlock = header;
+        IrInst* cur = self.builder.load(self.ctx->tyInt(64), iv);
+        if (cur == null) { self.builder.unreachable(); return; }
+        IrInst* cmp = self.builder.icmp(IrICmpPred::Ult, &cur->base, lenV);
+        if (cmp == null) { self.builder.unreachable(); return; }
+        self.builder.condBr(&cmp->base, body, exit);
+        self.builder.pos(body, null);
+        self.curBlock = body;
+        IrInst* bi = self.builder.load(self.ctx->tyInt(64), iv);
+        if (bi == null) { self.builder.unreachable(); return; }
+        IrInst* isz = self.builder.icmp(IrICmpPred::Ne, &bi->base, self.ctx->constInt(self.ctx->tyInt(64), 0));
+        if (isz == null) { self.builder.unreachable(); return; }
+        self.builder.condBr(&isz->base, sep, elem);
+        self.builder.pos(sep, null);
+        self.curBlock = sep;
+        if (self.emitLogStr(", ") == null) { self.builder.unreachable(); return; }
+        self.builder.br(elem);
+        self.builder.pos(elem, null);
+        self.curBlock = elem;
+        IrInst* ci = self.builder.load(self.ctx->tyInt(64), iv);
+        if (ci == null) { self.builder.unreachable(); return; }
+        IrValue* ea = self.indexAddr(dataV, eit, &ci->base, false);
+        if (ea != null)
+        {
+            IrValue* ev = ea;
+            if (!self.irIsAgg(eit))
+            {
+                IrInst* lv = self.builder.load(eit, ea);
+                ev = lv != null ? &lv->base : null;
+            }
+            if (ev != null) self.lowerLogValue(et, ev, loc);
+        }
+        IrInst* c2 = self.builder.load(self.ctx->tyInt(64), iv);
+        if (c2 == null) { self.builder.unreachable(); return; }
+        IrInst* nx = self.builder.add(&c2->base, self.ctx->constInt(self.ctx->tyInt(64), 1));
+        if (nx == null) { self.builder.unreachable(); return; }
+        self.builder.store(&nx->base, iv);
+        self.builder.br(header);
+        self.builder.pos(exit, null);
+        self.curBlock = exit;
+        self.emitLogStr("]");
+    }
+
+    // `log(args...)` entry — called from lowerFnCall when no `log` decl exists
+    IrValue* lowerLogCall(Expr* e)
+    {
+        usize n = e->list != null ? e->list->len : 0;
+        usize i = 0;
+        while (i < n)
+        {
+            Expr* a = (Expr*)e->list->data[i];
+            RType* t = self.rtOfExpr(a);
+            if (t == null)
+            {
+                self.error(a->loc, "E0417", "log: cannot determine argument type");
+                return null;
+            }
+            if (self.isLogContainer(t))
+            {
+                IrValue* av = self.lowerExpr(a);
+                if (av == null) return null;
+                self.lowerLogContainer(t, av, a->loc);
+            }
+            else
+            {
+                str sym = self.logSymFor(t, a->loc);
+                if (sym.len == 0) return null;
+                IrValue* av = self.lowerExpr(a);
+                if (av == null) return null;
+                if (self.emitLogCall1(sym, t, av) == null) return null;
+            }
+            i++;
+        }
+        IrFunc* nf = self.externShellForTy("__mu_log_nl", self.ctx->tyVoid(), null, 0);
+        if (nf == null) return null;
+        IrInst* nc = self.builder.call(&nf->base, null, 0);
+        return nc != null ? &nc->base : null;
     }
 
     // method call `recv.name(args)` — resolves member decl or builtin method

@@ -1947,6 +1947,21 @@ pub struct Checker
             }
             return self.unknown();
         }
+        // `log(...)` prelude intrinsic — type-check args, statement-level void;
+        // the backend unrolls it into __mu_log_* calls (a user `log` fn was
+        // already handled by the decl lookup above, so this only fires when
+        // nothing named `log` exists)
+        if (name.equals("log"))
+        {
+            usize i = 0;
+            usize na = e->list != null ? e->list->len : 0;
+            while (i < na)
+            {
+                self.expr((Expr*)e->list->data[i]);
+                i++;
+            }
+            return mkType(self.arena, RtKind::RtVoid, 0, str::empty(), null, null);
+        }
         self.error(e->loc, "E0390", self.fmt("unknown function `{}`", name));
         self.diags->why("no function with this name is declared or imported in this file");
         self.diags->help("declare it here, `use` the module that provides it, or mark a foreign one `@extern fn ...;`");
