@@ -61,6 +61,7 @@ build "MuEngine" {
                 ];
                 flags = [
                     "-Wl,-rpath,$ORIGIN/../packaged/linux-x86_64/lib",
+                    "-Wl,--export-dynamic",
                 ];
             }
         }
@@ -98,6 +99,7 @@ build "MuEngine" {
                 ];
                 flags = [
                     "-Wl,-rpath,$ORIGIN/../packaged/linux-arm64/lib",
+                    "-Wl,--export-dynamic",
                 ];
             }
         }

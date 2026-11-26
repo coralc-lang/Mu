@@ -1120,6 +1120,15 @@ pub extend Backend
     void lowerLogValue(RType* t, IrValue* v, Loc loc)
     {
         if (t == null || v == null) return;
+        if (t->kind == RtKind::RtNamed)
+        {
+            str ls = self.lastSeg(t->name);
+            if (ls.equals("Option") || ls.equals("Result"))
+            {
+                self.lowerLogVariant(t, v, loc);
+                return;
+            }
+        }
         if (self.isLogContainer(t))
         {
             self.lowerLogContainer(t, v, loc);
@@ -1128,6 +1137,116 @@ pub extend Backend
         str sym = self.logSymFor(t, loc);
         if (sym.len == 0) return;
         self.emitLogCall1(sym, t, v);
+    }
+
+    // Option/Result: {i32 tag; union{case payloads}} — emit `Case(payload)`
+    // per case via tag dispatch; payload fields recurse through lowerLogValue
+    void lowerLogVariant(RType* t, IrValue* coll, Loc loc)
+    {
+        Decl* vd = self.findTypeDecl(t->name);
+        if (vd == null || vd->cases == null || vd->cases->len == 0)
+        {
+            self.emitLogStr("?");
+            return;
+        }
+        usize sv = self.pushRtSubst(vd, t->args);
+        u32 nc = (u32)vd->cases->len;
+        IrValue* tp = self.gepField(coll, 0);
+        IrInst* tl = tp != null ? self.builder.load(self.ctx->tyInt(32), tp) : null;
+        if (tl == null) { self.substPopTo(sv); self.builder.unreachable(); return; }
+
+        // chain: test tag==i -> caseI, else next test; last else -> default
+        IrBlock* dflt = self.ctx->createBlock("log_dflt");
+        self.func->addBlock(dflt);
+        IrBlock* join = self.ctx->createBlock("log_vjoin");
+        self.func->addBlock(join);
+        IrBlock* prevNext = null;
+        IrBlock** caseBlks = (IrBlock**)alloc<IrBlock*>((usize)nc);
+        u32 ci = 0;
+        while (ci < nc)
+        {
+            caseBlks[ci] = self.ctx->createBlock("log_case");
+            self.func->addBlock(caseBlks[ci]);
+            ci++;
+        }
+        // emit the compare chain in the current block
+        ci = 0;
+        while (ci < nc)
+        {
+            IrInst* eq = self.builder.icmp(IrICmpPred::Eq, &tl->base,
+                self.ctx->constInt(self.ctx->tyInt(32), (u64)ci));
+            IrBlock* nextTest = null;
+            if (ci + 1 < nc)
+            {
+                // reuse: next test block is implicit — branch false to a
+                // fresh block that continues the chain
+                nextTest = self.ctx->createBlock("log_vtest");
+                self.func->addBlock(nextTest);
+            }
+            else nextTest = dflt;
+            self.builder.condBr(eq != null ? &eq->base : null, caseBlks[ci], nextTest);
+            if (nextTest != dflt)
+            {
+                self.builder.pos(nextTest, null);
+                self.curBlock = nextTest;
+            }
+            ci++;
+        }
+        // fill each case block
+        ci = 0;
+        while (ci < nc)
+        {
+            self.builder.pos(caseBlks[ci], null);
+            self.curBlock = caseBlks[ci];
+            VariantCase* c = (VariantCase*)vd->cases->data[ci];
+            str cn = c->name.len > 0 ? c->name : str::empty();
+            if (cn.len > 0) self.emitLogStr(cn);
+            u32 np = c->payload != null ? (u32)c->payload->len : 0;
+            if (np == 0)
+            {
+                self.emitLogStr("() ");
+            }
+            else
+            {
+                self.emitLogStr("(");
+                IrType* cty = self.variantCaseStructTy(vd, ci, t->args);
+                IrValue* up = self.gepField(coll, 1);
+                IrInst* bc = up != null && cty != null ? self.builder.bitcast(up, self.ctx->tyPtr(cty)) : null;
+                IrValue* ca = bc != null ? &bc->base : up;
+                u32 pi = 0;
+                while (pi < np && ca != null)
+                {
+                    Type* pt = (Type*)c->payload->data[pi];
+                    RType* prt = self.resolveTypeDeep(pt, 0);
+                    IrType* pity = prt != null ? self.irOf(prt) : self.ctx->tyInt(32);
+                    if (pity == null) pity = self.ctx->tyInt(32);
+                    IrValue* fa = self.gepField(ca, pi);
+                    if (fa != null)
+                    {
+                        IrValue* fv = fa;
+                        if (prt != null && !self.irIsAgg(pity))
+                        {
+                            IrInst* lv = self.builder.load(pity, fa);
+                            fv = lv != null ? &lv->base : null;
+                        }
+                        if (pi > 0) self.emitLogStr(", ");
+                        if (fv != null && prt != null) self.lowerLogValue(prt, fv, loc);
+                    }
+                    pi++;
+                }
+                self.emitLogStr(") ");
+            }
+            self.builder.br(join);
+            ci++;
+        }
+        // default: unknown tag
+        self.builder.pos(dflt, null);
+        self.curBlock = dflt;
+        self.emitLogStr("? ");
+        self.builder.br(join);
+        self.builder.pos(join, null);
+        self.curBlock = join;
+        self.substPopTo(sv);
     }
 
     // emit `[e0, e1, ...]` for an array/slice value `coll` (address-valued
@@ -1249,6 +1368,13 @@ pub extend Backend
                 IrValue* av = self.lowerExpr(a);
                 if (av == null) return null;
                 self.lowerLogContainer(t, av, a->loc);
+            }
+            else if (t->kind == RtKind::RtNamed &&
+                     (self.lastSeg(t->name).equals("Option") || self.lastSeg(t->name).equals("Result")))
+            {
+                IrValue* av = self.lowerExpr(a);
+                if (av == null) return null;
+                self.lowerLogValue(t, av, a->loc);
             }
             else
             {
