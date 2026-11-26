@@ -2322,6 +2322,21 @@ pub struct Checker
             }
             return self.unknown();
         }
+        // builtin str methods — lowered to __mu_str_* externs in the
+        // backend; declare result types so bindings/arithmetic check
+        if (obj->kind == RtKind::RtStr)
+        {
+            if (name.equals("len") || name.equals("indexOf"))
+                return mkType(self.arena, RtKind::RtUInt, 64, "usize", null, null);
+            if (name.equals("contains") || name.equals("startsWith") || name.equals("endsWith"))
+                return mkType(self.arena, RtKind::RtBool, 0, "bool", null, null);
+            if (name.equals("substring") || name.equals("slice") || name.equals("toLower") ||
+                name.equals("toUpper") || name.equals("trim") || name.equals("reverse"))
+                return mkType(self.arena, RtKind::RtStr, 0, str::empty(), null, null);
+            if (name.equals("byteAt") || name.equals("at"))
+                return mkType(self.arena, RtKind::RtInt, 32, "i32", null, null);
+            return self.unknown();
+        }
         return self.unknown();
     }
 
