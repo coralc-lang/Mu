@@ -1,0 +1,45 @@
+# Mu — TODO
+
+## Blocked on coralc (other agent's domain)
+
+- [ ] **Enable `linkarm` in `src/mu-frontend/lib.crl`** — gets through sema
+  but coralc's C backend doesn't emit `Vec<arm64::…>` template
+  instantiations for the ported `muvm::linker::arm64` modules
+  (`unknown type name 'Vec_crl__lib__muvm__linker__arm64__…'`).
+  `linkarm.crl` shim is updated (`dynDll`, `allowDynUndef`) — one-line
+  uncomment once coralc emits those types. All 13 arm64 linker files
+  already qualified to `use muvm::linker::arm64::*` (synced to
+  Documents/coral).
+
+## Engine side — script loading & engine extension
+
+- [ ] Engine exports `__mu_*` for real `dlopen` binding (linux:
+  `-Wl,--export-dynamic` added to coral.crlb; verify symbols visible
+  via `nm -D`; Windows: `dyn_dll` import path needs the engine as a
+  DLL or import lib)
+- [ ] Script loading: load compiled Mu `.so`/`.dll` modules, resolve
+  `update`-style hooks through BindingTable (FNV-1a-64), per-entity
+  script slots — `src/script/loader.crl`, `bindings.crl`, `abi.crl`
+- [ ] Engine extension points: register host functions/types the Mu
+  side can call (`use Mu::…` prelude bindings currently skipped by the
+  module loader — needs decls)
+- [ ] `__mu_log_*` drain integration: engine pulls `__mu_log_drain()`
+  per frame/tick and decides display (console/UI/discard)
+
+## Mu library (before engine integration, per plan)
+
+- [ ] `mulang/lib/` string module: `str` methods already lower to
+  `__mu_str_*` externs (implemented engine-side in `src/script/mustr.crl`);
+  add Mu-side `lib/string.mu` wrappers if the language wants them
+- [ ] `Array<T> = [literal]` conversion (lib Array {data,cap} vs builtin
+  {ptr,len,cap} layouts differ — needs lowering in `lowerVar`)
+- [ ] Builtin containers `Set/Queue/Pool/Map/Bitset` `.new()` + methods
+  (backend has no `Type::new()` resolution — engine-side opaque handles)
+- [ ] Tuple literal + aggregate literal mixing SIGSEGV (struct-type
+  interning collision on unnamed "tuple"/"Array"/"slice" types)
+- [ ] `@dynlink` attribute for user-declared loader-resolved symbols
+  (dynlink.md spec; `__mu_*` currently auto-detected by name prefix)
+
+## Smart allocation (smarter_alloc.md)
+
+- [ ] Escape analysis, inject alloc/free, mimalloc heap
