@@ -1,0 +1,216 @@
+// Mu log runtime — the `__mu_log_*` entry points mul-chips emit
+// (mulang/src/mu-backend/expr.crl lowerLogCall/lowerLogValue).
+//
+// Design: log() does NOT print. Every logger appends its formatted
+// value + one space to an engine-owned growable byte buffer; __mu_log_nl
+// appends '\n'. The engine drains the buffer when it wants the text
+// (__mu_log_drain) and decides what to do with it — console, UI, discard.
+//
+// ABI: SysV C, pointers/sizes as usize. String values arrive as the
+// 16-byte {ptr,len} pair (two eightbytes -> two registers).
+
+use alloc::alloc { gameAllocator };
+import std::intrinsics::memory { memcpy };
+import std::allocators { allocator::Allocator };
+import std::fmt { formatInt, formatUint, formatFloat, formatChar, formatHex };
+import std::string { String };
+
+// ---- engine-owned buffer state ----
+
+usize _muLogBuf;
+usize _muLogLen;
+usize _muLogCap;
+
+usize muLogAlloc(usize size)
+{
+    if (size == 0) return 0;
+    Allocator a = gameAllocator();
+    return (usize)a.alloc(a.ctx, size);
+}
+
+void muLogReserve(usize n)
+{
+    if (_muLogLen + n <= _muLogCap) return;
+    usize nc = _muLogCap;
+    if (nc == 0) nc = 256;
+    while (nc < _muLogLen + n) nc = nc * 2;
+    Allocator a = gameAllocator();
+    _muLogBuf = (usize)a.realloc(a.ctx, (rawptr)_muLogBuf, nc);
+    _muLogCap = nc;
+}
+
+void muLogPut(usize p, usize n)
+{
+    if (n == 0 || p == 0) return;
+    muLogReserve(n);
+    memcpy((rawptr)(_muLogBuf + _muLogLen), (const rawptr)p, n);
+    _muLogLen = _muLogLen + n;
+}
+
+void muLogByte(usize c)
+{
+    u8 b = (u8)c;
+    muLogPut((usize)&b, 1);
+}
+
+void muLogStr(usize p, usize n) { muLogPut(p, n); }
+
+// append a formatted String then release it
+void muLogFmt(String* s)
+{
+    muLogPut((usize)s->ptr, s->len);
+    s->free();
+}
+
+void muLogDec(i64 v)
+{
+    String s = formatInt(v, 10u, false);
+    muLogFmt(&s);
+    muLogByte((usize)' ');
+}
+
+void muLogU64(u64 v)
+{
+    String s = formatUint(v, 10u, false);
+    muLogFmt(&s);
+    muLogByte((usize)' ');
+}
+
+void muLogF64(f64 v)
+{
+    String s = formatFloat(v, 6u);
+    muLogFmt(&s);
+    muLogByte((usize)' ');
+}
+
+void muLogHex(usize v)
+{
+    String s = formatHex(v, true);
+    muLogFmt(&s);
+    muLogByte((usize)' ');
+}
+
+void muLogWordTrue()
+{
+    muLogByte((usize)'t'); muLogByte((usize)'r'); muLogByte((usize)'u'); muLogByte((usize)'e');
+    muLogByte((usize)' ');
+}
+
+void muLogWordFalse()
+{
+    muLogByte((usize)'f'); muLogByte((usize)'a'); muLogByte((usize)'l'); muLogByte((usize)'s'); muLogByte((usize)'e');
+    muLogByte((usize)' ');
+}
+
+void muLogWordSome()
+{
+    muLogByte((usize)'S'); muLogByte((usize)'o'); muLogByte((usize)'m'); muLogByte((usize)'e');
+    muLogByte((usize)'(');
+}
+
+void muLogWordNone()
+{
+    muLogByte((usize)'N'); muLogByte((usize)'o'); muLogByte((usize)'n'); muLogByte((usize)'e');
+    muLogByte((usize)' ');
+}
+
+void muLogWordOk()
+{
+    muLogByte((usize)'O'); muLogByte((usize)'k'); muLogByte((usize)'(');
+}
+
+void muLogWordErr()
+{
+    muLogByte((usize)'E'); muLogByte((usize)'r'); muLogByte((usize)'r'); muLogByte((usize)'(');
+}
+
+// ---- scalar loggers (one space after each value, per log.md) ----
+
+#[[no_mangle]] pub void __mu_log_i8(i8 v)  { muLogDec((i64)v); }
+#[[no_mangle]] pub void __mu_log_i16(i16 v) { muLogDec((i64)v); }
+#[[no_mangle]] pub void __mu_log_i32(i32 v) { muLogDec((i64)v); }
+#[[no_mangle]] pub void __mu_log_i64(i64 v) { muLogDec(v); }
+#[[no_mangle]] pub void __mu_log_isize(isize v) { muLogDec((i64)v); }
+
+#[[no_mangle]] pub void __mu_log_u8(u8 v)   { muLogU64((u64)v); }
+#[[no_mangle]] pub void __mu_log_u16(u16 v) { muLogU64((u64)v); }
+#[[no_mangle]] pub void __mu_log_u32(u32 v) { muLogU64((u64)v); }
+#[[no_mangle]] pub void __mu_log_u64(u64 v) { muLogU64(v); }
+#[[no_mangle]] pub void __mu_log_usize(usize v) { muLogU64((u64)v); }
+
+#[[no_mangle]] pub void __mu_log_f32(f32 v) { muLogF64((f64)v); }
+#[[no_mangle]] pub void __mu_log_f64(f64 v) { muLogF64(v); }
+
+#[[no_mangle]] pub void __mu_log_bool(u8 v) { if (v != 0) muLogWordTrue(); else muLogWordFalse(); }
+
+#[[no_mangle]] pub void __mu_log_char(i32 v)
+{
+    String s = formatChar((char)v);
+    muLogFmt(&s);
+    muLogByte((usize)' ');
+}
+
+// str arrives as {ptr,len} by value — two eightbytes, two registers
+pub struct MuLogStr
+{
+    usize data;
+    usize len;
+}
+
+#[[no_mangle]] pub void __mu_log_str(MuLogStr s) { muLogStr(s.data, s.len); muLogByte((usize)' '); }
+
+#[[no_mangle]] pub void __mu_log_ptr(usize v) { muLogHex(v); }
+
+// ---- Option / Result ----
+// value arrives as the variant struct's address (aggregate -> pointer).
+// layout: { i32 tag; union payload } — tag 0 is the first declared case.
+// payload rendering needs the static type; the runtime prints the
+// discriminant wrapper only (compiler-side per-field logging is a
+// later refinement per log.md).
+
+#[[no_mangle]]
+pub void __mu_log_opt(usize p)
+{
+    if (p == 0) { muLogWordNone(); return; }
+    i32 tag = *(i32*)p;
+    if (tag == 0) { muLogWordNone(); return; }
+    muLogWordSome();
+    muLogByte((usize)')');
+    muLogByte((usize)' ');
+}
+
+#[[no_mangle]]
+pub void __mu_log_res(usize p)
+{
+    if (p == 0) { muLogWordErr(); muLogByte((usize)')'); muLogByte((usize)' '); return; }
+    i32 tag = *(i32*)p;
+    if (tag == 0) { muLogWordOk(); muLogByte((usize)')'); muLogByte((usize)' '); return; }
+    muLogWordErr();
+    muLogByte((usize)')');
+    muLogByte((usize)' ');
+}
+
+// ---- line end + drain ----
+
+#[[no_mangle]] pub void __mu_log_nl() { muLogByte((usize)'\n'); }
+
+// hand the accumulated text to the engine and reset. Returns {ptr,len};
+// the buffer stays allocated (cap retained) for the next log() call.
+pub struct MuLogDrain
+{
+    usize data;
+    usize len;
+}
+
+#[[no_mangle]]
+pub MuLogDrain __mu_log_drain()
+{
+    MuLogDrain r;
+    r.data = _muLogBuf;
+    r.len = _muLogLen;
+    _muLogLen = 0;
+    return r;
+}
+
+// discard without draining
+#[[no_mangle]] pub void __mu_log_clear() { _muLogLen = 0; }

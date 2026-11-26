@@ -67,14 +67,61 @@ pub void __mu_memset(usize dst, usize v, usize n)
     memset((rawptr)dst, (u8)v, n);
 }
 
-// i freaking said our own on the engine side, wehre things get reported to ethe engine, basically, the engine collect the reports, not the other way around. 
+// Trap reports are collected engine-side, not printed: __mu_trap appends
+// a record to an engine-owned ring the host drains after the fact
+// (__mu_trap_drain). The trap still aborts — execution cannot continue
+// past unreachable — but the engine owns the reporting channel.
+pub struct MuTrapReport
+{
+    usize kind;
+    usize a;
+    usize b;
+    usize file;
+    usize line;
+    usize fnName;
+}
+
+pub struct MuTrapDrain
+{
+    usize ptr;   // MuTrapReport*
+    usize count;
+}
+
+usize _muTrapRing;    // MuTrapReport* — lazily allocated, 64 entries
+usize _muTrapHead;    // next write index
+usize _muTrapCount;   // live records (<= 64)
+
 #[[no_mangle]]
 pub void __mu_trap(usize kind, usize a, usize b, usize file, usize line, usize fn)
 {
-    str k = "bounds";
-    if (kind == 1 || kind == 2) k = "null/divzero";
-    else if (kind == 3) k = "overflow";
-    else if (kind == 4) k = "badvariant";
-    println("[mu:trap] {} a={} b={} site={}:{} fn={}", k, a, b, file, line, fn);
+    if (_muTrapRing == 0)
+    {
+        Allocator al = gameAllocator();
+        _muTrapRing = (usize)al.alloc(al.ctx, 64 * @sizeof(MuTrapReport));
+    }
+    if (_muTrapRing != 0)
+    {
+        MuTrapReport* r = (MuTrapReport*)(_muTrapRing + (_muTrapHead % 64) * @sizeof(MuTrapReport));
+        r->kind = kind;
+        r->a = a;
+        r->b = b;
+        r->file = file;
+        r->line = line;
+        r->fnName = fn;
+        _muTrapHead = _muTrapHead + 1;
+        if (_muTrapCount < 64) _muTrapCount = _muTrapCount + 1;
+    }
     __abortNow();
+}
+
+// engine-side: fetch recorded traps; returns {ptr,count} and resets
+#[[no_mangle]]
+pub MuTrapDrain __mu_trap_drain()
+{
+    MuTrapDrain d;
+    d.ptr = _muTrapRing;
+    d.count = _muTrapCount;
+    _muTrapHead = 0;
+    _muTrapCount = 0;
+    return d;
 }
