@@ -30,6 +30,7 @@ pub struct Manifest
     str target;       // [build] target
     str output;       // [build] output (file or dir)
     str profile;      // [build] profile = "name" — default profile selection
+    str dynDll;       // [build] dyn_dll — PE/Mach-O module dyn externs import from
     u32 flags;        // MF_*
     PtrList* roots;   // [lib] paths resolved against manifest dir
     PtrList* entries; // [project] entries resolved against manifest dir
@@ -47,6 +48,7 @@ pub Manifest emptyManifest(Arena* arena)
         .target = "",
         .output = "",
         .profile = "",
+        .dynDll = "",
         .flags = 0,
         .roots = newList(arena),
         .entries = newList(arena)
@@ -166,6 +168,8 @@ void applyBuildTable(Arena* arena, TomlDoc* doc, Manifest* m, str table, str sub
     if (v.isSome()) m->output = arenaStr(arena, tomlStr(v.unwrap()));
     v = sub.len > 0 ? getDeep(doc, table, sub, "profile") : doc->getIn(table, "profile");
     if (v.isSome()) m->profile = arenaStr(arena, tomlStr(v.unwrap()));
+    v = sub.len > 0 ? getDeep(doc, table, sub, "dyn_dll") : doc->getIn(table, "dyn_dll");
+    if (v.isSome()) m->dynDll = arenaStr(arena, tomlStr(v.unwrap()));
 
     str[3] keys = { "safety", "strip", "cache" };
     u32[3] bits = { MF_SAFETY, MF_STRIP, MF_NOCACHE };

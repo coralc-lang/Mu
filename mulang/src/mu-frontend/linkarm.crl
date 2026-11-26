@@ -6,24 +6,29 @@ import muvm::linker::arm64::elf { FMT_ELF_DYN, FMT_PE_DLL, FMT_MACHO_DYLIB };
 import std::string { String };
 import std::ios { eprintln };
 
-pub bool linkArm64Obj(str objData, u8 linkFmt, str outPath, str moduleName)
+pub bool linkArm64Obj(str objData, u8 linkFmt, str outPath, str moduleName, str dynDll)
 {
     Config cfg = configFor(Arch::AArch64);
     if (linkFmt == FMT_ELF_DYN)
     {
         cfg.outFmt = FMT_ELF_DYN;
         cfg.entry = str::empty();
+        cfg.allowDynUndef = true;
     }
     else if (linkFmt == FMT_PE_DLL)
     {
         cfg.outFmt = FMT_PE_DLL;
         cfg.isDll = true;
         cfg.entry = str::empty();
+        cfg.allowDynUndef = true;
+        cfg.dynUndefDll = dynDll.len > 0 ? dynDll : "muengine.dll";
     }
     else if (linkFmt == FMT_MACHO_DYLIB)
     {
         cfg.outFmt = FMT_MACHO_DYLIB;
         cfg.entry = str::empty();
+        cfg.allowDynUndef = true;
+        cfg.dynUndefDll = dynDll.len > 0 ? dynDll : "muengine.dylib";
     }
     else
     {

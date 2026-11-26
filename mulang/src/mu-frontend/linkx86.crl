@@ -6,7 +6,7 @@ import muvm::linker::x86::elf { FMT_ELF_DYN, FMT_PE_DLL };
 import std::string { String };
 import std::ios { eprintln };
 
-pub bool linkX86Obj(str objData, u8 linkFmt, str outPath, str moduleName)
+pub bool linkX86Obj(str objData, u8 linkFmt, str outPath, str moduleName, str dynDll)
 {
     Config cfg = configFor(Arch::X86_64);
     if (linkFmt == FMT_ELF_DYN)
@@ -22,6 +22,10 @@ pub bool linkX86Obj(str objData, u8 linkFmt, str outPath, str moduleName)
         cfg.outFmt = FMT_PE_DLL;
         cfg.isDll = true;
         cfg.entry = str::empty();
+        // PE has no loader-resolved undefs — dyn externs become imports
+        // bound to dynDll (the engine module that exports __mu_*)
+        cfg.allowDynUndef = true;
+        cfg.dynUndefDll = dynDll.len > 0 ? dynDll : "muengine.dll";
     }
     else
     {

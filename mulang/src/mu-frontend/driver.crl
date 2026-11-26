@@ -477,7 +477,7 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
         print("wrote {}\n", objPath);
         return 0;
     }
-    bool linked = linkX86Obj(objData, ts->linkFmt, outPath, modName);
+    bool linked = linkX86Obj(objData, ts->linkFmt, outPath, modName, man->dynDll);
     if (!linked) return 1;
 
     // store artifact for next time
