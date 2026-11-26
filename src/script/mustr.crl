@@ -1,0 +1,206 @@
+// Mu string runtime — implementations for the `__mu_str_*` entry points
+// that mulang-lowered code calls (mulang/src/mu-backend/expr.crl).
+//
+// ABI: SysV C, pointers/sizes cross as `usize`. Mu `str` is {ptr, len} —
+// NOT NUL-terminated — so every op here is length-aware. Results that are
+// strings return the 16-byte {ptr, len} pair (SysV: rax=ptr, rdx=len).
+//
+// Allocation goes through the shared game allocator, same as mualloc.crl.
+
+use alloc::alloc { gameAllocator };
+import std::intrinsics::memory { memcpy, memcmp };
+import std::allocators { allocator::Allocator };
+
+// {ptr, len} returned in registers — same layout as Mu's str view
+pub struct MuStrRet
+{
+    usize data;
+    usize len;
+}
+
+usize muStrAlloc(usize size)
+{
+    if (size == 0) return 0;
+    Allocator a = gameAllocator();
+    return (usize)a.alloc(a.ctx, size);
+}
+
+// lexicographic byte compare: <0 / 0 / >0 over min(len) then length
+i64 muStrCmp(usize ap, usize al, usize bp, usize bl)
+{
+    usize n = al;
+    if (bl < n) n = bl;
+    if (n > 0)
+    {
+        i64 c = memcmp((const rawptr)ap, (const rawptr)bp, n);
+        if (c != 0) return c;
+    }
+    if (al == bl) return 0;
+    if (al < bl) return -1;
+    return 1;
+}
+
+usize muStrPred(usize ap, usize al, usize bp, usize bl, i64 mode)
+{
+    i64 c = muStrCmp(ap, al, bp, bl);
+    if (mode == 0) { if (c == 0) return 1; return 0; }
+    if (mode == 1) { if (c != 0) return 1; return 0; }
+    if (mode == 2) { if (c < 0) return 1; return 0; }
+    if (mode == 3) { if (c <= 0) return 1; return 0; }
+    if (mode == 4) { if (c > 0) return 1; return 0; }
+    if (c >= 0) return 1;
+    return 0;
+}
+
+// find needle in haystack; returns index or usize max
+usize muStrFind(usize hp, usize hl, usize np, usize nl)
+{
+    if (nl == 0) return 0;
+    if (nl > hl) return ~(usize)0;
+    usize i = 0;
+    usize last = hl - nl;
+    while (i <= last)
+    {
+        if (memcmp((const rawptr)(hp + i), (const rawptr)np, nl) == 0) return i;
+        i++;
+    }
+    return ~(usize)0;
+}
+
+// mode: 0 = contains anywhere, 1 = starts at 0, 2 = ends at hl-nl
+usize muStrHas(usize hp, usize hl, usize np, usize nl, i64 mode)
+{
+    if (nl > hl) return 0;
+    if (mode == 1)
+    {
+        if (nl == 0) return 1;
+        if (memcmp((const rawptr)hp, (const rawptr)np, nl) == 0) return 1;
+        return 0;
+    }
+    if (mode == 2)
+    {
+        if (nl == 0) return 1;
+        if (memcmp((const rawptr)(hp + hl - nl), (const rawptr)np, nl) == 0) return 1;
+        return 0;
+    }
+    if (muStrFind(hp, hl, np, nl) != ~(usize)0) return 1;
+    return 0;
+}
+
+// ---- concat ----
+
+#[[no_mangle]]
+pub MuStrRet __mu_str_concat(usize lp, usize ll, usize rp, usize rl)
+{
+    usize n = ll + rl;
+    usize np = muStrAlloc(n);
+    if (n > 0 && np != 0)
+    {
+        if (ll > 0) memcpy((rawptr)np, (const rawptr)lp, ll);
+        if (rl > 0) memcpy((rawptr)(np + ll), (const rawptr)rp, rl);
+    }
+    MuStrRet r;
+    r.data = np;
+    r.len = n;
+    return r;
+}
+
+// ---- comparisons ----
+
+#[[no_mangle]] pub usize __mu_str_eq(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 0); }
+#[[no_mangle]] pub usize __mu_str_ne(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 1); }
+#[[no_mangle]] pub usize __mu_str_lt(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 2); }
+#[[no_mangle]] pub usize __mu_str_le(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 3); }
+#[[no_mangle]] pub usize __mu_str_gt(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 4); }
+#[[no_mangle]] pub usize __mu_str_ge(usize lp, usize ll, usize rp, usize rl) { return muStrPred(lp, ll, rp, rl, 5); }
+
+// ---- predicates ----
+
+#[[no_mangle]] pub usize __mu_str_contains(usize lp, usize ll, usize rp, usize rl) { return muStrHas(lp, ll, rp, rl, 0); }
+#[[no_mangle]] pub usize __mu_str_starts(usize lp, usize ll, usize rp, usize rl) { return muStrHas(lp, ll, rp, rl, 1); }
+#[[no_mangle]] pub usize __mu_str_ends(usize lp, usize ll, usize rp, usize rl) { return muStrHas(lp, ll, rp, rl, 2); }
+#[[no_mangle]] pub usize __mu_str_indexOf(usize lp, usize ll, usize rp, usize rl) { return muStrFind(lp, ll, rp, rl); }
+
+// ---- substring / case / trim ----
+// substring(start, count) clamps to bounds; returns a VIEW (no copy) —
+// Mu strings are immutable values, sharing the parent's bytes is safe.
+
+#[[no_mangle]]
+pub MuStrRet __mu_str_sub(usize lp, usize ll, usize start, usize count)
+{
+    if (start > ll) start = ll;
+    if (count > ll - start) count = ll - start;
+    MuStrRet r;
+    r.data = lp + start;
+    r.len = count;
+    return r;
+}
+
+#[[no_mangle]]
+pub MuStrRet __mu_str_lower(usize lp, usize ll)
+{
+    usize np = muStrAlloc(ll);
+    if (ll > 0 && np != 0)
+    {
+        u8* s = (u8*)lp;
+        u8* d = (u8*)np;
+        usize i = 0;
+        while (i < ll)
+        {
+            u8 c = s[i];
+            if (c >= 'A' && c <= 'Z') c = (u8)(c + 32);
+            d[i] = c;
+            i++;
+        }
+    }
+    MuStrRet r;
+    r.data = np;
+    r.len = ll;
+    return r;
+}
+
+#[[no_mangle]]
+pub MuStrRet __mu_str_upper(usize lp, usize ll)
+{
+    usize np = muStrAlloc(ll);
+    if (ll > 0 && np != 0)
+    {
+        u8* s = (u8*)lp;
+        u8* d = (u8*)np;
+        usize i = 0;
+        while (i < ll)
+        {
+            u8 c = s[i];
+            if (c >= 'a' && c <= 'z') c = (u8)(c - 32);
+            d[i] = c;
+            i++;
+        }
+    }
+    MuStrRet r;
+    r.data = np;
+    r.len = ll;
+    return r;
+}
+
+// trim ASCII whitespace (space, \t, \n, \r) from both ends; returns a view
+#[[no_mangle]]
+pub MuStrRet __mu_str_trim(usize lp, usize ll)
+{
+    u8* s = (u8*)lp;
+    usize b = 0;
+    usize e = ll;
+    while (b < e)
+    {
+        u8 c = s[b];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { b++; } else { break; }
+    }
+    while (e > b)
+    {
+        u8 c = s[e - 1];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { e--; } else { break; }
+    }
+    MuStrRet r;
+    r.data = lp + b;
+    r.len = e - b;
+    return r;
+}
