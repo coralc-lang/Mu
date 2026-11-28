@@ -298,8 +298,8 @@ pub struct bgfx_init_limits_t
     u32 numDrawCallPeakFrames;
     u32 minViews;
     u32 minResourceCbSize;
-    u32 maxTransientVbSize;
-    u32 maxTransientIbSize;
+    u32 minTransientVbSize;
+    u32 minTransientIbSize;
     u32 minUniformBufferSize;
     u32 minUniformCacheSize;
 }
@@ -325,21 +325,23 @@ pub struct bgfx_callback_t
     bgfx_callback_vtbl_t* vtbl;
 }
 
-// ABI matches the packaged libbgfx.a, not current upstream master. The
-// packaged archive has no backendType/diagnostics fields and places
-// platformData at offset 24 (verified against bgfx::Init::Init and
-// bgfx::init disassembly in the archive).
+// ABI matches current upstream bgfx::Init / bgfx_init_t (c99 header):
+// type, backendType, vendorId, deviceId, capabilities, debug, diagnostics,
+// profile, fallback, videoDecode, platformData, swapChain, reset, limits,
+// callback, allocator. Field order and padding mirror the C struct.
 pub struct bgfx_init_t
 {
     bgfx_renderer_type_t type;
+    bgfx_renderer_type_t backendType;
     u16 vendorId;
     u16 deviceId;
     u64 capabilities;
     u8 debug;
+    u32 diagnostics;
     u8 profile;
     u8 fallback;
     u8 videoDecode;
-    u32 reserved;
+    u8[5] _pad0;
     bgfx_platform_data_t platformData;
     bgfx_swap_chain_t swapChain;
     u32 reset;

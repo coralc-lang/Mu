@@ -270,6 +270,8 @@ int main(int argc, char** argv)
 
     shaderc_compiler_t compiler = shaderc_compiler_initialize();
     shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_optimization_level(
+        options, shaderc_optimization_level_performance);
     shaderc_compilation_result_t result = shaderc_compile_into_spv(
         compiler, source.data(), source.size(), kind, inputPath, "main", options);
 
@@ -302,10 +304,7 @@ int main(int argc, char** argv)
         const uint8_t typeByte = uint8_t(field.type
             | (kind == shaderc_fragment_shader ? kUniformFragmentBit : 0));
         writeU8(cso, typeByte);
-        // The packaged bgfx build reads uniform `num` as u8 for every shader
-        // bin version (no u16 readUniformNum path), so emit a single byte or
-        // every record after the first misaligns and Shader::create crashes.
-        writeU8(cso, uint8_t(field.num));
+        writeU16(cso, field.num);
         writeU16(cso, field.regIndex);
         writeU16(cso, field.regCount);
         writeU8(cso, 0);

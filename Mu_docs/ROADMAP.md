@@ -141,15 +141,16 @@ Last updated: 2026-11-18
   - Done: `render/lights.crl` extracts scene `Light` components + world
     transforms into the frame uniform block (first directional wins, up to
     four point slots; local +Z = toward the light). `lit_cube` shader gained
-    `uLightColor`/`uViewPos`/`v_world`; `bgfx.crl` owns the light uniforms.
-    Demo spawns a directional sun + point light as scene entities.
-  - Blocked: the packaged bgfx Vulkan backend crashes in pipeline creation
-    when the fragment shader reads uniforms past ~64B of the block (any 5th
-    vec4 read, even `* 0.0`). OpenGL is unaffected — vendored bgfx/radv
-    issue, not shader or engine code. Point-light uniforms
-    (`uPointPos0..3`/`uPointColor0..3`) are created and fed every frame but
-    unread until bgfx is updated or the shader splits them into a second
-    uniform block.
+    `uLightColor`/`uViewPos`/`v_world` and unrolled `uPointPos0..3`/
+    `uPointColor0..3` uniforms (12 vec4s total); `bgfx.crl` owns all light
+    uniforms. Demo spawns a directional sun + point light as scene entities.
+  - Verified: full 12-uniform point-light shader runs stable on Vulkan
+    (10/10 clean runs) after bgfx was rebuilt from `bgfx.cmake` master —
+    `packaged/linux-x86_64/lib/{libbgfx,libbimg,libbx}.a` are fresh builds
+    (originals kept as `*.orig`); `bgfx_init_t` binding updated for the
+    current layout (backendType/diagnostics). `tools/cook_shaders.cpp`
+    emits bin-v14 metadata (`num` as u16). Remaining: tangents,
+    physically based shading baseline.
 - [ ] Debug draw: lines, grid, axes, collider wireframes, physics/query visualizers
 
 ### First playable loop
@@ -254,8 +255,7 @@ Next:
 1. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
 2. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
    focus/visibility and present timing.
-3. Lighting: directional done via scene `Light` entities; point lights
-   extracted but unread — packaged bgfx Vulkan crashes on fragment uniforms
-   past ~64B (GL unaffected). Needs bgfx update or a second uniform block.
+3. Lighting: directional + 4 point lights done (bgfx rebuilt from master
+   cleared the Vulkan uniform crash). Remaining: tangents + PBR baseline.
 4. Debug draw: lines, grid, axes, collider wireframes, physics/query
    visualizers.

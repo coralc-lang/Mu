@@ -4,41 +4,48 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform to build (all, linux-x64, linux-arm64, windows-x64, windows-arm64, macos-arm64, android-arm64)'
+        required: false
+        default: 'all'
+        type: string
 
 jobs:
+  setup-matrix:
+    name: Resolve platform matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        shell: bash
+        env:
+          WANT: ${{ inputs.platform }}
+        run: |
+          ALL='[
+            {"os":"ubuntu-latest","arch":"x64","platform":"linux","libs":"libbgfx.a libbimg.a libbx.a"},
+            {"os":"ubuntu-24.04-arm","arch":"arm64","platform":"linux","libs":"libbgfx.a libbimg.a libbx.a"},
+            {"os":"windows-latest","arch":"x64","platform":"windows","libs":"bgfx.lib bimg.lib bx.lib"},
+            {"os":"windows-11-arm","arch":"arm64","platform":"windows","libs":"bgfx.lib bimg.lib bx.lib"},
+            {"os":"macos-latest","arch":"arm64","platform":"macos","libs":"libbgfx.a libbimg.a libbx.a"},
+            {"os":"ubuntu-latest","arch":"arm64","platform":"android","libs":"libbgfx.a libbimg.a libbx.a","android":true}
+          ]'
+          KEY="${WANT:-all}"
+          if [ "$KEY" = "all" ] || [ -z "$KEY" ]; then
+            echo "matrix={\"include\":$ALL}" >> "$GITHUB_OUTPUT"
+          else
+            SEL=$(echo "$ALL" | KEY="$KEY" python3 -c 'import json,os,sys; want=os.environ["KEY"].split(","); allm=json.load(sys.stdin); sel=[m for m in allm if (m["platform"]+"-"+m["arch"]) in want or m["platform"] in want]; print(json.dumps({"include":sel})) if sel else sys.exit("no matrix entries match: "+",".join(want))')
+            echo "matrix=$SEL" >> "$GITHUB_OUTPUT"
+          fi
+
   build-bgfx:
     name: bgfx for ${{ matrix.platform }}_${{ matrix.arch }}
+    needs: setup-matrix
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            arch: x64
-            platform: linux
-            libs: "libbgfx.a libbimg.a libbx.a"
-          - os: ubuntu-24.04-arm
-            arch: arm64
-            platform: linux
-            libs: "libbgfx.a libbimg.a libbx.a"
-          - os: windows-latest
-            arch: x64
-            platform: windows
-            libs: "bgfx.lib bimg.lib bx.lib"
-          - os: windows-11-arm
-            arch: arm64
-            platform: windows
-            libs: "bgfx.lib bimg.lib bx.lib"
-          - os: macos-latest
-            arch: arm64
-            platform: macos
-            libs: "libbgfx.a libbimg.a libbx.a"
-          - os: ubuntu-latest
-            arch: arm64
-            platform: android
-            libs: "libbgfx.a libbimg.a libbx.a"
-            android: true
-
+      matrix: ${{ fromJSON(needs.setup-matrix.outputs.matrix) }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -48,7 +55,7 @@ jobs:
       # runners have no GPU driver, so this is compile-only)
       # ----------------------------------------
       - name: Install Linux Development Headers
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.android
         shell: bash
         run: |
           sudo apt-get update
@@ -87,7 +94,14 @@ jobs:
         if: matrix.android
         shell: bash
         run: |
-          NDK="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-}}"
+          NDK="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-${ANDROID_HOME:+$ANDROID_HOME/ndk-bundle}}}}"
+          if [ -z "$NDK" ] || [ ! -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
+            # fall back to the newest ndk-bundle under ANDROID_HOME/ndk
+            if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+              NDK=$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V | tail -1)
+              NDK="${NDK%/}"
+            fi
+          fi
           if [ -z "$NDK" ] || [ ! -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
             echo "Android NDK not found" >&2
             exit 1
