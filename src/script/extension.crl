@@ -1,0 +1,219 @@
+// *.muext — engine extension manifest, modeled on Godot's .gdextension.
+// A small INI-style file that declares which compiled library the engine
+// loads for the running platform; the library's own <name>.manifest.json
+// (emitted by muc) supplies the lifecycle hook symbols.
+//
+//   # mygame.muext
+//   [lib]
+//   linux.x86_64   = "build/mygame.so"
+//   windows.x86_64 = "build/mygame.dll"
+//   macos.arm64    = "build/mygame.dylib"
+//
+// Keys are "<os>.<arch>"; "os.*" and "*" act as fallbacks. Paths are
+// relative to the .muext file's directory unless absolute.
+//
+// Platform selection is compile-time (flag (platform) / flag (arch)) —
+// the engine binary is built per target, so the matching entry is known
+// when the file is parsed. The parse itself is platform-agnostic.
+
+import std::fs { readFileToString, IoError };
+import std::string { String };
+import std::ios { println };
+import std::mman { alloc };
+
+pub const usize EXT_MAX_ENTRIES = 32;
+
+pub struct ExtensionManifest
+{
+    str* keys;          // caller-provided storage, cap entries
+    str* vals;
+    usize cap;
+    usize len;
+    str path;           // manifest file path
+    str baseDir;        // directory containing the manifest
+}
+
+// ---- platform identity (compile-time, per engine target) ----
+
+pub str extPlatformOs()
+{
+    return flag (platform) {
+        windows => "windows",
+        macos   => "macos",
+        darwin  => "macos",
+        else    => "linux",
+    };
+}
+
+pub str extPlatformArch()
+{
+    return flag (arch) {
+        arm64   => "arm64",
+        aarch64 => "arm64",
+        wasm32  => "wasm32",
+        wasm64  => "wasm64",
+        else    => "x86_64",
+    };
+}
+
+// ---- parsing ----
+
+bool _isSpace(u8 c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// offsets of the trimmed content inside s
+void _trim(str s, usize* lo, usize* hi)
+{
+    usize a = 0;
+    usize b = s.len;
+    while (a < b && _isSpace(s.ptr[a])) a++;
+    while (b > a && _isSpace(s.ptr[b - 1])) b--;
+    *lo = a;
+    *hi = b;
+}
+
+// strip one pair of surrounding double quotes
+str _unquote(str s)
+{
+    usize a = 0;
+    usize b = s.len;
+    if (b >= 2 && s.ptr[0] == '"' && s.ptr[b - 1] == '"') { a = 1; b = b - 1; }
+    return str::fromParts(s.ptr + a, b - a);
+}
+
+// keys/vals slice into the file text, which stays alive for the process
+pub bool extLoad(str path, ExtensionManifest* m)
+{
+    m->len = 0;
+    m->path = path;
+    m->baseDir = "";
+
+    usize slash = path.len;
+    while (slash > 0)
+    {
+        slash--;
+        if (path.ptr[slash] == '/') break;
+    }
+    if (slash > 0) m->baseDir = str::fromParts(path.ptr, slash);
+
+    Result<String, IoError> r = readFileToString(path);
+    println("[extdbg] read={}", !r.isErr());
+    if (r.isErr()) return false;
+    String text = r.unwrap();
+    str src = str::fromParts(text.ptr, text.len);
+    println("[extdbg] len={}", src.len);
+
+    bool inLib = false;
+    usize pos = 0;
+    while (pos < src.len)
+    {
+        usize eol = pos;
+        while (eol < src.len && src.ptr[eol] != '\n') eol++;
+        usize ls = pos;
+        usize ln = eol - ls;
+        if (ln > 0 && src.ptr[ls + ln - 1] == '\r') ln--;
+        pos = eol + 1;
+
+        usize a = 0;
+        usize b = 0;
+        _trim(str::fromParts(src.ptr + ls, ln), &a, &b);
+        if (a >= b) continue;                       // blank
+        u8 c0 = src.ptr[ls + a];
+        if (c0 == '#' || c0 == ';') continue;       // comment
+        if (c0 == '[')
+        {
+            usize close = a + 1;
+            while (close < ln && src.ptr[ls + close] != ']') close++;
+            usize sa = 0;
+            usize sb = 0;
+            _trim(str::fromParts(src.ptr + ls + a + 1, close - a - 1), &sa, &sb);
+            str sec = str::fromParts(src.ptr + ls + a + 1 + sa, sb - sa);
+            inLib = sec.equals("lib") || sec.equals("library") || sec.equals("libraries");
+            continue;
+        }
+        if (!inLib) continue;
+
+        usize eq = a;
+        while (eq < ln && src.ptr[ls + eq] != '=') eq++;
+        if (eq >= ln) continue;
+        usize ka = 0;
+        usize kb = 0;
+        _trim(str::fromParts(src.ptr + ls + a, eq - a), &ka, &kb);
+        usize va = 0;
+        usize vb = 0;
+        _trim(str::fromParts(src.ptr + ls + eq + 1, ln - eq - 1), &va, &vb);
+        if (ka >= kb || va >= vb) continue;
+        if (m->len >= m->cap) break;
+        println("[extdbg] entry {} key='{}'", m->len, str::fromParts(src.ptr + ls + a + ka, kb - ka));
+
+        m->keys[m->len] = _unquote(str::fromParts(src.ptr + ls + a + ka, kb - ka));
+        m->vals[m->len] = _unquote(str::fromParts(src.ptr + ls + eq + 1 + va, vb - va));
+        m->len++;
+    }
+    return true;
+}
+
+// resolve a possibly-relative library path against the manifest dir
+pub str extResolveLib(ExtensionManifest* m, str libPath)
+{
+    if (libPath.len > 0 && libPath.ptr[0] == '/') return libPath;
+    if (libPath.len > 2 && libPath.ptr[1] == ':') return libPath;
+    if (m->baseDir.len == 0) return libPath;
+
+    usize need = m->baseDir.len + 1 + libPath.len;
+    u8* buf = (u8*)alloc<u8>(need + 1);
+    usize n = 0;
+    usize i = 0;
+    while (i < m->baseDir.len) { buf[n++] = m->baseDir.ptr[i]; i++; }
+    buf[n++] = '/';
+    i = 0;
+    while (i < libPath.len) { buf[n++] = libPath.ptr[i]; i++; }
+    buf[n] = 0;
+    return str::fromParts(buf, n);
+}
+
+bool _keyIs(str k, str os, str arch)
+{
+    if (k.len != os.len + 1 + arch.len) return false;
+    usize j = 0;
+    while (j < os.len) { if (k.ptr[j] != os.ptr[j]) return false; j++; }
+    if (k.ptr[j] != '.') return false;
+    j++;
+    usize a = 0;
+    while (a < arch.len) { if (k.ptr[j + a] != arch.ptr[a]) return false; a++; }
+    return true;
+}
+
+// pick the library for a platform: exact "os.arch", then "os.*",
+// then "*". Returns "" when nothing matches.
+pub str extLibraryFor(ExtensionManifest* m, str os, str arch)
+{
+    u8[40] wk;
+    usize wn = 0;
+    usize i = 0;
+    while (i < os.len && wn < 36) { wk[wn++] = os.ptr[i]; i++; }
+    wk[wn++] = '.';
+    wk[wn++] = '*';
+    wk[wn] = 0;
+    str osWild = str::fromParts(wk, wn - 1);
+
+    usize pass = 0;
+    while (pass < 3)
+    {
+        i = 0;
+        while (i < m->len)
+        {
+            str k = m->keys[i];
+            bool hit = false;
+            if (pass == 0) hit = _keyIs(k, os, arch);
+            else if (pass == 1) hit = k.equals(osWild);
+            else hit = k.equals("*");
+            if (hit) return extResolveLib(m, m->vals[i]);
+            i++;
+        }
+        pass++;
+    }
+    return "";
+}

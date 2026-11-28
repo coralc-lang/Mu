@@ -270,19 +270,30 @@ bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, Pt
 // `files` (may be null) collects every module file path loaded — the
 // driver uses it for cache fingerprinting.
 // Returns false on module load/parse failure (diagnostics already printed).
-pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots, PtrList* files)
+pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots, PtrList* files, PtrList* loaded)
 {
-    PtrList* loaded = newList(arena);
+    if (loaded == null) loaded = newList(arena);
     bool failed = false;
-    // root file decls live at the file root ('f' scope root in mangling)
+    // root file decls live at the file root ('f' scope root in mangling);
+    // module decls already carry a modPath — only the entry file's own
+    // `use` decls drive further loading (merged module uses were already
+    // processed by their own loadFileModules pass)
+    PtrList* rootDeclsOnly = newList(arena);
     usize ri = 0;
     while (ri < decls->len)
     {
         Decl* rd = (Decl*)decls->data[ri];
-        if (rd != null && rd->modPath.len == 0) rd->modPath = str::empty();
+        if (rd != null)
+        {
+            if (rd->modPath.len == 0)
+            {
+                rd->modPath = str::empty();
+                listPush(rootDeclsOnly, (rawptr)rd);
+            }
+        }
         ri++;
     }
-    loadUseSpecs(rootPath, decls, decls, arena, loaded, roots, &failed);
+    loadUseSpecs(rootPath, rootDeclsOnly, decls, arena, loaded, roots, &failed);
     if (files != null && !failed)
     {
         usize fi = 0;
@@ -302,9 +313,9 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots,
 }
 
 // load one module file (and its own `use` closure) into `decls`
-pub bool loadModuleFile(str path, PtrList* decls, Arena* arena)
+pub bool loadModuleFile(str path, PtrList* decls, Arena* arena, PtrList* loaded)
 {
-    PtrList* loaded = newList(arena);
+    if (loaded == null) loaded = newList(arena);
     bool failed = false;
     // canonical module path: tail after "/lib/" (or leading "lib/") with
     // '/'->'::' and ".mu" stripped, prefixed "mu::"; else basename stem

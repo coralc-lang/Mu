@@ -1086,10 +1086,30 @@ pub struct Checker
             }
         }
         str target = baseOf(d->target != null ? d->target->text : str::empty());
+        // `extend Option<T>` — the target's generic args are the type-param
+        // names member signatures refer to; register them like a decl's
+        // tparams so `fn unwrap(self) T` resolves T
+        if (d->target != null && d->target->args != null)
+        {
+            if (d->tparams == null) d->tparams = newList(self.arena);
+            usize ai = 0;
+            while (ai < d->target->args->len)
+            {
+                Type* at = (Type*)d->target->args->data[ai];
+                if (at != null && at->text.len > 0)
+                {
+                    str* tp = (str*)self.arena->alloc(@sizeof(str), 8);
+                    *tp = at->text;
+                    listPush(d->tparams, (rawptr)tp);
+                }
+                ai++;
+            }
+        }
         Scope* saved = self.scope;
         self.scope = pushScope(self.arena, null);
         RType* selfTy = mkType(self.arena, RtKind::RtNamed, 0, target, null, null);
         addLocal(self.arena, self.scope, "self", selfTy, false);
+        self.pushTparams(d);
         usize i = 0;
         while (i < d->members->len)
         {
@@ -1097,6 +1117,7 @@ pub struct Checker
             if (m->kind == DeclKind::DcFn) self.checkFn(m, d);
             i++;
         }
+        self.popTparams(d);
         self.scope = saved;
     }
 
@@ -1435,6 +1456,10 @@ pub struct Checker
             self.diags->help("check the spelling, or the `variant` block that declares the case");
             return;
         }
+        // payload types may reference the variant's tparams — bind them
+        // from the scrutinee's concrete args (Option<i32> => T = i32)
+        usize sv = self.substLen();
+        self.pushOwnerSubst(found, expected);
         usize j = 0;
         while (j < p->items->len)
         {
@@ -1446,6 +1471,7 @@ pub struct Checker
             self.checkPattern((Pattern*)p->items->data[j], pt, isLet);
             j++;
         }
+        self.substPopTo(sv);
     }
 
     // --------- expressions ---------
@@ -1548,9 +1574,21 @@ pub struct Checker
                     Sym* s = self.findSymOrPath(obj->name);
                     if (s == null || s->decl == null) return self.unknown();
                     Decl* d = s->decl;
+                    // `VariantType.Case` — nullary constructor in field
+                    // position; the result is the variant value itself
+                    if (d->kind == DeclKind::DcVariant && d->cases != null)
+                    {
+                        usize ci = 0;
+                        while (ci < d->cases->len)
+                        {
+                            VariantCase* vc = (VariantCase*)d->cases->data[ci];
+                            if (vc != null && vc->name.equals(e->name)) return obj;
+                            ci++;
+                        }
+                    }
                     // field lookup
                     usize i = 0;
-                    while (i < d->fields->len)
+                    while (d->fields != null && i < d->fields->len)
                     {
                         FieldDecl* f = (FieldDecl*)d->fields->data[i];
                         if (f->name.equals(e->name)) return self.resolveType(f->type);
@@ -1680,11 +1718,36 @@ pub struct Checker
                 return self.unknown();
             },
             ExprKind::Switch => {
-                if (e->stmt != null) self.stmt(e->stmt);
-                return self.unknown();
+                Stmt* s = e->stmt;
+                if (s != null) self.stmt(s);
+                // switch expressions take the first concrete prong type —
+                // prong bodies were typed by the stmt pass above
+                RType* rt = null;
+                if (s != null && s->prongs != null)
+                {
+                    usize i = 0;
+                    while (i < s->prongs->len && rt == null)
+                    {
+                        Prong* pr = (Prong*)s->prongs->data[i];
+                        if (pr != null) rt = self.armTailRt(pr->body);
+                        i++;
+                    }
+                }
+                return rt != null ? rt : self.unknown();
             },
             else => { return self.unknown(); }
         }
+    }
+
+    // tail expression type of a prong/arm body — stmt pass already ran,
+    // so expr->rtype is populated
+    RType* armTailRt(Stmt* s)
+    {
+        if (s == null) return null;
+        if (s->kind == StmtKind::StExpr && s->expr != null) return s->expr->rtype;
+        if (s->kind == StmtKind::StBlock && s->list != null && s->list->len > 0)
+            return self.armTailRt((Stmt*)s->list->data[s->list->len - 1]);
+        return null;
     }
 
     RType* numResult(RType* a, RType* b, Loc loc)
@@ -1941,12 +2004,42 @@ pub struct Checker
         }
         if (s != null && s->kind == SymKind::SkUse)
         {
-            // imported module symbol: cannot verify, assume callable
+            // imported symbol: resolve the real fn decl from loaded modules
+            usize di = 0;
+            while (di < self.decls->len)
+            {
+                Decl* md = (Decl*)self.decls->data[di];
+                if (md != null && md->kind == DeclKind::DcFn &&
+                    (md->name.equals(name) || self.lastSegOf(md->name).equals(name)))
+                {
+                    return self.checkCallDecl(md, e);
+                }
+                di++;
+            }
+            // otherwise: cannot verify, assume callable
             usize i = 0;
             while (i < e->list->len)
             {
                 self.expr((Expr*)e->list->data[i]);
                 i++;
+            }
+            return self.unknown();
+        }
+        // `panic(msg)` prelude intrinsic — never returns; backend lowers
+        // to __mu_trap with the message bytes (a=user ptr, b=len)
+        if (name.equals("panic"))
+        {
+            usize na = e->list != null ? e->list->len : 0;
+            if (na != 1)
+            {
+                self.error(e->loc, "E0391", "`panic` takes exactly one argument");
+                return self.unknown();
+            }
+            RType* at = self.expr((Expr*)e->list->data[0]);
+            if (at != null && at->kind != RtKind::RtStr && at->kind != RtKind::RtUnknown)
+            {
+                self.error(e->loc, "E0400", "`panic` argument must be a string");
+                return self.unknown();
             }
             return self.unknown();
         }
@@ -2139,6 +2232,8 @@ pub struct Checker
                 VariantCase* c = (VariantCase*)d->cases->data[ci];
                 if (c->name.equals(method))
                 {
+                    if (d->tparams != null && d->tparams->len > 0)
+                        return self.variantCtorArgs(d, c, e);
                     self.checkArgs(e, c->payload, method);
                     return mkType(self.arena, RtKind::RtNamed, 0, d->name, null, null);
                 }
@@ -2275,7 +2370,7 @@ pub struct Checker
         {
             Sym* s = self.findSymOrPath(obj->name);
             if (s == null || s->decl == null) return self.unknown();
-            if (s->decl != null)
+            if (s->decl != null && s->decl->members != null)
             {
                 usize i = 0;
                 while (i < s->decl->members->len)

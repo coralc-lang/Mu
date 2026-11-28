@@ -1,21 +1,60 @@
-// Script host lifecycle. This is the compiler seam, not a parser:
-// muc compiles .mu ahead of time and hands the host IR plus compiler-emitted
-// symbol hashes. Runtime source scanning, `use` expansion, and type parsing
-// are compiler work and intentionally absent here.
+// Script host lifecycle. muc compiles .mu ahead of time to a shared object
+// plus a `<name>.manifest.json` listing lifecycle hooks (onLoad/onUpdate/
+// onEvent/onUnload) mapped to their mangled .so symbols. The host
+// dlopens the module, resolves the hooks, and ticks onUpdate(dt) from the
+// loop's script slot. `__mu_*` runtime symbols resolve through the engine's
+// own exports (linked with -Wl,--export-dynamic).
 //
-// M2 replaces load() with IR ingestion and update() with WallVM execution.
-// The binding table is available now so natives can be resolved by hash.
+// Boundary types stay scalar-only for now (§5): hooks take/return scalars;
+// aggregate signatures need the BindingTable path instead of raw dlsym.
 
 use script::abi { Binding, BindingTable, Native };
-import std::ios { println };
+use platform::libc { dlopen, dlsym, dlclose, dlerror };
+import std::mman { alloc };
+use script::mulog { __mu_log_drain, __mu_log_clear, MuLogDrain };
+import std::fs { readFileToString, IoError };
+import std::string { String };
+import std::ios { println, print };
 
+// RTLD_NOW | RTLD_LOCAL — resolve all undefs at load, keep symbols private
+// to this module's scope (the __mu_* bridge still binds: they are exports
+// of the main executable, visible to every dlopen'd object).
+i32 MU_RTLD = 2;
+
+i32 _strEqAt(str hay, usize pos, str needle)
+{
+    if (pos + needle.len > hay.len) return 0;
+    usize i = 0;
+    while (i < needle.len)
+    {
+        if (hay.ptr[pos + i] != needle.ptr[i]) return 0;
+        i++;
+    }
+    return 1;
+}
+
+// copy a NUL-terminated path str into a C buffer
+void _cstr(str s, u8* buf, usize cap)
+{
+    usize i = 0;
+    while (i < s.len && i + 1 < cap) { buf[i] = s.ptr[i]; i++; }
+    buf[i] = 0;
+}
 
 pub struct ScriptHost
 {
     BindingTable* bindings;
     str path;
     bool loaded;
-    u64 updateCalls;      // diagnostics: frames ticked (survives free)
+    u64 updateCalls;      // diagnostics: frames ticked
+    rawptr handle;        // dlopen handle, null when not loaded
+    void() onLoad;
+    // Mu's internal ABI passes every param in integer registers — an f32
+    // hook arg arrives as raw bits in rdi, so the host signature is u64
+    // and dt is bitcast at the call site (see decls/emit regalloc).
+    void(u64) onUpdate;
+    void() onUnload;
+    void() onEvent;
 
     ScriptHost new(BindingTable* bindings)
     {
@@ -23,7 +62,12 @@ pub struct ScriptHost
             .bindings = bindings,
             .path = "",
             .loaded = false,
-            .updateCalls = 0
+            .updateCalls = 0,
+            .handle = null,
+            .onLoad = null,
+            .onUpdate = null,
+            .onUnload = null,
+            .onEvent = null
         };
     }
 
@@ -60,12 +104,125 @@ pub struct ScriptHost
         return Result<Native, str>::Err { .error = "binding: not a function" };
     }
 
-    // Compiler/IR hook: the host records the module; nothing is parsed here.
+    // manifest path: <name>.so -> <name>.manifest.json
+    str _manifestPath(str soPath)
+    {
+        usize dot = soPath.len;
+        while (dot > 0)
+        {
+            dot--;
+            if (soPath.ptr[dot] == '.') break;
+        }
+        usize need = dot + 16;
+        u8* buf = (u8*)alloc<u8>(need + 1);
+        usize o = 0;
+        usize i = 0;
+        while (i < dot) { buf[o++] = soPath.ptr[i]; i++; }
+        str mts = ".manifest.json";
+        i = 0;
+        while (i < mts.len) { buf[o++] = mts.ptr[i]; i++; }
+        buf[o] = 0;
+        return str::fromParts(buf, o);
+    }
+
+    // parse {"entries":{"hook":"sym",...}} — pairs of "name":"symbol"
+    // scanned positionally; returns count resolved through `visit`-style
+    // inline dlsym per recognized hook name.
+    void _resolveManifest(str json)
+    {
+        usize i = 0;
+        while (i + 8 < json.len)
+        {
+            // find next '"' opening a hook name
+            while (i < json.len && json.ptr[i] != '"') i++;
+            if (i >= json.len) return;
+            usize ns = i + 1;
+            usize ne = ns;
+            while (ne < json.len && json.ptr[ne] != '"') ne++;
+            if (ne >= json.len) return;
+            str hname = str::fromParts(json.ptr + ns, ne - ns);
+            // expect ':' '"' sym '"'
+            usize p = ne + 1;
+            while (p < json.len && json.ptr[p] != ':') p++;
+            if (p >= json.len) return;
+            p++;
+            // the value must be a string literal — "entries":{...} is an
+            // object, so skip whitespace and bail to the next '"' scan if
+            // it isn't one (keeps nested wrapper keys from eating pairs)
+            while (p < json.len && (json.ptr[p] == ' ' || json.ptr[p] == '\t' || json.ptr[p] == '\n' || json.ptr[p] == '\r')) p++;
+            if (p >= json.len || json.ptr[p] != '"') { i = p; continue; }
+            usize ss = p + 1;
+            usize se = ss;
+            while (se < json.len && json.ptr[se] != '"') se++;
+            if (se >= json.len) return;
+            str sym = str::fromParts(json.ptr + ss, se - ss);
+            self._bindHook(hname, sym);
+            i = se + 1;
+        }
+    }
+
+    void _bindHook(str hname, str sym)
+    {
+        u8[512] sbuf;
+        _cstr(sym, sbuf, 512);
+        rawptr addr = dlsym(self.handle, (cchar*)sbuf);
+        if (addr == null) return;
+        if (hname.equals("onLoad"))  self.onLoad  = (void())addr;
+        else if (hname.equals("onUpdate")) self.onUpdate = (void(u64))addr;
+        else if (hname.equals("onUnload")) self.onUnload = (void())addr;
+        else if (hname.equals("onEvent"))  self.onEvent  = (void())addr;
+    }
+
+    // Load a compiled .so + manifest. Missing manifest is not fatal —
+    // the module loads but no hooks resolve.
     Result<u32, str> load(str path)
     {
-        self.path = path;
+        if (self.loaded) self.free();
+        u8[1024] pbuf;
+        _cstr(path, pbuf, 1024);
+        self.handle = dlopen((cchar*)pbuf, MU_RTLD);
+        if (self.handle == null)
+        {
+            println("[mu:error] dlopen failed: {}", path);
+            return Result<u32, str>::Err { .error = "dlopen failed" };
+        }
+        // copy the path — callers may pass a str backed by a temporary
+        u8* pcopy = (u8*)alloc<u8>(path.len + 1);
+        usize pi = 0;
+        while (pi < path.len) { pcopy[pi] = path.ptr[pi]; pi++; }
+        pcopy[path.len] = 0;
+        self.path = str::fromParts(pcopy, path.len);
         self.loaded = true;
-        return Result<u32, str>::Ok { .value = 0 };
+        self.onLoad = null;
+        self.onUpdate = null;
+        self.onUnload = null;
+        self.onEvent = null;
+
+        str mpath = self._manifestPath(path);
+        Result<String, IoError> mj = readFileToString(mpath);
+        if (mj.isOk())
+        {
+            String js = mj.unwrap();
+            self._resolveManifest(str::fromParts(js.ptr, js.len));
+        }
+        else println("[mu:warn] no manifest for {}", path);
+
+        println("[mu:script] hooks onLoad={} onUpdate={} onUnload={}",
+            self.onLoad != null, self.onUpdate != null,
+            self.onUnload != null);
+        // lifecycle: onLoad runs once at load
+        if (self.onLoad != null) self.onLoad();
+        return Result<u32, str>::Ok {  .value = 0 };
+    }
+
+    // Drain the engine-owned log buffer once per tick and surface it —
+    // the engine owns the text; printing here is the current policy.
+    void _drainLog()
+    {
+        MuLogDrain d = __mu_log_drain();
+        if (d.len == 0) return;
+        str text = str::fromParts((u8*)d.data, d.len);
+        print("{}", text);
     }
 
     // engine/main ticks this between scene.update and draw.
@@ -73,12 +230,26 @@ pub struct ScriptHost
     {
         if (!self.loaded) return;
         self.updateCalls = self.updateCalls + 1;
+        if (self.updateCalls == 1) println("[mu:script] first update tick, onUpdate={}", self.onUpdate != null);
+        if (self.onUpdate != null)
+        {
+            u64 dbits = *(u64*)&dt;
+            self.onUpdate(dbits);
+        }
+        self._drainLog();
     }
 
     void free()
     {
+        if (self.onUnload != null) self.onUnload();
+        if (self.handle != null) dlclose(self.handle);
+        self.handle = null;
         self.loaded = false;
         self.path = "";
+        self.onLoad = null;
+        self.onUpdate = null;
+        self.onUnload = null;
+        self.onEvent = null;
     }
 }
 

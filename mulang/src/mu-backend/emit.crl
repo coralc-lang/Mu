@@ -10,7 +10,7 @@ use backend::base { Backend, FuncSym };
 use backend::decls;
 use backend::stmt;
 use backend::expr;
-use ast::ast { Loc, Decl, DeclKind, PtrList, listPush };
+use ast::ast { Loc, Decl, DeclKind, PtrList, newList, listPush };
 use core::arena { Arena };
 use diag::diag { Diags };
 
@@ -18,6 +18,7 @@ pub struct BackendModule
 {
     IrContext* ctx;
     IrModule* modd;
+    PtrList* entrySyms;   // str* "hook=sym" pairs, null when none
 }
 
 pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str moduleName)
@@ -41,6 +42,7 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
     be.substVals = null;
     be.memberSelfRt = null;
     be.trapFunc = null;
+    be.entrySyms = newList(arena);
 
     be.buildShells();
 
@@ -77,5 +79,6 @@ pub BackendModule emitModule(PtrList* decls, Arena* arena, Diags* diags, str mod
     BackendModule out;
     out.ctx = be.ctx;
     out.modd = be.out;
+    out.entrySyms = be.entrySyms;
     return out;
 }

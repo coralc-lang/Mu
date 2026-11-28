@@ -150,14 +150,9 @@ void muLogWordErr()
     muLogByte((usize)' ');
 }
 
-// str arrives as {ptr,len} by value — two eightbytes, two registers
-pub struct MuLogStr
-{
-    usize data;
-    usize len;
-}
-
-#[[no_mangle]] pub void __mu_log_str(MuLogStr s) { muLogStr(s.data, s.len); muLogByte((usize)' '); }
+// str crosses exploded as (ptr, len) — same convention as __mu_str_*;
+// Mu's aggregate-by-pointer ABI would otherwise hand us a struct address
+#[[no_mangle]] pub void __mu_log_str(usize data, usize len) { muLogStr(data, len); muLogByte((usize)' '); }
 
 #[[no_mangle]] pub void __mu_log_ptr(usize v) { muLogHex(v); }
 

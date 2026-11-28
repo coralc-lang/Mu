@@ -52,7 +52,15 @@ pub extend Backend
     str typeNameOf(Type* t)
     {
         if (t == null) return str::empty();
-        if (t->kind == TypeKind::Name) return self.lastSeg(t->text);
+        if (t->kind == TypeKind::Name)
+        {
+            str n = self.lastSeg(t->text);
+            // strip generic args: `Option<T>` -> `Option`
+            usize gi = 0;
+            while (gi < n.len && n.ptr[gi] != '<') gi++;
+            if (gi < n.len) n = str::fromParts(n.ptr, gi);
+            return n;
+        }
         return str::empty();
     }
 
@@ -62,18 +70,24 @@ pub extend Backend
     Decl* findDecl(str name)
     {
         str want = self.lastSeg(name);
+        // generic instantiations arrive as `Option<i32>` — decl names are
+        // bare, so strip the argument list before matching
+        usize gi = 0;
+        while (gi < want.len && want.ptr[gi] != '<') gi++;
+        if (gi < want.len) want = str::fromParts(want.ptr, gi);
         usize i = 0;
         while (i < self.decls->len)
         {
             Decl* d = (Decl*)self.decls->data[i];
-            if (d != null && d->name.len > 0 && d->name.equals(name)) return d;
+            // `use` decls carry the imported name but aren't the decl itself
+            if (d != null && d->kind != DeclKind::DcUse && d->name.len > 0 && d->name.equals(name)) return d;
             i++;
         }
         i = 0;
         while (i < self.decls->len)
         {
             Decl* d = (Decl*)self.decls->data[i];
-            if (d != null && d->name.len > 0 && self.lastSeg(d->name).equals(want)) return d;
+            if (d != null && d->kind != DeclKind::DcUse && d->name.len > 0 && self.lastSeg(d->name).equals(want)) return d;
             i++;
         }
         return null;
@@ -120,19 +134,34 @@ pub extend Backend
 
     Decl* findTypeDecl(str name)
     {
-        Decl* d = self.findDecl(name);
-        u32 guard = 0;
-        while (d != null && guard++ < 16)
+        return self.findTypeDeclDepth(name, 0);
+    }
+
+    Decl* findTypeDeclDepth(str name, u32 depth)
+    {
+        if (depth > 16) return null;
+        // scan every name match: `use option::Option` decls share the name
+        // but aren't types — keep looking until a struct/variant/alias hits
+        str want = self.lastSeg(name);
+        usize gi = 0;
+        while (gi < want.len && want.ptr[gi] != '<') gi++;
+        if (gi < want.len) want = str::fromParts(want.ptr, gi);
+        usize i = 0;
+        while (i < self.decls->len)
         {
+            Decl* d = (Decl*)self.decls->data[i];
+            if (d == null || d->name.len == 0) { i++; continue; }
+            bool hit = d->name.equals(name) || self.lastSeg(d->name).equals(want);
+            if (!hit) { i++; continue; }
             if (d->kind == DeclKind::DcStruct || d->kind == DeclKind::DcVariant) return d;
             if (d->kind == DeclKind::DcTypeAlias && d->target != null)
             {
                 str tn = self.typeNameOf(d->target);
                 if (tn.len == 0) return null;
-                d = self.findDecl(tn);
-                continue;
+                Decl* r = self.findTypeDeclDepth(tn, depth + 1);
+                if (r != null) return r;
             }
-            return null;
+            i++;
         }
         return null;
     }
@@ -994,6 +1023,22 @@ pub extend Backend
             return -1;
         }
         return -1;
+    }
+
+    // index of the first case carrying payload fields — Option's `Some`
+    // sits at 1 (None is case 0), Result's `Ok` at 0; `?`/unwrap-style
+    // extraction must use this, not a hardcoded 0
+    i32 variantPayloadCaseIdx(Decl* d)
+    {
+        if (d == null || d->cases == null) return -1;
+        usize i = 0;
+        while (i < d->cases->len)
+        {
+            VariantCase* c = (VariantCase*)d->cases->data[i];
+            if (c != null && c->payload != null && c->payload->len > 0) return (i32)i;
+            i++;
+        }
+        return 0;
     }
 
     // decl owning a variant case name (`Case` or `V::Case` -> variant decl)

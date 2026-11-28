@@ -97,6 +97,23 @@ pub extend Backend
             mg.arena = self.arena;
             fsym = mg.fnSym(self.canonPath(d), fps, frt);
         }
+        // lifecycle hooks the engine looks up in the .so manifest:
+        // root-file fns only — module fns with these names aren't entries
+        if (!isExtern && d->modPath.len == 0 &&
+            (d->name.equals("onLoad") || d->name.equals("onUpdate") ||
+            d->name.equals("onEvent") || d->name.equals("onUnload")))
+        {
+            usize nl = d->name.len + 1 + fsym.len;
+            u8* eb = alloc<u8>(nl + 1);
+            usize eo = 0;
+            for (usize ei = 0; ei < d->name.len; ei++) eb[eo++] = d->name.ptr[ei];
+            eb[eo++] = '=';
+            for (usize ei = 0; ei < fsym.len; ei++) eb[eo++] = fsym.ptr[ei];
+            str* es = (str*)self.arena->alloc(@sizeof(str), 8);
+            *es = str::fromParts(eb, eo);
+            if (self.entrySyms == null) self.entrySyms = newList(self.arena);
+            listPush(self.entrySyms, (rawptr)es);
+        }
         IrFunc* f = self.ctx->createFunc(fsym, retT, pt, np);
         if (f == null)
         {

@@ -32,7 +32,7 @@ i64 muStrCmp(usize ap, usize al, usize bp, usize bl)
     if (bl < n) n = bl;
     if (n > 0)
     {
-        i64 c = memcmp((const rawptr)ap, (const rawptr)bp, n);
+        i64 c = (i64)memcmp((const rawptr)ap, (const rawptr)bp, n);
         if (c != 0) return c;
     }
     if (al == bl) return 0;
@@ -99,10 +99,10 @@ pub MuStrRet __mu_str_concat(usize lp, usize ll, usize rp, usize rl)
         if (ll > 0) memcpy((rawptr)np, (const rawptr)lp, ll);
         if (rl > 0) memcpy((rawptr)(np + ll), (const rawptr)rp, rl);
     }
-    MuStrRet r;
-    r.data = np;
-    r.len = n;
-    return r;
+    return MuStrRet {
+        .data = np,
+        .len = n
+    };
 }
 
 // ---- comparisons ----
@@ -130,10 +130,10 @@ pub MuStrRet __mu_str_sub(usize lp, usize ll, usize start, usize count)
 {
     if (start > ll) start = ll;
     if (count > ll - start) count = ll - start;
-    MuStrRet r;
-    r.data = lp + start;
-    r.len = count;
-    return r;
+    return MuStrRet {
+        .data = lp + start,
+        .len = count
+    };
 }
 
 #[[no_mangle]]
@@ -153,10 +153,10 @@ pub MuStrRet __mu_str_lower(usize lp, usize ll)
             i++;
         }
     }
-    MuStrRet r;
-    r.data = np;
-    r.len = ll;
-    return r;
+    return MuStrRet {
+        .data = np,
+        .len = ll
+    };
 }
 
 #[[no_mangle]]
@@ -199,15 +199,13 @@ pub MuStrRet __mu_str_trim(usize lp, usize ll)
         u8 c = s[e - 1];
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { e--; } else { break; }
     }
-    MuStrRet {
-        .
-    }
-    r.data = lp + b;
-    r.len = e - b;
-    return r;
+    return MuStrRet {
+        .data = lp + b,
+        .len = e - b
+    };
 }
 
-// reverse bytes in place into a fresh allocation — O(n), engine-side
+// reverse bytes in place into a fresh allocation — O(n), engine-sidethen, there are to be other modules to add to the mu lib now.  then traits and extend blocks that the language supports, 
 #[[no_mangle]]
 pub MuStrRet __mu_str_reverse(usize lp, usize ll)
 {

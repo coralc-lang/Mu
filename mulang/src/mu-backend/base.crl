@@ -77,6 +77,7 @@ pub struct Backend
     PtrList* pendingMembers; // MemberJob* — bodies to lower
     RType* memberSelfRt;  // owner RType while lowering a member fn body
     IrFunc* trapFunc;     // lazily-created __mu_trap extern shell
+    PtrList* entrySyms;   // str* "hook=sym" — lifecycle entries for the manifest
 
     void error(Loc loc, str code, str msg)
     {

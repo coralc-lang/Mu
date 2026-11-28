@@ -1,0 +1,170 @@
+// Script subsystem bootstrap: owns the engine-side Mu script singletons
+// (binding table, host, per-entity slots, keep-alive roots) and decides
+// which compiled library to load at startup.
+//
+// Library selection order:
+//   1. MU_EXTENSION=<file.muext>  — extension manifest, platform-matched
+//   2. MU_SCRIPT=<file.so>        — direct library path (legacy/debug)
+//   3. ./mu.muext                 — conventional manifest in cwd
+//
+// main() calls scriptBoot() once during subsystem init, then
+// scriptLoadConfigured() for the load attempt, wires scriptSystem onto
+// the Loop via scriptContext(), and calls scriptShutdown() on teardown.
+
+use script::abi { BindingEntry, BindingTable, Native };
+use script::loader { ScriptHost, scriptSystem };
+use script::bindings { ScriptBinding, ScriptBindings };
+use script::mualloc { __mu_alloc, __mu_realloc, __mu_free, __mu_memcpy, __mu_memset, __mu_trap };
+use script::extension {
+    ExtensionManifest, EXT_MAX_ENTRIES,
+    extLoad, extLibraryFor, extPlatformOs, extPlatformArch
+};
+use scene::scene { Scene };
+import std::env { get };
+import std::string { String };
+import std::ios { println };
+import std::mman { alloc };
+// __mu_str_* surface: imported so the module is codegen'd — Mu .so's bind
+// these as loader-resolved dynsyms (extern "dyn" + --export-dynamic)
+use script::mustr {
+    __mu_str_concat, __mu_str_eq, __mu_str_ne, __mu_str_lt, __mu_str_le,
+    __mu_str_gt, __mu_str_ge, __mu_str_contains, __mu_str_starts,
+    __mu_str_ends, __mu_str_indexOf, __mu_str_sub, __mu_str_lower,
+    __mu_str_upper, __mu_str_trim, __mu_str_reverse
+};
+
+BindingEntry[128] MuBindingEntries;
+BindingTable MuBindings;
+ScriptHost MuHost;
+ScriptBinding[64] MuBindingSlots;
+ScriptBindings MuScripts;
+// keep-alive roots for the __mu_str_* dynsym surface: dlopen'd Mu scripts
+// bind these by name, so the linker must see live references
+usize[17] MuStrRuntimeKeep;
+
+str[EXT_MAX_ENTRIES] MuExtKeys;
+str[EXT_MAX_ENTRIES] MuExtVals;
+ExtensionManifest MuExtManifest;
+bool MuScriptLoaded = false;
+
+/// Builds the binding table, host, and per-entity slots. Call once after
+/// the scene exists; nothing loads until scriptLoadConfigured().
+pub void scriptBoot(Scene* scene)
+{
+    MuBindings = BindingTable::new(MuBindingEntries, 128);
+    // __mu_* runtime bridge: keys are FNV-1a-64 of the canonical symbol
+    // name, computed at compile time (see core/hash.crl).
+    MuBindings.addFunction(13900922427759179383, Native::AllocFn   { .f = __mu_alloc });
+    MuBindings.addFunction(15658739354731702640, Native::ReallocFn { .f = __mu_realloc });
+    MuBindings.addFunction(16945746050097918036, Native::FreeFn    { .f = __mu_free });
+    MuBindings.addFunction(1256632633371454811,  Native::MemCpyFn  { .f = __mu_memcpy });
+    MuBindings.addFunction(9798132637355408465,  Native::MemSetFn  { .f = __mu_memset });
+    MuBindings.addFunction(14383532703630422997, Native::TrapFn    { .f = __mu_trap });
+    MuStrRuntimeKeep[0] = (usize)__mu_str_concat;
+    MuStrRuntimeKeep[1] = (usize)__mu_str_eq;
+    MuStrRuntimeKeep[2] = (usize)__mu_str_ne;
+    MuStrRuntimeKeep[3] = (usize)__mu_str_lt;
+    MuStrRuntimeKeep[4] = (usize)__mu_str_le;
+    MuStrRuntimeKeep[5] = (usize)__mu_str_gt;
+    MuStrRuntimeKeep[6] = (usize)__mu_str_ge;
+    MuStrRuntimeKeep[7] = (usize)__mu_str_contains;
+    MuStrRuntimeKeep[8] = (usize)__mu_str_starts;
+    MuStrRuntimeKeep[9] = (usize)__mu_str_ends;
+    MuStrRuntimeKeep[10] = (usize)__mu_str_indexOf;
+    MuStrRuntimeKeep[11] = (usize)__mu_str_sub;
+    MuStrRuntimeKeep[12] = (usize)__mu_str_lower;
+    MuStrRuntimeKeep[13] = (usize)__mu_str_upper;
+    MuStrRuntimeKeep[14] = (usize)__mu_str_trim;
+    MuStrRuntimeKeep[15] = (usize)__mu_str_reverse;
+    MuHost = ScriptHost::new(&MuBindings);
+    MuScripts = ScriptBindings::new(scene, MuBindingSlots, 64);
+}
+
+bool _loadLib(str libPath, str via)
+{
+    println("[mu] script: loading {} ({})", libPath, via);
+    Result<u32, str> lr = MuHost.load(libPath);
+    if (lr.isErr())
+    {
+        println("[mu:error] script: {} load failed", via);
+        return false;
+    }
+    println("[mu] script: loaded");
+    MuScriptLoaded = true;
+    return true;
+}
+
+/// Resolves and loads the configured script library, if any.
+pub void scriptLoadConfigured()
+{
+    // 1. explicit extension manifest
+    Option<String> extEnv = get("MU_EXTENSION");
+    str extPath = "";
+    if (extEnv.isSome())
+    {
+        // copy out of the String — it dies with this block
+        String e = extEnv.unwrap();
+        u8* ep = (u8*)alloc<u8>(e.len + 1);
+        usize ei = 0;
+        while (ei < e.len) { ep[ei] = e.ptr[ei]; ei++; }
+        ep[e.len] = 0;
+        extPath = str::fromParts(ep, e.len);
+    }
+    else extPath = "mu.muext";   // conventional default; absent is fine
+
+    if (extPath.len > 0)
+    {
+        MuExtManifest.keys = MuExtKeys;
+        MuExtManifest.vals = MuExtVals;
+        MuExtManifest.cap = EXT_MAX_ENTRIES;
+        if (extLoad(extPath, &MuExtManifest))
+        {
+            str os = extPlatformOs();
+            str arch = extPlatformArch();
+            str lib = extLibraryFor(&MuExtManifest, os, arch);
+            if (lib.len > 0)
+            {
+                _loadLib(lib, extPath);
+            }
+            else
+            {
+                println("[mu:warn] script: no library for {}.{} in {}",
+                    os, arch, extPath);
+            }
+        }
+        // manifest absent/unreadable -> fall through to MU_SCRIPT
+    }
+
+    // 2. direct library path (also the debug override)
+    if (!MuScriptLoaded)
+    {
+        Option<String> scriptEnv = get("MU_SCRIPT");
+        if (scriptEnv.isSome())
+        {
+            String sp = scriptEnv.unwrap();
+            str spath = str::fromParts(sp.ptr, sp.len);
+            _loadLib(spath, "MU_SCRIPT");
+        }
+    }
+
+    println("[mu] script: bindings={} bindingCapacity={} slots={}",
+        MuScripts.count, MuBindings.capacity, MuScripts.capacity);
+}
+
+/// Loop wiring: scriptSystem's context pointer.
+pub rawptr scriptContext()
+{
+    return (rawptr)&MuHost;
+}
+
+/// Per-frame tick entry for Loop.scriptUpdate.
+pub void scriptUpdate(rawptr ctx, f32 dt)
+{
+    scriptSystem(ctx, dt);
+}
+
+/// Releases the loaded library (runs onUnload first).
+pub void scriptShutdown()
+{
+    MuHost.free();
+}

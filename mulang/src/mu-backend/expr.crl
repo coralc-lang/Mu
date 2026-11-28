@@ -22,6 +22,20 @@ pub extend Backend
 {
     // ---------- small helpers ----------
 
+    // apply the active tparam subst to a sema RType: `T` inside a generic
+    // member body resolves to the concrete arg (i32, str, ...) — without
+    // this `==`/method calls on T-typed operands see a bogus RtNamed
+    RType* rtResolve(RType* t)
+    {
+        if (t == null) return null;
+        if (t->kind == RtKind::RtNamed)
+        {
+            RType* s = self.substLookup(t->name);
+            if (s != null) return self.rtResolve(s);
+        }
+        return t;
+    }
+
     RType* rtOfExpr(Expr* e)
     {
         if (e == null) return null;
@@ -29,14 +43,14 @@ pub extend Backend
         // generic calls mangle with concrete args (Array<i32>, not Array<T>)
         if (e->kind == ExprKind::Name && e->name.equals("self") && self.memberSelfRt != null)
             return self.memberSelfRt;
-        if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown) return e->rtype;
+        if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown) return self.rtResolve(e->rtype);
         if (e->kind == ExprKind::Name)
         {
             RType* bty = self.bindingTy(e->name);
-            if (bty != null) return bty;
+            if (bty != null) return self.rtResolve(bty);
         }
         if (e->rtype != null && e->rtype->kind != RtKind::RtUnknown && e->rtype->kind != RtKind::RtVoid)
-            return e->rtype;
+            return self.rtResolve(e->rtype);
         // field access: resolve the member's declared type through the owner
         if (e->kind == ExprKind::Field && e->a != null)
         {
@@ -353,6 +367,14 @@ pub extend Backend
     IrValue* lowerField(Expr* e)
     {
         Expr* base = e->a;
+        // `VariantType.Case` — nullary variant constructor in field position
+        if (base != null && base->kind == ExprKind::Name)
+        {
+            Decl* td = self.findTypeDecl(base->name);
+            if (td != null && td->kind == DeclKind::DcVariant &&
+                self.variantCaseIdx(td, e->name) >= 0)
+                return self.lowerVariantCtor(e, td, e->name, null);
+        }
         RType* brt = self.rtOfExpr(base);
         i32 fi = -1;
         IrType* fty = null;
@@ -814,6 +836,9 @@ pub extend Backend
             if (recv != null && recv->kind == ExprKind::Name)
             {
                 Decl* td = self.findTypeDecl(recv->name);
+                if (td != null && td->kind == DeclKind::DcVariant &&
+                    self.variantCaseIdx(td, mname) >= 0)
+                    return self.lowerVariantCtor(e, td, mname, null);
                 if (td != null && (td->kind == DeclKind::DcStruct || td->kind == DeclKind::DcVariant))
                     return self.lowerAssocCall(e, td, mname, null);
             }
@@ -894,8 +919,9 @@ pub extend Backend
             if (f == null) return null;
             return self.emitCallTo(f, e);
         }
-        // `log(...)` prelude intrinsic — only when no decl shadows it
+        // `log(...)` / `panic(...)` prelude intrinsics — only when no decl shadows them
         if (name.equals("log")) return self.lowerLogCall(e);
+        if (name.equals("panic")) return self.lowerPanicCall(e);
         // extern / engine native (`print`, `frame`, `__mu_free`, ...)
         return self.lowerExternNamed(e, name);
     }
@@ -1040,19 +1066,36 @@ pub extend Backend
         return slot;
     }
 
+    // `__mu_log_str(ptr, len)` — str crosses the boundary exploded like
+    // the __mu_str_* surface; Mu's aggregate-by-pointer convention would
+    // otherwise hand the callee a struct address the C ABI doesn't expect
+    IrValue* emitLogStrVal(IrValue* strAddr)
+    {
+        if (strAddr == null) return null;
+        IrValue* fp = self.gepField(strAddr, 0);
+        IrValue* fl = self.gepField(strAddr, 1);
+        if (fp == null || fl == null) return null;
+        IrInst* lp = self.builder.load(self.ctx->tyInt(64), fp);
+        IrInst* ll = self.builder.load(self.ctx->tyInt(64), fl);
+        if (lp == null || ll == null) return null;
+        IrType*[2] pts;
+        pts[0] = self.ctx->tyInt(64);
+        pts[1] = self.ctx->tyInt(64);
+        IrFunc* f = self.externShellForTy("__mu_log_str", self.ctx->tyVoid(), pts, 2);
+        if (f == null) return null;
+        IrValue*[2] cargs;
+        cargs[0] = &lp->base;
+        cargs[1] = &ll->base;
+        IrInst* c = self.builder.call(&f->base, cargs, 2);
+        return c != null ? &c->base : null;
+    }
+
     // emit `__mu_log_str("<s>")`
     IrValue* emitLogStr(str s)
     {
         IrValue* sv = self.logStrConst(s);
         if (sv == null) return null;
-        IrType*[1] pts;
-        pts[0] = self.strViewTy();
-        IrFunc* f = self.externShellForTy("__mu_log_str", self.ctx->tyVoid(), pts, 1);
-        if (f == null) return null;
-        IrValue*[1] cargs;
-        cargs[0] = sv;
-        IrInst* c = self.builder.call(&f->base, cargs, 1);
-        return c != null ? &c->base : null;
+        return self.emitLogStrVal(sv);
     }
 
     // intrinsic symbol for a scalar/str/option-result type; "" + error otherwise
@@ -1094,6 +1137,8 @@ pub extend Backend
     // emit `__mu_log_<sym>(v)` for an already-lowered value
     IrValue* emitLogCall1(str sym, RType* t, IrValue* v)
     {
+        if (t != null && t->kind == RtKind::RtStr)
+            return self.emitLogStrVal(v);
         IrType* pt = t != null ? self.irOf(t) : null;
         if (pt == null) pt = self.ctx->tyInt(64);
         IrType*[1] pts;
@@ -1350,6 +1395,34 @@ pub extend Backend
     }
 
     // `log(args...)` entry — called from lowerFnCall when no `log` decl exists
+    // `panic(msg)` — __mu_trap(kind=3, msgPtr, msgLen, file, line, fn)
+    // then unreachable; returns null so callers treat it as noreturn
+    IrValue* lowerPanicCall(Expr* e)
+    {
+        if (e->list == null || e->list->len != 1)
+        {
+            self.error(e->loc, "E0391", "`panic` takes exactly one argument");
+            return null;
+        }
+        Expr* a = (Expr*)e->list->data[0];
+        IrValue* av = self.lowerExpr(a);
+        if (av == null) { self.builder.unreachable(); return null; }
+        IrType* sty = self.strViewTy();
+        IrValue* dp = self.gepField(av, 0);
+        IrValue* lp = self.gepField(av, 1);
+        if (dp == null || lp == null || sty == null || sty->params == null)
+        {
+            self.builder.unreachable();
+            return null;
+        }
+        IrInst* ld0 = self.builder.load(sty->params[0], dp);
+        IrInst* ld1 = self.builder.load(sty->params[1], lp);
+        self.emitTrapNow(e->loc, 3,
+            ld0 != null ? &ld0->base : null,
+            ld1 != null ? &ld1->base : null);
+        return null;
+    }
+
     IrValue* lowerLogCall(Expr* e)
     {
         usize n = e->list != null ? e->list->len : 0;
@@ -1498,6 +1571,7 @@ pub extend Backend
         VariantCase* c = (VariantCase*)vd->cases->data[ci];
         u32 n = e->list != null ? (u32)e->list->len : 0;
         u32 pi = 0;
+        usize vsv = self.pushRtSubst(vd, rt->args);
         while ((usize)pi < (usize)n && c->payload != null && (usize)pi < c->payload->len)
         {
             Type* pt = (Type*)c->payload->data[pi];
@@ -1512,6 +1586,7 @@ pub extend Backend
             }
             pi++;
         }
+        self.popRtSubst(vsv);
         return slot;
     }
 
@@ -1768,14 +1843,12 @@ pub extend Backend
             IrInst* call = self.builder.call(&cf->base, cargs, 4);
             dealloc<IrValue*>(cargs);
             if (call == null) return null;
+            // unpack the {ptr,len} struct return field-wise — bitcasting
+            // the aggregate to ptr would store the temp's address, not
+            // the data pointer (str `+` used to produce garbage strs)
             IrValue* slot = self.slotAlloc(strT);
             if (slot == null) return null;
-            IrValue* np = self.gepField(slot, 0);
-            IrValue* nl = self.gepField(slot, 1);
-            IrInst* bc = self.builder.bitcast(&call->base, self.ctx->tyPtr(self.ctx->tyInt(8)));
-            if (np != null) self.builder.store(bc != null ? &bc->base : &call->base, np);
-            IrInst* add = self.builder.add(llen, &rll->base);
-            if (nl != null && add != null) self.builder.store(&add->base, nl);
+            if (!self.copyAgg(slot, &call->base, strT, 0)) return null;
             return slot;
         }
         // comparisons: __mu_str_eq / __mu_str_lt(ptr,len,ptr,len) -> i64 0/1
@@ -2496,36 +2569,8 @@ pub extend Backend
             if (c == null) return null;
             return &self.builder.notOp(c)->base;
         }
-        if (mname.equals("unwrap") || mname.equals("expect"))
-        {
-            // return payload field 0 of case 0 — for agg payloads this is an
-            // address into the variant; copy to fresh slot for safety
-            IrValue* up = self.gepField(ra, 1);
-            if (up == null) return null;
-            IrType* cty = self.variantCaseStructTyIdx(rr, 0);
-            if (cty == null) return null;
-            IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));
-            if (bc == null) return null;
-            IrValue* fa = self.gepField(&bc->base, 0);
-            if (fa == null) return null;
-            IrType* pt = cty->params[0];
-            if (self.irIsAgg(pt))
-            {
-                IrValue* cp = self.slotAlloc(pt);
-                if (cp == null) return null;
-                self.copyAgg(cp, fa, pt, 0);
-                return cp;
-            }
-            IrInst* ld = self.builder.load(pt, fa);
-            return ld != null ? &ld->base : null;
-        }
-        if (mname.equals("orElse") || mname.equals("unwrapOr"))
-        {
-            // MVP: return other arg if none/err else self payload
-            self.error(e->loc, "E0413", "orElse/unwrapOr not implemented yet");
-            return null;
-        }
-        self.error(e->loc, "E0414", self.fmt2("unsupported `{}` method `{}`", vn, mname));
+        // orElse/unwrapOr and any other name fall through to user/extend
+        // methods — the lib provides them; unknown names get E0402 upstream
         return null;
     }
 
@@ -2863,7 +2908,9 @@ pub extend Backend
         IrValue* extracted = null;
         if (up != null)
         {
-            IrType* cty = self.variantCaseStructTyIdx(ir, 0);
+            Decl* irvd = self.findTypeDecl(ir->name);
+            i32 pcidx = irvd != null ? self.variantPayloadCaseIdx(irvd) : 0;
+            IrType* cty = pcidx >= 0 ? self.variantCaseStructTyIdx(ir, (u32)pcidx) : null;
             if (cty != null)
             {
                 IrInst* bc = self.builder.bitcast(up, self.ctx->tyPtr(cty));

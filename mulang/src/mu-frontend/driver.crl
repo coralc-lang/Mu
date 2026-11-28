@@ -34,6 +34,7 @@ use frontend::emitlib {
     OBJ_ELF, OBJ_COFF, OBJ_MACHO
 };
 use frontend::linkx86 { linkX86Obj };
+use platform::selfpath { selfExePath };
 
 // ---- CLI ----
 
@@ -207,7 +208,12 @@ u64 fingerprint(Arena* arena, str entryPath, str entrySrc,
                 str targetName, u32 manFlags, str manName, str manVersion)
 {
     u64 h = 1469598103934665603UL; // FNV offset, salted below
-    fnv1a("muc-cache-v1", &h);
+    fnv1a("muc-cache-v2", &h);
+    // the compiler binary itself is an input: codegen changes must
+    // invalidate cached artifacts. selfExePath() is platform-selected
+    // (src/mu-frontend/<arch>/<os>/selfpath.crl) and stats through the
+    // link like every other fingerprinted path.
+    fnvPathStat(selfExePath(), &h);
     fnvBytes(entrySrc, &h);
     fnvPathStat(entryPath, &h);
     fnvPathStat(preludePath, &h);
@@ -286,6 +292,40 @@ str outPathForEntry(Arena* arena, Manifest* man, Options* o,
     return outPathFor(arena, dir, base, ext);
 }
 
+// arena string concat for cache keys
+str cat2(Arena* arena, str a, str b)
+{
+usize n = a.len + b.len;
+u8* buf = (u8*)arena->alloc(n + 1, 1);
+usize i = 0;
+while (i < a.len) { buf[i] = a.ptr[i]; i++; }
+usize j = 0;
+while (j < b.len) { buf[a.len + j] = b.ptr[j]; j++; }
+buf[n] = 0;
+return str::fromParts(buf, n);
+}
+
+// <out>.manifest.json path for a compiled artifact
+str manifestPathFor(Arena* arena, str outPath)
+{
+usize dot = outPath.len;
+while (dot > 0)
+{
+    dot--;
+    if (outPath.ptr[dot] == '.') break;
+}
+usize ml = dot + 16;
+u8* mb = (u8*)arena->alloc(ml + 1, 1);
+usize mo = 0;
+usize mi = 0;
+while (mi < dot) { mb[mo++] = outPath.ptr[mi]; mi++; }
+str mts = ".manifest.json";
+mi = 0;
+while (mi < mts.len) { mb[mo++] = mts.ptr[mi]; mi++; }
+mb[mo] = 0;
+return str::fromParts(mb, mo);
+}
+
 // compile one entry end to end. `resolved` carries shared settings.
 // Returns process-style status: 0 ok, 1 errors, 2 usage.
 i32 compileEntry(Arena* arena, Manifest* man, Options* o,
@@ -323,6 +363,9 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
 
     // prelude: manifest override, else the built-in search order
     str preludeUsed = "";
+    // one shared `loaded` set across prelude + `use` modules — otherwise a
+    // module reachable from both parses twice and its decls duplicate
+    PtrList* loadedMods = newList(arena);
     if (diags.errors == 0)
     {
         str prelude = "";
@@ -335,17 +378,43 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
             if (!fileExistsLocal(prelude)) prelude = "/home/cerie/Documents/Mu/mulang/lib/prelude.mu";
         }
         preludeUsed = prelude;
-        if (!loadModuleFile(prelude, decls, arena))
+        if (!loadModuleFile(prelude, decls, arena, loadedMods))
         {
             eprintln("muc: cannot load prelude: {}", prelude);
             return 1;
         }
     }
 
-    // `use`d modules — tracked for the cache fingerprint
+    // `use`d modules — tracked for the cache fingerprint.
+    // Search roots: manifest [lib] paths plus the prelude's own directory,
+    // so `use strutil` finds mulang/lib/*.mu without a mu.toml.
     PtrList* modFiles = newList(arena);
-    if (diags.errors == 0 && !loadModules(entryPath, decls, arena,
-                                       man->present ? man->roots : null, modFiles))
+    PtrList* useRoots = newList(arena);
+    if (man->present && man->roots != null)
+    {
+        usize ri = 0;
+        while (ri < man->roots->len)
+        {
+            listPush(useRoots, man->roots->data[ri]);
+            ri++;
+        }
+    }
+    if (preludeUsed.len > 0)
+    {
+        usize pi = preludeUsed.len;
+        while (pi > 0)
+        {
+            pi--;
+            if (preludeUsed.ptr[pi] == '/')
+            {
+                str* libDir = (str*)arena->alloc(@sizeof(str), 8);
+                *libDir = str::fromParts(preludeUsed.ptr, pi);
+                listPush(useRoots, (rawptr)libDir);
+                break;
+            }
+        }
+    }
+    if (diags.errors == 0 && !loadModules(entryPath, decls, arena, useRoots, modFiles, loadedMods))
     {
         eprintln("muc: module load failed");
         return 1;
@@ -413,6 +482,53 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
     str outPath = outPathForEntry(arena, man, o, entryPath, ext, single);
     if (outPath.len == 0) return 2;
 
+// lifecycle manifest: <out>.manifest.json maps hook names to the
+    // mangled .so symbols so the engine can dlopen+dlsym without
+    // reimplementing Mu's mangler (onLoad/onUpdate/onEvent/onUnload)
+    if (bm.entrySyms != null && bm.entrySyms->len > 0)
+    {
+        str mpath = manifestPathFor(arena, outPath);
+        usize mi = 0;
+        // {"entries":{"main":"_CNf..","onUpdate":"_CNf.."}}
+        usize jl = 16;
+        usize ei = 0;
+        while (ei < bm.entrySyms->len)
+        {
+            str* es = (str*)bm.entrySyms->data[ei];
+            jl += (*es).len + 6;
+            ei++;
+        }
+        u8* jb = (u8*)arena->alloc(jl + 1, 1);
+        usize jo = 0;
+        str j1 = "{\"entries\":{";
+        mi = 0; while (mi < j1.len) { jb[jo++] = j1.ptr[mi]; mi++; }
+        ei = 0;
+        while (ei < bm.entrySyms->len)
+        {
+            str* es = (str*)bm.entrySyms->data[ei];
+            // split on '='
+            usize eqi = 0;
+            while (eqi < (*es).len && (*es).ptr[eqi] != '=') eqi++;
+            str hname = str::fromParts((*es).ptr, eqi);
+            str fsym = str::fromParts((*es).ptr + eqi + 1, (*es).len - eqi - 1);
+            jb[jo++] = '"';
+            mi = 0; while (mi < hname.len) { jb[jo++] = hname.ptr[mi]; mi++; }
+            str j2 = "\":\"";
+            mi = 0; while (mi < j2.len) { jb[jo++] = j2.ptr[mi]; mi++; }
+            mi = 0; while (mi < fsym.len) { jb[jo++] = fsym.ptr[mi]; mi++; }
+            jb[jo++] = '"';
+            if (ei + 1 < bm.entrySyms->len) jb[jo++] = ',';
+            ei++;
+        }
+        str j3 = "}}";
+        mi = 0; while (mi < j3.len) { jb[jo++] = j3.ptr[mi]; mi++; }
+        jb[jo] = 0;
+        str jtxt = str::fromParts(jb, jo);
+        Result<str, str> jw = writeString(mpath, jtxt);
+        if (jw.isOk()) print("wrote {}\n", mpath);
+    }
+
+
     // incremental cache: skip the whole emit+link when the fingerprint
     // matches a stored artifact. Cache is skipped for diagnostic modes
     // and when [build] cache = false.
@@ -459,6 +575,15 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
                     Result<str, str> wf = writeString(outPath, ar.unwrap());
                     if (wf.isOk())
                     {
+                        // cached manifest rides along: <hash>.manifest.json
+                        str cn = cat2(arena, hashHex, ".manifest.json");
+                        str cman = joinPath(arena, tagDir, cn);
+                        Result<str, str> cmr = readFile(cman);
+                        if (cmr.isOk())
+                        {
+                            str mpath0 = manifestPathFor(arena, outPath);
+                            writeString(mpath0, cmr.unwrap());
+                        }
                         print("fresh {} (cached)\n", outPath);
                         return 0;
                     }
@@ -488,7 +613,17 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
         if (ar.isOk())
         {
             Result<str, str> wf = writeString(artifact, ar.unwrap());
-            if (wf.isOk()) writeString(keyFile, hashHex);
+            if (wf.isOk())
+            {
+                writeString(keyFile, hashHex);
+                if (bm.entrySyms != null && bm.entrySyms->len > 0)
+                {
+                    str cman2 = joinPath(arena, tagDir, cat2(arena, hashHex, ".manifest.json"));
+                    str msrc = manifestPathFor(arena, outPath);
+                    Result<str, str> mr = readFile(msrc);
+                    if (mr.isOk()) writeString(cman2, mr.unwrap());
+                }
+            }
         }
     }
 
