@@ -5,7 +5,10 @@
 
 use math::math { Vec3, Vec4, Quat, Mat4, F32 };
 use scene::scene { Scene, EntityId, Transform, NIL };
-use scene::components { MeshRenderer, meshRendererStore };
+use scene::components {
+    MeshRenderer, meshRendererStore, Light, lightStore,
+    LIGHT_DIRECTIONAL, LIGHT_POINT
+};
 use platform::platform { platformWidth, platformHeight };
 use render::resources {
     MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
@@ -14,6 +17,7 @@ use render::resources {
 };
 use render::shader { shaderRegister, programLink };
 use render::primitives { PRIM_CUBE };
+use render::lights { lightsExtract };
 use render::material { materialCreate, materialSetBaseColor };
 use render::camera {
     Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
@@ -36,8 +40,7 @@ u8[4096] DemoFragBlob;
 Camera* DemoCamera;
 bgfx_uniform_handle_t DemoUProj = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t DemoUView = BGFX_INVALID_HANDLE;
-bgfx_uniform_handle_t DemoULightDir = BGFX_INVALID_HANDLE;
-bgfx_uniform_handle_t DemoUViewDir = BGFX_INVALID_HANDLE;
+Scene* DemoScene = null;
 bool DemoUniformsCreated = false;
 bool DemoReady = false;
 f32 DemoTime = 0.0f;
@@ -72,6 +75,28 @@ EntityId _demoSpawn(Scene* scene, MeshHandle mesh, u32 prim, MaterialHandle mate
     renderer->mesh = (u32)mesh;
     renderer->material = (u32)material;
     renderer->prim = prim;
+    return id;
+}
+
+EntityId _demoSpawnLight(Scene* scene, i32 kind, Vec3 color, f32 intensity,
+    Vec3 position, Quat rotation)
+{
+    Option<EntityId> created = scene->create();
+    if (created.isNone()) return NIL;
+    EntityId id = created.unwrap();
+    Transform local = Transform {
+        .position = position,
+        .rotation = rotation,
+        .scale = Vec3::new(1.0f, 1.0f, 1.0f)
+    };
+    if (!scene->setLocal(id, local)) return NIL;
+    if (lightStore()->add(id).isErr()) return NIL;
+    Option<rawptr> slot = lightStore()->get(id);
+    if (slot.isNone()) return NIL;
+    Light* light = (Light*)slot.unwrap();
+    light->kind = kind;
+    light->color = color;
+    light->intensity = intensity;
     return id;
 }
 
@@ -110,14 +135,8 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
 
     DemoUProj = bgfx_create_uniform(C"uProj", BGFX_UNIFORM_TYPE_MAT4, 1);
     DemoUView = bgfx_create_uniform(C"uView", BGFX_UNIFORM_TYPE_MAT4, 1);
-    DemoULightDir = bgfx_create_uniform(
-        C"uLightDir", BGFX_UNIFORM_TYPE_VEC4, 1);
-    DemoUViewDir = bgfx_create_uniform(
-        C"uViewDir", BGFX_UNIFORM_TYPE_VEC4, 1);
     DemoUniformsCreated = true;
-    if (DemoUProj == BGFX_INVALID_HANDLE || DemoUView == BGFX_INVALID_HANDLE
-        || DemoULightDir == BGFX_INVALID_HANDLE
-        || DemoUViewDir == BGFX_INVALID_HANDLE)
+    if (DemoUProj == BGFX_INVALID_HANDLE || DemoUView == BGFX_INVALID_HANDLE)
     {
         println("[mu:error] demo: uniform creation failed");
         return false;
@@ -145,6 +164,34 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
         println("[mu:error] demo: ground entity failed");
         return false;
     }
+
+    // Scene-driven lighting: a warm directional sun plus one point light.
+    // The directional entity's local +Z points toward the light source.
+    Vec3 sunDir = Vec3::new(0.371f, 0.743f, 0.557f).normalize();
+    Vec3 fwd = Vec3::new(0.0f, 0.0f, 1.0f);
+    Vec3 axis = fwd.cross(sunDir);
+    f32 axisLen = axis.length();
+    Quat sunRot = Quat::identity();
+    if (axisLen > 1e-6f)
+    {
+        f32 angle = F32::acos(F32::clamp(fwd.dot(sunDir), -1.0f, 1.0f));
+        sunRot = Quat::fromAxisAngle(axis.scale(1.0f / axisLen), angle);
+    }
+    if (_demoSpawnLight(scene, LIGHT_DIRECTIONAL,
+            Vec3::new(1.0f, 0.96f, 0.9f), 1.2f,
+            Vec3::zero(), sunRot) == NIL)
+    {
+        println("[mu:error] demo: sun light entity failed");
+        return false;
+    }
+    if (_demoSpawnLight(scene, LIGHT_POINT,
+            Vec3::new(1.0f, 0.6f, 0.3f), 6.0f,
+            Vec3::new(2.5f, 1.6f, 1.5f), Quat::identity()) == NIL)
+    {
+        println("[mu:error] demo: point light entity failed");
+        return false;
+    }
+    DemoScene = scene;
 
     DemoCamera = cameraCreate(0, 1.0471976f, 0.1f, 100.0f,
         (u16)width, (u16)height);
@@ -183,13 +230,9 @@ pub void demoUpdate(rawptr ctx, f32 dt)
     {
         Mat4 view = cameraViewMatrix(DemoCamera);
         Mat4 proj = cameraProjMatrix(DemoCamera);
-        Vec3 eye = DemoCamera->position.normalize();
-        Vec4 viewDir = Vec4::new(eye.x, eye.y, eye.z, 0.0f);
-        Vec4 lightDir = Vec4::new(0.371f, 0.743f, 0.557f, 0.0f);
         bgfx_set_uniform(DemoUView, (rawptr)&view, 1);
         bgfx_set_uniform(DemoUProj, (rawptr)&proj, 1);
-        bgfx_set_uniform(DemoUViewDir, (rawptr)&viewDir, 1);
-        bgfx_set_uniform(DemoULightDir, (rawptr)&lightDir, 1);
+        lightsExtract(DemoScene, DemoCamera->position);
     }
 }
 
@@ -203,16 +246,11 @@ pub void demoShutdown()
             bgfx_destroy_uniform(DemoUProj);
         if (DemoUView != BGFX_INVALID_HANDLE)
             bgfx_destroy_uniform(DemoUView);
-        if (DemoULightDir != BGFX_INVALID_HANDLE)
-            bgfx_destroy_uniform(DemoULightDir);
-        if (DemoUViewDir != BGFX_INVALID_HANDLE)
-            bgfx_destroy_uniform(DemoUViewDir);
     }
     DemoUProj = BGFX_INVALID_HANDLE;
     DemoUView = BGFX_INVALID_HANDLE;
-    DemoULightDir = BGFX_INVALID_HANDLE;
-    DemoUViewDir = BGFX_INVALID_HANDLE;
     DemoUniformsCreated = false;
     DemoReady = false;
     DemoCamera = null;
+    DemoScene = null;
 }

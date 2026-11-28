@@ -1,0 +1,77 @@
+/* Frame light extraction: reads Light components plus world transforms into
+   the flat uniform block the draw path uploads. The first directional light
+   wins; up to four point lights fill the remaining slots. Everything is
+   rewritten on every lightsExtract call, so stale lights cannot leak
+   between frames.
+
+   Directional convention: a light entity's local +Z axis points TOWARD the
+   light source (rotation.rotate((0,0,1)) is the shader's uLightDir). Point
+   lights use the entity's world position; w carries intensity and rgb the
+   raw color (the shader multiplies them). */
+
+use math::math { Vec3, Vec4 };
+use scene::scene { Scene, EntityId, ComponentStore, Transform };
+use scene::components {
+    Light, lightStore, LIGHT_DIRECTIONAL, LIGHT_POINT
+};
+
+pub Vec4 MuLightDir;
+pub Vec4 MuLightColor;
+pub Vec4 MuViewPos;
+pub Vec4[4] MuPointPos;
+pub Vec4[4] MuPointColor;
+
+Vec4 _v4(Vec3 v, f32 w)
+{
+    return Vec4::new(v.x, v.y, v.z, w);
+}
+
+/// Rebuilds the frame light block from the scene. `camPos` is the camera's
+/// world position (fragment view vector). Safe with a null/empty scene —
+/// defaults keep the shader lit.
+pub void lightsExtract(Scene* scene, Vec3 camPos)
+{
+    MuLightDir = Vec4::new(0.371f, 0.743f, 0.557f, 0.0f);
+    MuLightColor = Vec4::new(1.0f, 1.0f, 1.0f, 1.0f);
+    MuViewPos = _v4(camPos, 0.0f);
+    for (u32 i = 0; i < 4; i++)
+    {
+        MuPointPos[i] = Vec4::new(0.0f, 0.0f, 0.0f, 0.0f);
+        MuPointColor[i] = Vec4::new(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    if (scene == null) return;
+
+    ComponentStore* store = lightStore();
+    if (store == null || store->data == null || store->present == null) return;
+
+    bool dirFound = false;
+    u32 points = 0;
+    u32 entities = scene->entityCount();
+    for (u32 id = 0; id < entities; id++)
+    {
+        if (!scene->alive(id)) continue;
+        Option<rawptr> found = store->get(id);
+        if (found.isNone()) continue;
+        Light* light = (Light*)found.unwrap();
+
+        Transform world;
+        if (!scene->worldTransform(id, &world)) continue;
+
+        if (light->kind == LIGHT_DIRECTIONAL && !dirFound)
+        {
+            Vec3 dir = world.rotation.rotate(Vec3::new(0.0f, 0.0f, 1.0f));
+            f32 len = dir.length();
+            if (len > 1e-6f) dir = dir.scale(1.0f / len);
+            else dir = Vec3::new(0.0f, 1.0f, 0.0f);
+            MuLightDir = _v4(dir, 0.0f);
+            MuLightColor = _v4(light->color.scale(light->intensity), 1.0f);
+            dirFound = true;
+        }
+        else if (light->kind == LIGHT_POINT && points < 4)
+        {
+            MuPointPos[points] = _v4(world.position, light->intensity);
+            MuPointColor[points] = _v4(light->color, 1.0f);
+            points = points + 1;
+        }
+    }
+}

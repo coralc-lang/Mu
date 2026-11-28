@@ -137,7 +137,19 @@ Last updated: 2026-11-18
     `prim` over the raw `mesh` handle, so scene data selects primitives
     without engine code. Mu-side `lib/scene.mu` mirrors the field + constants.
     Demo entities now declare `PRIM_CUBE` instead of raw handles.
-- [ ] Lighting: directional + point lights, normals/tangents, physically based shading baseline
+- [~] Lighting: directional + point lights, normals/tangents, physically based shading baseline
+  - Done: `render/lights.crl` extracts scene `Light` components + world
+    transforms into the frame uniform block (first directional wins, up to
+    four point slots; local +Z = toward the light). `lit_cube` shader gained
+    `uLightColor`/`uViewPos`/`v_world`; `bgfx.crl` owns the light uniforms.
+    Demo spawns a directional sun + point light as scene entities.
+  - Blocked: the packaged bgfx Vulkan backend crashes in pipeline creation
+    when the fragment shader reads uniforms past ~64B of the block (any 5th
+    vec4 read, even `* 0.0`). OpenGL is unaffected — vendored bgfx/radv
+    issue, not shader or engine code. Point-light uniforms
+    (`uPointPos0..3`/`uPointColor0..3`) are created and fed every frame but
+    unread until bgfx is updated or the shader splits them into a second
+    uniform block.
 - [ ] Debug draw: lines, grid, axes, collider wireframes, physics/query visualizers
 
 ### First playable loop
@@ -230,10 +242,20 @@ bgfx presentation root cause was a struct-layout mismatch: the packaged
 them at 40/64, so `nwh` landed in `width`, bgfx saw a null window handle, and
 created a headless Vulkan device.
 
+Done:
+
+1. GLSL -> shaderc cook step — `tools/cook_shaders.sh` (external cook via
+   system shaderc) covers every shader source; `.sc` outputs live beside them.
+2. Primitive meshes — `MeshRenderer.prim` kind ids resolve through `primMesh()`
+   at extraction; demo scene data drives cube rendering end-to-end.
+
 Next:
 
-1. GLSL -> shaderc cook step (vendored toolchain or external cook) — required before the first playable loop.
-2. Primitive meshes: wire `MeshRenderer` components to the primitive builders (scene data -> draw list).
-3. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
-4. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
+1. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
+2. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
    focus/visibility and present timing.
+3. Lighting: directional done via scene `Light` entities; point lights
+   extracted but unread — packaged bgfx Vulkan crashes on fragment uniforms
+   past ~64B (GL unaffected). Needs bgfx update or a second uniform block.
+4. Debug draw: lines, grid, axes, collider wireframes, physics/query
+   visualizers.

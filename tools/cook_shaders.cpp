@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cctype>
 #include <fstream>
@@ -144,23 +145,28 @@ namespace
                     std::fprintf(stderr, "unsupported uniform field: %s\n", field.c_str());
                     return false;
                 }
+                uint16_t arrayLen = 1;
                 const size_t bracket = name.find('[');
-                if (bracket != std::string::npos) name.resize(bracket);
+                if (bracket != std::string::npos)
+                {
+                    const size_t closeBracket = name.find(']', bracket);
+                    if (closeBracket != std::string::npos)
+                        arrayLen = uint16_t(std::atoi(name.c_str() + bracket + 1));
+                    name.resize(bracket);
+                }
+                if (arrayLen == 0) arrayLen = 1;
 
                 uint8_t type = 0;
-                uint16_t size = 0;
                 uint16_t regCount = 0;
                 if (typeName == "mat4")
                 {
                     type = 4;
-                    size = 64;
-                    regCount = 4;
+                    regCount = uint16_t(4 * arrayLen);
                 }
                 else if (typeName == "vec4")
                 {
                     type = 2;
-                    size = 16;
-                    regCount = 1;
+                    regCount = arrayLen;
                 }
                 else
                 {
@@ -168,15 +174,19 @@ namespace
                     return false;
                 }
 
+                // bgfx uniform metadata: regIndex is the BYTE offset inside
+                // the shader's constant buffer; regCount is the float4
+                // (16-byte) count the uniform occupies (mat4 = 4,
+                // vec4[N] = N).
                 const uint16_t regIndex = alignUp(meta.size, 16);
                 meta.uniforms.push_back(UniformField{
                     .name = name,
                     .type = type,
-                    .num = 1,
+                    .num = arrayLen,
                     .regIndex = regIndex,
                     .regCount = regCount,
                 });
-                meta.size = alignUp(uint16_t(regIndex + size), 16);
+                meta.size = uint16_t(regIndex + regCount * 16);
             }
             pos = close + 1;
         }
