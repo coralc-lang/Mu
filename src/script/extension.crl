@@ -74,6 +74,16 @@ void _trim(str s, usize* lo, usize* hi)
     *hi = b;
 }
 
+// heap-copy a str; process-lifetime (engine never frees these)
+str _dupStr(str s)
+{
+    u8* buf = (u8*)alloc<u8>(s.len + 1);
+    usize i = 0;
+    while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+    buf[s.len] = 0;
+    return str::fromParts(buf, s.len);
+}
+
 // strip one pair of surrounding double quotes
 str _unquote(str s)
 {
@@ -99,11 +109,9 @@ pub bool extLoad(str path, ExtensionManifest* m)
     if (slash > 0) m->baseDir = str::fromParts(path.ptr, slash);
 
     Result<String, IoError> r = readFileToString(path);
-    println("[extdbg] read={}", !r.isErr());
     if (r.isErr()) return false;
     String text = r.unwrap();
     str src = str::fromParts(text.ptr, text.len);
-    println("[extdbg] len={}", src.len);
 
     bool inLib = false;
     usize pos = 0;
@@ -146,10 +154,13 @@ pub bool extLoad(str path, ExtensionManifest* m)
         _trim(str::fromParts(src.ptr + ls + eq + 1, ln - eq - 1), &va, &vb);
         if (ka >= kb || va >= vb) continue;
         if (m->len >= m->cap) break;
-        println("[extdbg] entry {} key='{}'", m->len, str::fromParts(src.ptr + ls + a + ka, kb - ka));
 
-        m->keys[m->len] = _unquote(str::fromParts(src.ptr + ls + a + ka, kb - ka));
-        m->vals[m->len] = _unquote(str::fromParts(src.ptr + ls + eq + 1 + va, vb - va));
+        // copy key/val out of the file text — `text` is freed when this
+        // function returns, so slices into it would dangle
+        str kraw = _unquote(str::fromParts(src.ptr + ls + a + ka, kb - ka));
+        str vraw = _unquote(str::fromParts(src.ptr + ls + eq + 1 + va, vb - va));
+        m->keys[m->len] = _dupStr(kraw);
+        m->vals[m->len] = _dupStr(vraw);
         m->len++;
     }
     return true;

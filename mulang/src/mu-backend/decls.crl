@@ -10,7 +10,7 @@ use mangle { Mangler };
 use backend::base { Backend, FuncSym, MemberSym, MemberJob };
 use backend::types;
 use ast::ast {
-    Loc, Decl, DeclKind, Param, Type, FieldDecl, VariantCase,
+    Loc, Decl, DeclKind, Param, Type, FieldDecl, VariantCase, Attr,
     PtrList, newList, listPush,
     RtKind, RType
 , FL_EXTERN, FL_SELF};
@@ -123,7 +123,9 @@ pub extend Backend
         f->isExtern = isExtern;
         if (isExtern)
         {
-            f->externLib = "c";
+            // @dynlink: loader-resolved — "dyn" keeps it a strong-UND
+            // dynamic symbol instead of a link-time "c" import
+            f->externLib = self.hasAttr(d, "dynlink") ? "dyn" : "c";
             f->externSym = self.externSymFor(d->name);
         }
         // hand-roll arg values matching pt
@@ -148,6 +150,19 @@ pub extend Backend
         sym->declIndex = declIndex;
         sym->func = f;
         listPush(self.funcSyms, (rawptr)sym);
+    }
+
+    bool hasAttr(Decl* d, str name)
+    {
+        if (d == null || d->attrs == null) return false;
+        usize i = 0;
+        while (i < d->attrs->len)
+        {
+            Attr* a = (Attr*)d->attrs->data[i];
+            if (a != null && a->name.equals(name)) return true;
+            i++;
+        }
+        return false;
     }
 
     // canonical extern symbol: sanitize `::`/`@` etc for the assembler

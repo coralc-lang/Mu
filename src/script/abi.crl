@@ -23,6 +23,7 @@ pub variant Native
     IdFn { EntityId() f; }                      // fn() -> EntityId (NIL when full)
     IdPredFn { bool(EntityId) f; }              // fn(EntityId) -> bool
     IdPairFn { bool(EntityId, EntityId) f; }    // fn(EntityId, EntityId) -> bool
+    IdVoidFn { void(EntityId) f; }             // fn(EntityId)
     PaintFn { void(i32, i32, i32, i32, u32) f; }// fn(x, y, w, h, rgba)
     DeltaFn { u64(f32) f; }                     // fn(dt) -> count
     // __mu_* runtime bridge (script/mualloc.crl): allocator + memory intrinsics

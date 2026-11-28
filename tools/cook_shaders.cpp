@@ -292,7 +292,10 @@ int main(int argc, char** argv)
         const uint8_t typeByte = uint8_t(field.type
             | (kind == shaderc_fragment_shader ? kUniformFragmentBit : 0));
         writeU8(cso, typeByte);
-        writeU16(cso, field.num);
+        // The packaged bgfx build reads uniform `num` as u8 for every shader
+        // bin version (no u16 readUniformNum path), so emit a single byte or
+        // every record after the first misaligns and Shader::create crashes.
+        writeU8(cso, uint8_t(field.num));
         writeU16(cso, field.regIndex);
         writeU16(cso, field.regCount);
         writeU8(cso, 0);

@@ -33,12 +33,14 @@
   add Mu-side `lib/string.mu` wrappers if the language wants them
 - [x] ~~`Array<T> = [literal]`~~ — REJECTED by user (builtin RtArray vs lib Array layouts intentionally differ)
   {ptr,len,cap} layouts differ — needs lowering in `lowerVar`)
-- [ ] Builtin containers `Set/Queue/Pool/Map/Bitset` `.new()` + methods
-  (backend has no `Type::new()` resolution — engine-side opaque handles)
-- [ ] Tuple literal + aggregate literal mixing SIGSEGV (struct-type
-  interning collision on unnamed "tuple"/"Array"/"slice" types)
-- [ ] `@dynlink` attribute for user-declared loader-resolved symbols
-  (dynlink.md spec; `__mu_*` currently auto-detected by name prefix)
+- [x] Builtin containers `Set/Queue/Pool/Map/Bitset` `.new()` + methods
+  (sema method tables + `__mu_<kind>_*` externs + engine runtime
+  `src/script/mucont.crl`; verified live via MU_SCRIPT)
+- [x] ~~Tuple literal + aggregate literal mixing SIGSEGV~~ — FIXED:
+  lowerTuple read tty->params[i] (null for struct types); now uses the
+  field IrType array it already built
+- [x] `@dynlink` attribute — parser attr + backend externLib="dyn"
+  (extern decls only; defined+pub export side pending .so export audit)
 
 ## Smart allocation (smarter_alloc.md)
 

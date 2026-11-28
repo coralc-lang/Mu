@@ -113,7 +113,31 @@ Mu_engine/
   script instance per binding with the entity as its context.
 - Script lifecycle hooks the engine calls each frame:
   `fn onLoad()`, `fn onUpdate(dt: f32)`, `fn onEvent(...)`, `fn onUnload()`.
-  Any of these may be absent.
+  Any of these may be absent. `muc` emits `<name>.manifest.json` next to
+  the compiled library mapping each hook to its mangled `.so` symbol;
+  the host dlopens the library and resolves hooks through it.
+- **Extension manifest (`*.muext`, Godot `.gdextension` style):** an
+  INI-style file declaring which compiled library the engine loads per
+  platform. `[lib]` entries are keyed `"<os>.<arch>"` with `os.*` and `*`
+  fallbacks; paths resolve relative to the manifest's directory:
+
+  ```
+  [lib]
+  linux.x86_64   = "build/game.so"
+  windows.x86_64 = "build/game.dll"
+  macos.arm64    = "build/game.dylib"
+  ```
+
+  Library selection order: `MU_EXTENSION=<file.muext>` → `./mu.muext`
+  (conventional default) → `MU_SCRIPT=<file.so>` (direct path, debug).
+  Platform matching uses the engine's compile-time target
+  (`flag (platform)` / `flag (arch)`), so a manifest can ship entries for
+  every platform and each build picks its own.
+- Script host lives in `src/script/`: `loader.crl` (dlopen + manifest
+  hooks + per-tick `__mu_log_*` drain), `extension.crl` (`.muext`
+  parse/match), `bootstrap.crl` (singletons, library selection,
+  Loop wiring). `main()` only calls `scriptBoot()` /
+  `scriptLoadConfigured()` / `scriptShutdown()`.
 - Scripts are compiled by `muc` ahead of time to **WallVM IR** (asset-pipeline
   step); the script host runs it. The host API is stubbed behind
   `ScriptHost.load()` until M2.
@@ -268,6 +292,17 @@ Core features adopted now (cheap to design early, painful to retrofit):
   implementations compile through `native/mu_*.c`, tinyexr.cc,
   stb_vorbis.c, miniz's own sources and mikktspace.c into
   `build/native/libmualibs.a`.
+
+- **Shader cooking (`.sc`).** `tools/cook_shaders.sh` compiles
+  `assets/shaders/**/*.vert|frag|comp` to bgfx shader binaries via
+  `tools/cook_shaders.cpp` (Google shaderc → SPIR-V, wrapped in bgfx's
+  binary container). Format caveat: the packaged `libbgfx.a` reads the
+  per-uniform `num` field as **u8 for every shader-bin version** — upstream
+  master's `readUniformNum` widened it to u16 at bin version 14, but the
+  vendored build predates that. `cook_shaders.cpp` emits u8 `num` to match;
+  writing u16 misaligns every uniform record and crashes
+  `Shader::create` (`bgfx::copy` reads a garbage `shaderSize` out of a
+  uniform name — observed as `0x046c6564` = `"del\x04"` off `uModel`).
 
 ## 10. Memory model (engine side) — **Decided**
 

@@ -1500,11 +1500,12 @@ pub extend Parser
                 matchWord(a->name, "save") || matchWord(a->name, "inline") ||
                 matchWord(a->name, "noinline") || matchWord(a->name, "must_use") ||
                 matchWord(a->name, "test") || matchWord(a->name, "repr") ||
-                matchWord(a->name, "deprecated") || matchWord(a->name, "doc");
+                matchWord(a->name, "deprecated") || matchWord(a->name, "doc") ||
+                matchWord(a->name, "dynlink");
             if (!known)
             {
                 self.perrAt(a->loc, "E0219", self.fmtStr("unknown attribute `{}`", a->name));
-                self.diags->help("known attributes are @extern @component @resource @event @system @save @inline @noinline @must_use @test @repr @deprecated @doc");
+                self.diags->help("known attributes are @extern @component @resource @event @system @save @inline @noinline @must_use @test @repr @deprecated @doc @dynlink");
                 continue;
             }
             usize j = 0;

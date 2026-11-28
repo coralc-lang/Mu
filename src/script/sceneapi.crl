@@ -1,0 +1,44 @@
+// Scene API bridge — adapts Scene methods to the scalar Native signatures
+// the BindingTable exposes to scripts (ENGINE.md §4/§5). Aggregate values
+// (Transform, Vec3) stay engine-side for now; scripts see ids and counts.
+
+use scene::scene { Scene, EntityId, NIL };
+
+Scene* MuSceneApi;
+
+pub void sceneApiBind(Scene* scene)
+{
+    MuSceneApi = scene;
+}
+
+pub EntityId _sceneCreate()
+{
+    if (MuSceneApi == null) return NIL;
+    Option<EntityId> r = MuSceneApi->create();
+    return r.isSome() ? r.unwrap() : NIL;
+}
+
+pub bool _sceneAlive(EntityId id)
+{
+    if (MuSceneApi == null) return false;
+    return MuSceneApi->alive(id);
+}
+
+pub u64 _sceneCount()
+{
+    if (MuSceneApi == null) return 0;
+    return (u64)MuSceneApi->entityCount();
+}
+
+pub void _sceneDestroy(EntityId id)
+{
+    if (MuSceneApi == null) return;
+    MuSceneApi->destroy(id);
+}
+
+pub bool _sceneSetParent(EntityId child, EntityId parent)
+{
+    if (MuSceneApi == null) return false;
+    Result<u32, str> r = MuSceneApi->setParent(child, parent);
+    return r.isOk();
+}

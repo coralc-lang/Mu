@@ -9,17 +9,12 @@
 // aggregate signatures need the BindingTable path instead of raw dlsym.
 
 use script::abi { Binding, BindingTable, Native };
-use platform::libc { dlopen, dlsym, dlclose, dlerror };
+use script::dynlib { dynlibOpen, dynlibSym, dynlibClose };
 import std::mman { alloc };
 use script::mulog { __mu_log_drain, __mu_log_clear, MuLogDrain };
 import std::fs { readFileToString, IoError };
 import std::string { String };
 import std::ios { println, print };
-
-// RTLD_NOW | RTLD_LOCAL — resolve all undefs at load, keep symbols private
-// to this module's scope (the __mu_* bridge still binds: they are exports
-// of the main executable, visible to every dlopen'd object).
-i32 MU_RTLD = 2;
 
 i32 _strEqAt(str hay, usize pos, str needle)
 {
@@ -165,7 +160,7 @@ pub struct ScriptHost
     {
         u8[512] sbuf;
         _cstr(sym, sbuf, 512);
-        rawptr addr = dlsym(self.handle, (cchar*)sbuf);
+        rawptr addr = dynlibSym(self.handle, (cchar*)sbuf);
         if (addr == null) return;
         if (hname.equals("onLoad"))  self.onLoad  = (void())addr;
         else if (hname.equals("onUpdate")) self.onUpdate = (void(u64))addr;
@@ -180,7 +175,7 @@ pub struct ScriptHost
         if (self.loaded) self.free();
         u8[1024] pbuf;
         _cstr(path, pbuf, 1024);
-        self.handle = dlopen((cchar*)pbuf, MU_RTLD);
+        self.handle = dynlibOpen((cchar*)pbuf);
         if (self.handle == null)
         {
             println("[mu:error] dlopen failed: {}", path);
@@ -242,7 +237,7 @@ pub struct ScriptHost
     void free()
     {
         if (self.onUnload != null) self.onUnload();
-        if (self.handle != null) dlclose(self.handle);
+        if (self.handle != null) dynlibClose(self.handle);
         self.handle = null;
         self.loaded = false;
         self.path = "";

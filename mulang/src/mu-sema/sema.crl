@@ -1227,13 +1227,20 @@ pub struct Checker
                 {
                     elem = mkType(self.arena, RtKind::RtChar, 0, str::empty(), null, null);
                 }
-                else if (it->kind == RtKind::RtNamed && (it->name.equals("Set") || it->name.equals("Queue") || it->name.equals("Pool")))
+                else if (it->kind == RtKind::RtNamed && self.isBuiltinContainer(stripGenericArgs(baseOf(it->name))))
                 {
-                    elem = it->elem;
-                }
-                else if (it->kind == RtKind::RtNamed && it->name.equals("Map"))
-                {
-                    elem = null;
+                    str cn = stripGenericArgs(baseOf(it->name));
+                    if (cn.equals("Map") && it->args != null && it->args->len > 1)
+                    {
+                        PtrList* ta = newList(self.arena);
+                        listPush(ta, (rawptr)(RType*)it->args->data[0]);
+                        listPush(ta, (rawptr)(RType*)it->args->data[1]);
+                        elem = mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, ta);
+                    }
+                    else if (it->args != null && it->args->len > 0)
+                    {
+                        elem = (RType*)it->args->data[0];
+                    }
                 }
                 else if (it->kind != RtKind::RtUnknown)
                 {
@@ -1927,6 +1934,9 @@ pub struct Checker
                 Sym* s = self.findSymOrPath(e->a->a->name);
                 if (s != null && (s->kind == SymKind::SkStruct || s->kind == SymKind::SkVariant || s->kind == SymKind::SkAlias || s->kind == SymKind::SkTrait))
                     return self.assocCall(s, e->a->name, e, null);
+                str cn = baseOf(e->a->a->name);
+                if (self.isBuiltinContainer(cn))
+                    return self.containerCtor(cn, e->a->a->name, e);
             }
             RType* obj = self.expr(e->a->a);
             return self.methodCall(obj, e->a->name, e);
@@ -2345,6 +2355,116 @@ pub struct Checker
         return self.resolveType(m->ret);
     }
 
+    // `Set<i32>.new()` / `Set.new()` — builtin container constructor.
+    // nameText may carry generic args (`Set<i32>`); bare names get null args
+    // and the declared type annotation pins them later.
+    RType* containerCtor(str cn, str nameText, Expr* e)
+    {
+        str mname = e->a != null && e->a->kind == ExprKind::Field ? e->a->name : str::empty();
+        if (!mname.equals("new"))
+        {
+            self.error(e->loc, "E0402", self.fmt("no associated function `{}` on builtin container", mname));
+            return self.unknown();
+        }
+        // parse `Name<args>` if present (plain names parse with no args)
+        PtrList* args = null;
+        Type* pt = typeTextParse(self.arena, nameText);
+        if (pt != null && pt->args != null && pt->args->len > 0)
+        {
+            args = newList(self.arena);
+            usize i = 0;
+            while (i < pt->args->len)
+            {
+                listPush(args, (rawptr)self.resolveType((Type*)pt->args->data[i]));
+                i++;
+            }
+        }
+        // arity check
+        usize want = self.builtinContainerArgs(cn);
+        usize got = args != null ? args->len : 0;
+        if (cn.equals("Bitset"))
+        {
+            if (got != 0) { self.error(e->loc, "E0366", "`Bitset` takes no type arguments"); return self.unknown(); }
+        }
+        else if (got != 0 && got != want)
+        {
+            self.error(e->loc, "E0366", self.fmt("`{}` takes wrong number of type arguments", cn));
+            return self.unknown();
+        }
+        // arg-count check: Pool/Bitset take one runtime arg, others none
+        usize eargs = e->list != null ? e->list->len : 0;
+        bool needsArg = cn.equals("Pool") || cn.equals("Bitset");
+        if (needsArg && eargs != 1)
+        {
+            self.error(e->loc, "E0392", self.fmt("`{}::new` takes one argument", cn));
+            return self.unknown();
+        }
+        if (!needsArg && eargs != 0)
+        {
+            self.error(e->loc, "E0392", self.fmt("`{}::new` takes no arguments", cn));
+            return self.unknown();
+        }
+        return mkType(self.arena, RtKind::RtNamed, 0, cn, args != null && args->len > 0 ? (RType*)args->data[0] : null, args);
+    }
+
+    RType* optTypeOf(RType* t)
+    {
+        PtrList* a = newList(self.arena);
+        listPush(a, (rawptr)t);
+        return mkType(self.arena, RtKind::RtNamed, 0, "Option", t, a);
+    }
+
+    // method result types for builtin containers; args are checked loosely
+    // (element type may be unknown for bare `Set.new()`)
+    RType* containerMethod(RType* obj, str name, Expr* e)
+    {
+        str cn = stripGenericArgs(baseOf(obj->name));
+        RType* elem = obj->args != null && obj->args->len > 0 ? (RType*)obj->args->data[0] : null;
+        RType* unk = mkType(self.arena, RtKind::RtUnknown, 0, str::empty(), null, null);
+        RType* usizeT = mkType(self.arena, RtKind::RtUInt, 64, "usize", null, null);
+        RType* boolT = mkType(self.arena, RtKind::RtBool, 0, "bool", null, null);
+        RType* voidT = mkType(self.arena, RtKind::RtVoid, 0, str::empty(), null, null);
+        // Option<T> helper result builder (inline below)
+        if (cn.equals("Set"))
+        {
+            if (name.equals("len")) return usizeT;
+            if (name.equals("has")) return boolT;
+            if (name.equals("add")) return voidT;
+            if (name.equals("remove")) return boolT;
+        }
+        else if (cn.equals("Queue"))
+        {
+            if (name.equals("len")) return usizeT;
+            if (name.equals("push")) return voidT;
+            if (name.equals("pop")) return self.optTypeOf(elem != null ? elem : unk);
+        }
+        else if (cn.equals("Pool"))
+        {
+            if (name.equals("len") || name.equals("cap")) return usizeT;
+            if (name.equals("create")) return self.optTypeOf(mkType(self.arena, RtKind::RtUInt, 32, "u32", null, null));
+            if (name.equals("release") || name.equals("set")) return voidT;
+            if (name.equals("get")) return self.optTypeOf(elem != null ? elem : unk);
+            if (name.equals("alive")) return boolT;
+        }
+        else if (cn.equals("Map"))
+        {
+            RType* val = obj->args != null && obj->args->len > 1 ? (RType*)obj->args->data[1] : null;
+            if (name.equals("len")) return usizeT;
+            if (name.equals("has")) return boolT;
+            if (name.equals("set")) return voidT;
+            if (name.equals("remove")) return boolT;
+            if (name.equals("get")) return self.optTypeOf(val != null ? val : unk);
+        }
+        else if (cn.equals("Bitset"))
+        {
+            if (name.equals("count")) return usizeT;
+            if (name.equals("test") || name.equals("any") || name.equals("all") || name.equals("none")) return boolT;
+            if (name.equals("set") || name.equals("clear") || name.equals("toggle")) return voidT;
+        }
+        self.error(e->loc, "E0402", self.fmt("no method `{}` on builtin container", name));
+        return self.unknown();
+    }
+
     RType* methodCall(RType* obj, str name, Expr* e)
     {
         if (obj->kind == RtKind::RtUnknown) return self.unknown();
@@ -2366,6 +2486,10 @@ pub struct Checker
             }
             return self.unknown();
         }
+        // builtin containers (Set/Queue/Pool/Map/Bitset) — lowered to
+        // __mu_<kind>_<method> externs in the backend
+        if (obj->kind == RtKind::RtNamed && self.isBuiltinContainer(stripGenericArgs(baseOf(obj->name))))
+            return self.containerMethod(obj, e->a != null ? e->a->name : str::empty(), e);
         if (obj->kind == RtKind::RtNamed)
         {
             Sym* s = self.findSymOrPath(obj->name);

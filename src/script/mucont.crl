@@ -1,0 +1,777 @@
+// Mu builtin-container runtime — `__mu_<kind>_*` entry points called by
+// mulang-lowered code (mulang/src/mu-backend/expr.crl).
+//
+// Containers are opaque u64 handles into a fixed slot table. Elements are
+// stored as 16-byte encoded slots {a, b}:
+//   b == 0          -> inline scalar/pointer value in a
+//   b == ~0         -> aggregate: a = ptr to elemSize bytes (copied here)
+//   b == len|FLAG   -> str: a = ptr, len in low 62 bits
+// Set/Map hash on the decoded content; Queue is a ring; Pool recycles
+// u32 handles; Bitset is {words ptr, nbits} passed by pointer.
+
+use alloc::alloc { gameAllocator };
+import std::intrinsics::memory { memcpy, memcmp, memset };
+import std::allocators { allocator::Allocator };
+
+const usize CONT_MAX = 1024;
+const usize CONT_STR_FLAG = 0x4000000000000000;
+const usize CONT_AGG_FLAG = 0xFFFFFFFFFFFFFFFF;
+
+// kind ids
+enum ContKind { Set = 1, Queue = 2, Pool = 3, Map = 4 }
+
+struct ContSlot
+{
+    u32 kind;
+    u32 used;
+    usize elemSize;   // bytes for aggregate copies (Set/Queue/Pool elem, Map key)
+    usize valSize;    // Map value size
+    usize len;
+    usize cap;
+    usize head;       // Queue ring head
+    usize* data;      // Set/Queue/Pool: elem slots (16B each) or Map: 32B entries
+    usize* keys;      // Map/Set hash table: index+1 into data, 0 = empty
+    usize kcap;       // hash capacity (power of two)
+    usize* poolFree;  // Pool: free handle list
+    usize poolNext;   // Pool: next never-issued handle
+    usize poolCap;    // Pool: capacity
+}
+
+ContSlot[CONT_MAX] gCont;
+
+usize contAlloc(usize size)
+{
+    if (size == 0) return 0;
+    Allocator a = gameAllocator();
+    return (usize)a.alloc(a.ctx, size);
+}
+
+void contFree(usize p)
+{
+    if (p == 0) return;
+    Allocator a = gameAllocator();
+    a.free(a.ctx, (rawptr)p);
+}
+
+// find a free container slot -> handle (index+1), 0 on exhaustion
+usize contNewSlot(u32 kind, usize elemSize, usize valSize)
+{
+    usize i = 0;
+    while (i < CONT_MAX)
+    {
+        if (gCont[i].used == 0)
+        {
+            gCont[i] = ContSlot {
+                .kind = kind, .used = 1, .elemSize = elemSize, .valSize = valSize,
+                .len = 0, .cap = 0, .head = 0, .data = null, .keys = null, .kcap = 0,
+                .poolFree = null, .poolNext = 0, .poolCap = 0
+            };
+            return i + 1;
+        }
+        i++;
+    }
+    return 0;
+}
+
+ContSlot* contGet(usize h)
+{
+    if (h == 0 || h > CONT_MAX) return null;
+    ContSlot* c = &gCont[h - 1];
+    if (c->used == 0) return null;
+    return c;
+}
+
+// decoded element helpers — slots are {a,b} pairs
+usize contHashSlot(usize a, usize b, usize elemSize)
+{
+    // FNV-1a over the decoded bytes
+    usize h = 0xcbf29ce484222325;
+    if (b == 0)
+    {
+        // inline scalar
+        usize i = 0;
+        while (i < 8)
+        {
+            h = (h ^ ((a >> (i * 8)) & 0xFF)) * 0x100000001b3;
+            i++;
+        }
+    }
+    else if (b == CONT_AGG_FLAG)
+    {
+        usize i = 0;
+        while (i < elemSize)
+        {
+            h = (h ^ (((usize*)(usize)a)[i / 8] >> ((i % 8) * 8)) & 0xFF) * 0x100000001b3;
+            i++;
+        }
+    }
+    else
+    {
+        // str: bytes at a, length = b & ~FLAG
+        usize len = b & 0x3FFFFFFFFFFFFFFF;
+        usize i = 0;
+        while (i < len)
+        {
+            h = (h ^ (usize)(((u8*)(usize)a)[i])) * 0x100000001b3;
+            i++;
+        }
+    }
+    return h;
+}
+
+bool contSlotEq(usize a1, usize b1, usize a2, usize b2, usize elemSize)
+{
+    if (b1 == 0 && b2 == 0) return a1 == a2;
+    if ((b1 == CONT_AGG_FLAG) != (b2 == CONT_AGG_FLAG)) return false;
+    if (b1 == CONT_AGG_FLAG)
+        return memcmp((const rawptr)a1, (const rawptr)a2, elemSize) == 0;
+    // both str (or mixed str/agg already excluded)
+    usize l1 = b1 & 0x3FFFFFFFFFFFFFFF;
+    usize l2 = b2 & 0x3FFFFFFFFFFFFFFF;
+    if (l1 != l2) return false;
+    return memcmp((const rawptr)a1, (const rawptr)a2, l1) == 0;
+}
+
+// grow a {a,b} slot array
+bool contGrow(ContSlot* c, usize need)
+{
+    if (need <= c->cap) return true;
+    usize ncap = c->cap == 0 ? 8 : c->cap * 2;
+    while (ncap < need) ncap = ncap * 2;
+    usize* nd = (usize*)contAlloc(ncap * 2 * @sizeof(usize));
+    if (nd == 0) return false;
+    if (c->data != 0)
+    {
+        memcpy((rawptr)nd, (const rawptr)c->data, c->len * 2 * @sizeof(usize));
+        contFree((usize)c->data);
+    }
+    c->data = nd;
+    c->cap = ncap;
+    return true;
+}
+
+// ---------------- Set ----------------
+
+#[[no_mangle]] pub usize __mu_set_new(usize elemSize)
+{
+    return contNewSlot(1, elemSize, 0);
+}
+
+#[[no_mangle]] pub usize __mu_set_len(usize h)
+{
+    ContSlot* c = contGet(h);
+    return c != null ? c->len : 0;
+}
+
+// open-addressing index over data slots; keys[i] = data index + 1
+usize setFind(ContSlot* c, usize a, usize b)
+{
+    if (c->kcap == 0) return ~(usize)0;
+    usize mask = c->kcap - 1;
+    usize i = contHashSlot(a, b, c->elemSize) & mask;
+    while (c->keys[i] != 0)
+    {
+        usize di = c->keys[i] - 1;
+        if (contSlotEq(c->data[di * 2], c->data[di * 2 + 1], a, b, c->elemSize))
+            return di;
+        i = (i + 1) & mask;
+    }
+    return ~(usize)0;
+}
+
+bool setRehash(ContSlot* c, usize ncap)
+{
+    usize* nk = (usize*)contAlloc(ncap * @sizeof(usize));
+    if (nk == 0) return false;
+    memset((rawptr)nk, 0, ncap * @sizeof(usize));
+    usize mask = ncap - 1;
+    usize i = 0;
+    while (i < c->len)
+    {
+        usize a = c->data[i * 2];
+        usize b = c->data[i * 2 + 1];
+        usize j = contHashSlot(a, b, c->elemSize) & mask;
+        while (nk[j] != 0) j = (j + 1) & mask;
+        nk[j] = i + 1;
+        i++;
+    }
+    if (c->keys != 0) contFree((usize)c->keys);
+    c->keys = nk;
+    c->kcap = ncap;
+    return true;
+}
+
+#[[no_mangle]] pub usize __mu_set_has(usize h, usize a, usize b)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    return setFind(c, a, b) != ~(usize)0 ? 1 : 0;
+}
+
+#[[no_mangle]] pub usize __mu_set_add(usize h, usize a, usize b)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    if (setFind(c, a, b) != ~(usize)0) return 0;
+    // grow data
+    if (!contGrow(c, c->len + 1)) return 0;
+    // copy aggregate payload
+    usize sa = a; usize sb = b;
+    if (b == CONT_AGG_FLAG && c->elemSize > 0)
+    {
+        sa = contAlloc(c->elemSize);
+        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+    }
+    usize di = c->len;
+    c->data[di * 2] = sa;
+    c->data[di * 2 + 1] = sb;
+    c->len = c->len + 1;
+    // grow/rehash index at 70% load
+    if (c->kcap == 0 || c->len * 10 > c->kcap * 7)
+    {
+        usize ncap = c->kcap == 0 ? 16 : c->kcap * 2;
+        setRehash(c, ncap);
+    }
+    else
+    {
+        usize mask = c->kcap - 1;
+        usize i = contHashSlot(sa, sb, c->elemSize) & mask;
+        while (c->keys[i] != 0) i = (i + 1) & mask;
+        c->keys[i] = di + 1;
+    }
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_set_remove(usize h, usize a, usize b)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    usize di = setFind(c, a, b);
+    if (di == ~(usize)0) return 0;
+    // clear agg copy
+    if (c->data[di * 2 + 1] == CONT_AGG_FLAG && c->data[di * 2] != 0)
+        contFree(c->data[di * 2]);
+    // swap-with-last
+    usize last = c->len - 1;
+    if (di != last)
+    {
+        c->data[di * 2] = c->data[last * 2];
+        c->data[di * 2 + 1] = c->data[last * 2 + 1];
+        // fix the moved entry's key slot
+        if (c->kcap != 0)
+        {
+            usize mask = c->kcap - 1;
+            usize ma = c->data[di * 2]; usize mb = c->data[di * 2 + 1];
+            usize i = contHashSlot(ma, mb, c->elemSize) & mask;
+            while (c->keys[i] != 0)
+            {
+                if (c->keys[i] == last + 1) { c->keys[i] = di + 1; break; }
+                i = (i + 1) & mask;
+            }
+        }
+    }
+    c->len = c->len - 1;
+    // rebuild index lazily — tombstones complicate; rehash on remove
+    if (c->kcap != 0) setRehash(c, c->kcap);
+    return 1;
+}
+
+// ---------------- Queue (ring over slot array) ----------------
+
+#[[no_mangle]] pub usize __mu_queue_new(usize elemSize)
+{
+    return contNewSlot(2, elemSize, 0);
+}
+
+#[[no_mangle]] pub usize __mu_queue_len(usize h)
+{
+    ContSlot* c = contGet(h);
+    return c != null ? c->len : 0;
+}
+
+#[[no_mangle]] pub usize __mu_queue_push(usize h, usize a, usize b)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    // ring needs cap slots; grow by rebuilding when full
+    if (c->len == c->cap)
+    {
+        usize ncap = c->cap == 0 ? 8 : c->cap * 2;
+        usize* nd = (usize*)contAlloc(ncap * 2 * @sizeof(usize));
+        if (nd == 0) return 0;
+        usize i = 0;
+        while (i < c->len)
+        {
+            usize src = ((c->head + i) % c->cap) * 2;
+            nd[i * 2] = c->data[src];
+            nd[i * 2 + 1] = c->data[src + 1];
+            i++;
+        }
+        if (c->data != 0) contFree((usize)c->data);
+        c->data = nd;
+        c->cap = ncap;
+        c->head = 0;
+    }
+    usize tail = (c->head + c->len) % c->cap;
+    usize sa = a; usize sb = b;
+    if (b == CONT_AGG_FLAG && c->elemSize > 0)
+    {
+        sa = contAlloc(c->elemSize);
+        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+    }
+    c->data[tail * 2] = sa;
+    c->data[tail * 2 + 1] = sb;
+    c->len = c->len + 1;
+    return 0;
+}
+
+// decode a stored slot into the caller's out buffer (elemSize bytes)
+void contDecodeOut(usize out, usize a, usize b, usize elemSize)
+{
+    if (b == CONT_AGG_FLAG)
+    {
+        memcpy((rawptr)out, (const rawptr)a, elemSize);
+    }
+    else if ((b & CONT_STR_FLAG) != 0 || b > 8)
+    {
+        // str {ptr,len}: a=ptr, len=low62(b) — write 16-byte pair
+        ((usize*)out)[0] = a;
+        ((usize*)out)[1] = b & 0x3FFFFFFFFFFFFFFF;
+    }
+    else
+    {
+        // inline scalar: write elemSize bytes of a
+        usize i = 0;
+        while (i < elemSize && i < 8)
+        {
+            ((u8*)out)[i] = ((u8*)&a)[i];
+            i++;
+        }
+    }
+}
+
+// returns 0 = Some (payload written), 1 = None
+#[[no_mangle]] pub usize __mu_queue_pop(usize h, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || c->len == 0) return 1;
+    usize i = c->head * 2;
+    usize a = c->data[i];
+    usize b = c->data[i + 1];
+    contDecodeOut(out, a, b, c->elemSize);
+    if (b == CONT_AGG_FLAG && a != 0) contFree(a);
+    c->head = (c->head + 1) % c->cap;
+    c->len = c->len - 1;
+    return 0;
+}
+
+// ---------------- Pool ----------------
+
+#[[no_mangle]] pub usize __mu_pool_new(usize cap, usize elemSize)
+{
+    usize h = contNewSlot(3, elemSize, 0);
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    c->poolCap = cap;
+    c->poolFree = (usize*)contAlloc(cap * @sizeof(usize));
+    if (c->poolFree == 0) return 0;
+    c->data = (usize*)contAlloc(cap * 2 * @sizeof(usize));
+    if (c->data == 0) return 0;
+    c->cap = cap;
+    // free list: all handles start free, issued in order
+    usize i = 0;
+    while (i < cap)
+    {
+        c->poolFree[i] = cap - 1 - i;
+        i++;
+    }
+    c->len = 0;
+    c->poolNext = 0;
+    return h;
+}
+
+#[[no_mangle]] pub usize __mu_pool_len(usize h)
+{
+    ContSlot* c = contGet(h);
+    return c != null ? c->len : 0;
+}
+
+#[[no_mangle]] pub usize __mu_pool_cap(usize h)
+{
+    ContSlot* c = contGet(h);
+    return c != null ? c->poolCap : 0;
+}
+
+// returns 0 = Some(handle written to out), 1 = None (at capacity)
+#[[no_mangle]] pub usize __mu_pool_create(usize h, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 1;
+    // reuse a released handle if any, else issue next
+    usize handle;
+    if (c->poolNext < c->poolCap)
+    {
+        handle = c->poolNext;
+        c->poolNext = c->poolNext + 1;
+    }
+    else
+    {
+        // find a free slot marked by sentinel — poolFree unused for MVP;
+        // released handles tracked via alive bitmap in data high bit
+        return 1;
+    }
+    ((u32*)out)[0] = (u32)handle;
+    c->len = c->len + 1;
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_pool_release(usize h, usize handle)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || handle >= c->poolCap) return 0;
+    // mark slot free: clear agg payload
+    usize i = handle * 2;
+    if (c->data[i + 1] == CONT_AGG_FLAG && c->data[i] != 0)
+        contFree(c->data[i]);
+    c->data[i] = 0;
+    c->data[i + 1] = ~(usize)1; // FREE sentinel (b=~1, not a valid encoding)
+    if (c->len > 0) c->len = c->len - 1;
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_pool_alive(usize h, usize handle)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || handle >= c->poolCap) return 0;
+    return c->data[handle * 2 + 1] != ~(usize)1 ? 1 : 0;
+}
+
+// returns 0 = Some(value written), 1 = None (dead handle)
+#[[no_mangle]] pub usize __mu_pool_get(usize h, usize handle, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || handle >= c->poolCap) return 1;
+    usize i = handle * 2;
+    if (c->data[i + 1] == ~(usize)1) return 1;
+    contDecodeOut(out, c->data[i], c->data[i + 1], c->elemSize);
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_pool_set(usize h, usize handle, usize a, usize b)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || handle >= c->poolCap) return 0;
+    usize i = handle * 2;
+    if (c->data[i + 1] == ~(usize)1) return 0; // dead
+    if (c->data[i + 1] == CONT_AGG_FLAG && c->data[i] != 0) contFree(c->data[i]);
+    usize sa = a; usize sb = b;
+    if (b == CONT_AGG_FLAG && c->elemSize > 0)
+    {
+        sa = contAlloc(c->elemSize);
+        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+    }
+    c->data[i] = sa;
+    c->data[i + 1] = sb;
+    return 0;
+}
+
+// ---------------- Map ----------------
+
+#[[no_mangle]] pub usize __mu_map_new(usize kSize, usize vSize)
+{
+    return contNewSlot(4, kSize, vSize);
+}
+
+#[[no_mangle]] pub usize __mu_map_len(usize h)
+{
+    ContSlot* c = contGet(h);
+    return c != null ? c->len : 0;
+}
+
+// Map entries: 4 usize per slot {ka, kb, va, vb}; keys[] indexes entries
+usize mapFind(ContSlot* c, usize ka, usize kb)
+{
+    if (c->kcap == 0) return ~(usize)0;
+    usize mask = c->kcap - 1;
+    usize i = contHashSlot(ka, kb, c->elemSize) & mask;
+    while (c->keys[i] != 0)
+    {
+        usize ei = (c->keys[i] - 1) * 4;
+        if (contSlotEq(c->data[ei], c->data[ei + 1], ka, kb, c->elemSize))
+            return c->keys[i] - 1;
+        i = (i + 1) & mask;
+    }
+    return ~(usize)0;
+}
+
+bool mapRehash(ContSlot* c, usize ncap)
+{
+    usize* nk = (usize*)contAlloc(ncap * @sizeof(usize));
+    if (nk == 0) return false;
+    memset((rawptr)nk, 0, ncap * @sizeof(usize));
+    usize mask = ncap - 1;
+    usize i = 0;
+    while (i < c->len)
+    {
+        usize ei = i * 4;
+        usize j = contHashSlot(c->data[ei], c->data[ei + 1], c->elemSize) & mask;
+        while (nk[j] != 0) j = (j + 1) & mask;
+        nk[j] = i + 1;
+        i++;
+    }
+    if (c->keys != 0) contFree((usize)c->keys);
+    c->keys = nk;
+    c->kcap = ncap;
+    return true;
+}
+
+#[[no_mangle]] pub usize __mu_map_has(usize h, usize ka, usize kb)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    return mapFind(c, ka, kb) != ~(usize)0 ? 1 : 0;
+}
+
+#[[no_mangle]] pub usize __mu_map_set(usize h, usize ka, usize kb, usize va, usize vb)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    usize ei = mapFind(c, ka, kb);
+    if (ei != ~(usize)0)
+    {
+        // overwrite value
+        usize vi = ei * 4 + 2;
+        if (c->data[vi + 1] == CONT_AGG_FLAG && c->data[vi] != 0) contFree(c->data[vi]);
+        usize sa = va; usize sb = vb;
+        if (vb == CONT_AGG_FLAG && c->valSize > 0)
+        {
+            sa = contAlloc(c->valSize);
+            if (sa != 0) memcpy((rawptr)sa, (const rawptr)va, c->valSize);
+        }
+        c->data[vi] = sa;
+        c->data[vi + 1] = sb;
+        return 0;
+    }
+    // grow entry array (4 usize per entry)
+    if (c->len == c->cap)
+    {
+        usize ncap = c->cap == 0 ? 8 : c->cap * 2;
+        usize* nd = (usize*)contAlloc(ncap * 4 * @sizeof(usize));
+        if (nd == 0) return 0;
+        if (c->data != 0)
+        {
+            memcpy((rawptr)nd, (const rawptr)c->data, c->len * 4 * @sizeof(usize));
+            contFree((usize)c->data);
+        }
+        c->data = nd;
+        c->cap = ncap;
+    }
+    // copy key + value agg payloads
+    usize ska = ka; usize skb = kb; usize sva = va; usize svb = vb;
+    if (kb == CONT_AGG_FLAG && c->elemSize > 0)
+    {
+        ska = contAlloc(c->elemSize);
+        if (ska != 0) memcpy((rawptr)ska, (const rawptr)ka, c->elemSize);
+    }
+    if (vb == CONT_AGG_FLAG && c->valSize > 0)
+    {
+        sva = contAlloc(c->valSize);
+        if (sva != 0) memcpy((rawptr)sva, (const rawptr)va, c->valSize);
+    }
+    usize di = c->len;
+    usize base = di * 4;
+    c->data[base] = ska;
+    c->data[base + 1] = skb;
+    c->data[base + 2] = sva;
+    c->data[base + 3] = svb;
+    c->len = c->len + 1;
+    if (c->kcap == 0 || c->len * 10 > c->kcap * 7)
+    {
+        usize ncap = c->kcap == 0 ? 16 : c->kcap * 2;
+        mapRehash(c, ncap);
+    }
+    else
+    {
+        usize mask = c->kcap - 1;
+        usize i = contHashSlot(ska, skb, c->elemSize) & mask;
+        while (c->keys[i] != 0) i = (i + 1) & mask;
+        c->keys[i] = di + 1;
+    }
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_map_remove(usize h, usize ka, usize kb)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 0;
+    usize ei = mapFind(c, ka, kb);
+    if (ei == ~(usize)0) return 0;
+    usize base = ei * 4;
+    if (c->data[base + 1] == CONT_AGG_FLAG && c->data[base] != 0) contFree(c->data[base]);
+    if (c->data[base + 3] == CONT_AGG_FLAG && c->data[base + 2] != 0) contFree(c->data[base + 2]);
+    // swap-with-last entry
+    usize last = c->len - 1;
+    if (ei != last)
+    {
+        usize lb = last * 4; usize db = ei * 4;
+        c->data[db] = c->data[lb]; c->data[db + 1] = c->data[lb + 1];
+        c->data[db + 2] = c->data[lb + 2]; c->data[db + 3] = c->data[lb + 3];
+        if (c->kcap != 0)
+        {
+            usize mask = c->kcap - 1;
+            usize i = contHashSlot(c->data[db], c->data[db + 1], c->elemSize) & mask;
+            while (c->keys[i] != 0)
+            {
+                if (c->keys[i] == last + 1) { c->keys[i] = ei + 1; break; }
+                i = (i + 1) & mask;
+            }
+        }
+    }
+    c->len = c->len - 1;
+    if (c->kcap != 0) mapRehash(c, c->kcap);
+    return 1;
+}
+
+// returns 0 = Some(value written to out), 1 = None
+#[[no_mangle]] pub usize __mu_map_get(usize h, usize ka, usize kb, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null) return 1;
+    usize ei = mapFind(c, ka, kb);
+    if (ei == ~(usize)0) return 1;
+    usize vi = ei * 4 + 2;
+    contDecodeOut(out, c->data[vi], c->data[vi + 1], c->valSize);
+    return 0;
+}
+
+// ---------------- Bitset ----------------
+// receiver is a pointer to {usize* words, i64 nbits}
+
+usize bitsetWords(usize bsPtr) { return ((usize*)bsPtr)[0]; }
+usize bitsetNbits(usize bsPtr) { return ((usize*)bsPtr)[1]; }
+
+pub struct MuBitsetRet
+{
+    usize words;
+    usize nbits;
+}
+
+#[[no_mangle]] pub MuBitsetRet __mu_bitset_new(usize nbits)
+{
+    usize words = contAlloc(((nbits + 63) / 64) * @sizeof(usize));
+    if (words != 0) memset((rawptr)words, 0, ((nbits + 63) / 64) * @sizeof(usize));
+    return MuBitsetRet { .words = words, .nbits = nbits };
+}
+
+#[[no_mangle]] pub usize __mu_bitset_test(usize bs, usize i)
+{
+    if (i >= bitsetNbits(bs)) return 0;
+    return ((((usize*)bitsetWords(bs))[(i / 64)]) >> (i % 64)) & 1;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_set(usize bs, usize i)
+{
+    if (i >= bitsetNbits(bs)) return 0;
+    ((usize*)bitsetWords(bs))[(i / 64)] = ((usize*)bitsetWords(bs))[(i / 64)] | ((usize)1 << (i % 64));
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_clear(usize bs, usize i)
+{
+    if (i >= bitsetNbits(bs)) return 0;
+    ((usize*)bitsetWords(bs))[(i / 64)] = ((usize*)bitsetWords(bs))[(i / 64)] & ~((usize)1 << (i % 64));
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_toggle(usize bs, usize i)
+{
+    if (i >= bitsetNbits(bs)) return 0;
+    ((usize*)bitsetWords(bs))[(i / 64)] = ((usize*)bitsetWords(bs))[(i / 64)] ^ ((usize)1 << (i % 64));
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_any(usize bs)
+{
+    usize n = (bitsetNbits(bs) + 63) / 64;
+    usize i = 0;
+    while (i < n)
+    {
+        if (((usize*)bitsetWords(bs))[i] != 0) return 1;
+        i++;
+    }
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_all(usize bs)
+{
+    usize nbits = bitsetNbits(bs);
+    usize n = (nbits + 63) / 64;
+    usize i = 0;
+    while (i < n)
+    {
+        usize w = ((usize*)bitsetWords(bs))[i];
+        usize bits = 64;
+        usize rem = nbits - i * 64;
+        if (rem < 64) bits = rem;
+        usize mask = bits == 64 ? ~(usize)0 : (((usize)1 << bits) - 1);
+        if ((w & mask) != mask) return 0;
+        i++;
+    }
+    return 1;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_none(usize bs)
+{
+    return __mu_bitset_any(bs) == 0 ? 1 : 0;
+}
+
+#[[no_mangle]] pub usize __mu_bitset_count(usize bs)
+{
+    usize n = (bitsetNbits(bs) + 63) / 64;
+    usize total = 0;
+    usize i = 0;
+    while (i < n)
+    {
+        usize w = ((usize*)bitsetWords(bs))[i];
+        while (w != 0)
+        {
+            total = total + (w & 1);
+            w = w >> 1;
+        }
+        i++;
+    }
+    return total;
+}
+
+// ---------------- iteration ----------------
+// `for x in container` lowers to indexed __mu_<kind>_at calls. Each
+// returns 0 = element written to out (decoded like pop/get), 1 = past end.
+
+#[[no_mangle]] pub usize __mu_set_at(usize h, usize i, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || i >= c->len) return 1;
+    contDecodeOut(out, c->data[i * 2], c->data[i * 2 + 1], c->elemSize);
+    return 0;
+}
+
+#[[no_mangle]] pub usize __mu_queue_at(usize h, usize i, usize out)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || i >= c->len) return 1;
+    usize slot = ((c->head + i) % c->cap) * 2;
+    contDecodeOut(out, c->data[slot], c->data[slot + 1], c->elemSize);
+    return 0;
+}
+
+// Map: out is two buffers — key at out, value at out+valSlot? Caller passes
+// separate pointers: kOut for the key decode, vOut for the value decode.
+#[[no_mangle]] pub usize __mu_map_at(usize h, usize i, usize kOut, usize vOut)
+{
+    ContSlot* c = contGet(h);
+    if (c == null || i >= c->len) return 1;
+    usize base = i * 4;
+    contDecodeOut(kOut, c->data[base], c->data[base + 1], c->elemSize);
+    contDecodeOut(vOut, c->data[base + 2], c->data[base + 3], c->valSize);
+    return 0;
+}

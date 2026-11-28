@@ -288,6 +288,11 @@ pub extend Backend
             self.error(s->loc, "E0420", "iterating a string is not supported yet");
             return;
         }
+        if (it->kind == RtKind::RtNamed && self.isContainerName(stripGenericArgs(it->name)))
+        {
+            self.lowerForContainer(s, it);
+            return;
+        }
         self.error(s->loc, "E0420", "cannot iterate this type");
     }
 

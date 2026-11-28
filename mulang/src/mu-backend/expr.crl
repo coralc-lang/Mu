@@ -10,7 +10,7 @@ use backend::types;
 use ast::ast {
     Loc, Op, Expr, ExprKind, Type, TypeKind, newExpr, Decl, DeclKind, VariantCase, FieldDecl, Param,
     Stmt, StmtKind, FieldInit, ArrayItem, Prong,
-    RtKind, RType, mkType, typeTextParse,
+    RtKind, RType, mkType, typeTextParse, stripGenericArgs,
     PtrList, newList, listPush
 , FL_SPREAD, FL_ELSE};
 use common::token { BuiltinKind, parseLiteralF64, parseLiteralU64, suffixLen };
@@ -699,9 +699,8 @@ pub extend Backend
         }
         IrStructType* st = self.ctx->createStructType("tuple", f, null, n);
         IrType* tty = self.ctx->tyStruct(st);
-        dealloc<IrType*>(f);
         IrValue* slot = self.slotAlloc(tty);
-        if (slot == null) return null;
+        if (slot == null) { dealloc<IrType*>(f); return null; }
         if (e->list != null)
         {
             usize i = 0;
@@ -711,12 +710,14 @@ pub extend Backend
                 IrValue* fa = self.gepField(slot, (u32)i);
                 if (v != null && fa != null)
                 {
-                    if (self.irIsAgg(v->type) && self.irIsAgg(tty->params[i])) self.copyAgg(fa, v, tty->params[i], 0);
-                    else self.storeVal(v, fa, tty->params[i]);
+                    IrType* fty = f[i];
+                    if (self.irIsAgg(v->type) && self.irIsAgg(fty)) self.copyAgg(fa, v, fty, 0);
+                    else self.storeVal(v, fa, fty);
                 }
                 i++;
             }
         }
+        dealloc<IrType*>(f);
         return slot;
     }
 
@@ -835,6 +836,9 @@ pub extend Backend
             // findTypeDecl on the receiver's name
             if (recv != null && recv->kind == ExprKind::Name)
             {
+                str bn = stripGenericArgs(recv->name);
+                if (self.isContainerName(bn))
+                    return self.lowerContainerNew(e, bn);
                 Decl* td = self.findTypeDecl(recv->name);
                 if (td != null && td->kind == DeclKind::DcVariant &&
                     self.variantCaseIdx(td, mname) >= 0)
@@ -1917,9 +1921,7 @@ pub extend Backend
         // engine containers: opaque handles -> extern calls (only the
         // builtin container names — generic library structs like Array<T>
         // have real member fns and must not be externed)
-        if (rr->kind == RtKind::RtNamed && rr->args != null &&
-            (rr->name.equals("Map") || rr->name.equals("Set") || rr->name.equals("Queue") ||
-             rr->name.equals("Pool") || rr->name.equals("Bitset")))
+        if (rr->kind == RtKind::RtNamed && self.isContainerName(stripGenericArgs(rr->name)))
             return self.lowerContainerMethod(e, recv, mname, rr);
         return null;
     }
@@ -2584,47 +2586,270 @@ pub extend Backend
         return self.variantCaseStructTy(vd, caseIdx, rt->args);
     }
 
-    // engine containers (Map/Set/Queue/Pool/Bitset): opaque handle -> extern
+    // ---------- builtin containers (engine opaque handles) ----------
+
+    bool isContainerName(str n)
+    {
+        return n.equals("Set") || n.equals("Queue") || n.equals("Pool") ||
+               n.equals("Map") || n.equals("Bitset");
+    }
+
+    str containerExtern(str cn)
+    {
+        if (cn.equals("Set")) return "set";
+        if (cn.equals("Queue")) return "queue";
+        if (cn.equals("Pool")) return "pool";
+        if (cn.equals("Map")) return "map";
+        return "bitset";
+    }
+
+    // element encoding passed to engine externs: two u64 slots {a, b}
+    //   b == 0        -> inline scalar/pointer value in a
+    //   b == ~0       -> aggregate: a = ptr to bytes (engine copies elemSize)
+    //   b == len|FLAG -> str: a = ptr, len in low 62 bits of b
+    u64 contStrFlag() { return 0x4000000000000000; }
+    u64 contAggFlag() { return 0xFFFFFFFFFFFFFFFF; }
+
+    // lower one call arg into the {a,b} element encoding
+    bool containerElemArg(Expr* arg, IrValue** aOut, IrValue** bOut)
+    {
+        RType* at = self.rtOfExpr(arg);
+        if (arg->kind == ExprKind::Str || (at != null && at->kind == RtKind::RtStr))
+        {
+            IrValue* sv = self.lowerExpr(arg);
+            if (sv == null) return false;
+            IrValue* pp = self.gepField(sv, 0);
+            IrValue* lp = self.gepField(sv, 1);
+            if (pp == null || lp == null) return false;
+            IrInst* pv = self.builder.load(self.ctx->tyPtr(self.ctx->tyInt(8)), pp);
+            IrInst* lv = self.builder.load(self.ctx->tyInt(64), lp);
+            if (pv == null || lv == null) return false;
+            IrInst* fl = self.builder.orOp(&lv->base, self.ctx->constInt(self.ctx->tyInt(64), self.contStrFlag()));
+            *aOut = pv != null ? &pv->base : null;
+            *bOut = fl != null ? &fl->base : null;
+            return *aOut != null && *bOut != null;
+        }
+        bool agg = at != null && (self.rtIsAgg(at) || at->kind == RtKind::RtNamed ||
+                                  at->kind == RtKind::RtArray || at->kind == RtKind::RtSlice ||
+                                  at->kind == RtKind::RtTuple);
+        if (agg)
+        {
+            IrValue* ad = self.addrOf(arg);
+            if (ad == null) return false;
+            *aOut = ad;
+            *bOut = self.ctx->constInt(self.ctx->tyInt(64), self.contAggFlag());
+            return true;
+        }
+        IrValue* v = self.lowerExpr(arg);
+        if (v == null) return false;
+        *aOut = v;
+        *bOut = self.ctx->constInt(self.ctx->tyInt(64), 0);
+        return true;
+    }
+
+    u64 containerElemSize(RType* t)
+    {
+        if (t == null) return 16;
+        if (t->kind == RtKind::RtStr) return 16;
+        IrType* it = self.irOf(t);
+        return it != null ? (u64)self.ctx->irTypeSizeOf(it) : 16;
+    }
+
+    // `Set.new()` / `Map.new()` / `Queue.new()` / `Pool.new(cap)` /
+    // `Bitset.new(nbits)` — static ctor on a builtin container name
+    IrValue* lowerContainerNew(Expr* e, str cn)
+    {
+        str en = self.fmt("__mu_{}_new", self.containerExtern(cn));
+        IrValue*[4] args;
+        u32 na = 0;
+        RType* rt = e->rtype;
+        if (rt == null || rt->kind != RtKind::RtNamed || !stripGenericArgs(rt->name).equals(cn))
+            rt = self.typeHint;
+        RType* elem = rt != null && rt->args != null && rt->args->len > 0 ? (RType*)rt->args->data[0] : null;
+        RType* val = rt != null && rt->args != null && rt->args->len > 1 ? (RType*)rt->args->data[1] : null;
+        if (cn.equals("Pool") || cn.equals("Bitset"))
+        {
+            IrValue* cap = e->list != null && e->list->len > 0 ? self.lowerExpr((Expr*)e->list->data[0]) : null;
+            if (cap == null) return null;
+            args[na++] = cap;
+        }
+        if (!cn.equals("Bitset"))
+            args[na++] = self.ctx->constInt(self.ctx->tyInt(64), self.containerElemSize(elem));
+        if (cn.equals("Map"))
+            args[na++] = self.ctx->constInt(self.ctx->tyInt(64), self.containerElemSize(val));
+        if (cn.equals("Bitset"))
+        {
+            // returns {ptr words, i64 nbits} aggregate — sret struct return
+            IrType** bf = (IrType**)self.arena->alloc((usize)2 * @sizeof(IrType*), 8);
+            bf[0] = self.ctx->tyPtr(self.ctx->tyInt(64));
+            bf[1] = self.ctx->tyInt(64);
+            IrStructType* bst = self.ctx->createStructType("Bitset", bf, null, 2);
+            IrType* bty = bst != null ? self.ctx->tyStruct(bst) : self.ctx->tyInt(64);
+            IrType*[4] pts;
+            for (u32 i = 0; i < na; i++) pts[i] = self.ctx->tyInt(64);
+            IrFunc* f = self.externShellForTy(en, bty, pts, na);
+            if (f == null) return null;
+            IrInst* call = self.builder.call(&f->base, args, na);
+            return call != null ? &call->base : null;
+        }
+        IrType*[4] pts;
+        for (u32 i = 0; i < na; i++) pts[i] = self.ctx->tyInt(64);
+        IrFunc* f = self.externShellForTy(en, self.ctx->tyInt(64), pts, na);
+        if (f == null) return null;
+        IrInst* call = self.builder.call(&f->base, args, na);
+        return call != null ? &call->base : null;
+    }
+
+    // arg spec per (kind,method): 'e'=element pair, 's'=scalar, 'o'=Option out-ptr
+    str containerArgSpec(str cn, str m)
+    {
+        if (cn.equals("Set"))
+        {
+            if (m.equals("add") || m.equals("has") || m.equals("remove")) return "e";
+            return "";
+        }
+        if (cn.equals("Queue"))
+        {
+            if (m.equals("push")) return "e";
+            if (m.equals("pop")) return "o";
+            return "";
+        }
+        if (cn.equals("Pool"))
+        {
+            if (m.equals("create")) return "o";
+            if (m.equals("release") || m.equals("alive")) return "s";
+            if (m.equals("get")) return "so";
+            if (m.equals("set")) return "se";
+            return "";
+        }
+        if (cn.equals("Map"))
+        {
+            if (m.equals("set")) return "ee";
+            if (m.equals("has") || m.equals("remove")) return "e";
+            if (m.equals("get")) return "eo";
+            return "";
+        }
+        if (cn.equals("Bitset"))
+        {
+            if (m.equals("test") || m.equals("set") || m.equals("clear") || m.equals("toggle")) return "s";
+            return "";
+        }
+        return "";
+    }
+
+    // instance method on a builtin container -> `__mu_<kind>_<method>`
     IrValue* lowerContainerMethod(Expr* e, Expr* recv, str mname, RType* rr)
     {
-        str tn = rr->name;
-        // static constructors `Set.new()`, `Map.new()` — recv is a type name
-        // (handled via lowerAssocCall path normally; here recv is a value)
-        // value methods -> extern `__mu_<t>_<m>` with handle + args
-        IrValue* ra = self.addrOf(recv);
-        if (ra == null)
-        {
-            // maybe recv is actually the type name expr (static ctor via `.`)
-            return null;
-        }
-        // handle: i64 (Map/Set/Queue/Pool) or {ptr,nbits} for Bitset
-        bool isBitset = tn.equals("Bitset");
-        IrValue*[8] hargs;
+        str cn = stripGenericArgs(rr->name);
+        str en = self.containerExtern(cn);
+        bool isBitset = cn.equals("Bitset");
+        str spec = self.containerArgSpec(cn, mname);
+        IrValue*[12] hargs;
+        IrType*[12] hpty;
         u32 hn = 0;
+        IrValue* ra = self.addrOf(recv);
+        if (ra == null) return null;
         if (isBitset)
         {
-            // pass struct address bitcast to i64? engine contract: pass ptr
-            IrInst* bc = self.builder.bitcast(ra, self.ctx->tyInt(64));
-            if (bc == null) return null;
-            hargs[hn++] = &bc->base;
+            hargs[hn] = ra;
+            hpty[hn] = self.ctx->tyPtr(self.ctx->tyInt(64));
+            hn++;
         }
         else
         {
             IrInst* ld = self.builder.load(self.ctx->tyInt(64), ra);
             if (ld == null) return null;
-            hargs[hn++] = &ld->base;
+            hargs[hn] = &ld->base;
+            hpty[hn] = self.ctx->tyInt(64);
+            hn++;
         }
-        // append call args (scalars/str-ptr only for MVP)
-        u32 na = e->list != null ? (u32)e->list->len : 0;
-        for (u32 i = 0; i < na && hn < 8; i++)
+        // Option<T> return -> allocate variant slot, out-ptr = payload field.
+        // 'o' in the spec marks an Option-returning method; the payload type
+        // comes from the container's own type args (e->rtype is unreliable
+        // on method-call exprs).
+        bool optRet = spec.equals("o") || spec.equals("so") || spec.equals("eo");
+        RType* innerRt = null;
+        if (optRet)
         {
-            hargs[hn++] = self.lowerExpr((Expr*)e->list->data[i]);
+            if (cn.equals("Queue") || cn.equals("Pool"))
+                innerRt = rr->args != null && rr->args->len > 0 ? (RType*)rr->args->data[0] : null;
+            else if (cn.equals("Map"))
+                innerRt = rr->args != null && rr->args->len > 1 ? (RType*)rr->args->data[1] : null;
+            else if (mname.equals("create"))
+                innerRt = mkType(self.arena, RtKind::RtUInt, 32, "u32", null, null);
+            if (innerRt == null)
+                innerRt = mkType(self.arena, RtKind::RtInt, 64, "i64", null, null);
         }
-        str en = self.fmt2("__mu_{}_{}", tn, mname);
-        IrFunc* f = self.externShellForTy(en, self.ctx->tyInt(64), null, hn);
+        IrValue* oslot = null;
+        IrType* oty = self.ctx->tyInt(64);
+        if (optRet)
+        {
+            PtrList* oa = newList(self.arena);
+            listPush(oa, (rawptr)innerRt);
+            RType* ort = mkType(self.arena, RtKind::RtNamed, 0, "Option", innerRt, oa);
+            IrType* vty = self.irTypeOf(ort);
+            if (vty == null || vty->kind != IrTypeKind::Struct) return null;
+            oslot = self.slotAlloc(vty);
+            if (oslot == null) return null;
+            IrValue* up = self.gepField(oslot, 1);
+            if (up == null) return null;
+            oty = self.irTypeOf(innerRt);
+            if (oty == null) oty = self.ctx->tyInt(64);
+        }
+        // walk spec chars; each consumes one call arg
+        u32 ai = 0;
+        u32 na = e->list != null ? (u32)e->list->len : 0;
+        usize si = 0;
+        while (si < spec.len && hn < 12)
+        {
+            str ch = str::fromParts(spec.ptr + si, 1);
+            if (ch.equals("e"))
+            {
+                if (ai >= na) return null;
+                IrValue* av = null;
+                IrValue* bv = null;
+                if (!self.containerElemArg((Expr*)e->list->data[ai], &av, &bv)) return null;
+                hargs[hn] = av; hpty[hn] = self.ctx->tyInt(64); hn++;
+                hargs[hn] = bv; hpty[hn] = self.ctx->tyInt(64); hn++;
+                ai++;
+            }
+            else if (ch.equals("s"))
+            {
+                if (ai >= na) return null;
+                IrValue* v = self.lowerExpr((Expr*)e->list->data[ai]);
+                if (v == null) return null;
+                hargs[hn] = v; hpty[hn] = self.ctx->tyInt(64); hn++;
+                ai++;
+            }
+            else if (ch.equals("o"))
+            {
+                if (oslot == null) return null;
+                IrValue* up = self.gepField(oslot, 1);
+                if (up == null) return null;
+                hargs[hn] = up;
+                hpty[hn] = self.ctx->tyPtr(oty);
+                hn++;
+            }
+            si++;
+        }
+        if (ai != na) return null; // arg count mismatch — sema should have caught
+        str mn = self.fmt2("__mu_{}_{}", en, mname);
+        IrFunc* f = self.externShellForTy(mn, self.ctx->tyInt(64), hpty, hn);
         if (f == null) return null;
         IrInst* call = self.builder.call(&f->base, hargs, hn);
-        return call != null ? &call->base : null;
+        if (call == null) return null;
+        if (optRet)
+        {
+            // extern returned tag in rax: 0 = Some(payload written), else None
+            IrValue* tp = self.gepField(oslot, 0);
+            if (tp != null)
+            {
+                IrInst* ci = self.builder.trunc(&call->base, self.ctx->tyInt(32));
+                if (ci != null) self.builder.store(&ci->base, tp);
+            }
+            return oslot;
+        }
+        return &call->base;
     }
 
     // ---------- if / switch expressions ----------

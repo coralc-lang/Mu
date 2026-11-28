@@ -1,0 +1,33 @@
+// Platform-conditional dynamic library loading for the script host.
+// POSIX targets go through dlopen/dlsym/dlclose; Windows goes through
+// LoadLibraryA/GetProcAddress/FreeLibrary. `flag(platform)` prunes the
+// unused branch at compile time, so only the target's imports link.
+
+import core::cchar { cchar };
+use platform::libc { dlopen, dlsym, dlclose };
+use platform::win32 { LoadLibraryA, GetProcAddress, FreeLibrary };
+
+// RTLD_NOW | RTLD_LOCAL on POSIX; ignored on Windows
+pub rawptr dynlibOpen(const cchar* path)
+{
+    return flag (platform) {
+        windows => LoadLibraryA(path),
+        else    => dlopen(path, 2),
+    };
+}
+
+pub rawptr dynlibSym(rawptr handle, const cchar* name)
+{
+    return flag (platform) {
+        windows => GetProcAddress(handle, name),
+        else    => dlsym(handle, name),
+    };
+}
+
+pub bool dynlibClose(rawptr handle)
+{
+    return flag (platform) {
+        windows => FreeLibrary(handle),
+        else    => dlclose(handle) == 0,
+    };
+}

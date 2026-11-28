@@ -11,6 +11,17 @@
 // scriptLoadConfigured() for the load attempt, wires scriptSystem onto
 // the Loop via scriptContext(), and calls scriptShutdown() on teardown.
 
+use script::sceneapi { sceneApiBind, _sceneCreate, _sceneAlive, _sceneCount, _sceneDestroy, _sceneSetParent };
+use script::mucont {
+    __mu_set_new, __mu_set_len, __mu_set_has, __mu_set_add, __mu_set_remove,
+    __mu_queue_new, __mu_queue_len, __mu_queue_push, __mu_queue_pop,
+    __mu_pool_new, __mu_pool_len, __mu_pool_cap, __mu_pool_create,
+    __mu_pool_release, __mu_pool_alive, __mu_pool_get, __mu_pool_set,
+    __mu_map_new, __mu_map_len, __mu_map_has, __mu_map_set, __mu_map_remove,
+    __mu_map_get, __mu_bitset_new, __mu_bitset_test, __mu_bitset_set,
+    __mu_bitset_clear, __mu_bitset_toggle, __mu_bitset_any, __mu_bitset_all,
+    __mu_bitset_none, __mu_bitset_count, __mu_set_at, __mu_queue_at, __mu_map_at
+};
 use script::abi { BindingEntry, BindingTable, Native };
 use script::loader { ScriptHost, scriptSystem };
 use script::bindings { ScriptBinding, ScriptBindings };
@@ -41,9 +52,8 @@ ScriptBindings MuScripts;
 // keep-alive roots for the __mu_str_* dynsym surface: dlopen'd Mu scripts
 // bind these by name, so the linker must see live references
 usize[17] MuStrRuntimeKeep;
+usize[44] MuContRuntimeKeep;
 
-str[EXT_MAX_ENTRIES] MuExtKeys;
-str[EXT_MAX_ENTRIES] MuExtVals;
 ExtensionManifest MuExtManifest;
 bool MuScriptLoaded = false;
 
@@ -76,6 +86,31 @@ pub void scriptBoot(Scene* scene)
     MuStrRuntimeKeep[13] = (usize)__mu_str_upper;
     MuStrRuntimeKeep[14] = (usize)__mu_str_trim;
     MuStrRuntimeKeep[15] = (usize)__mu_str_reverse;
+    MuContRuntimeKeep[0] = (usize)__mu_set_new; MuContRuntimeKeep[1] = (usize)__mu_set_len;
+    MuContRuntimeKeep[2] = (usize)__mu_set_has; MuContRuntimeKeep[3] = (usize)__mu_set_add;
+    MuContRuntimeKeep[4] = (usize)__mu_set_remove;
+    MuContRuntimeKeep[5] = (usize)__mu_queue_new; MuContRuntimeKeep[6] = (usize)__mu_queue_len;
+    MuContRuntimeKeep[7] = (usize)__mu_queue_push; MuContRuntimeKeep[8] = (usize)__mu_queue_pop;
+    MuContRuntimeKeep[9] = (usize)__mu_pool_new; MuContRuntimeKeep[10] = (usize)__mu_pool_len;
+    MuContRuntimeKeep[11] = (usize)__mu_pool_cap; MuContRuntimeKeep[12] = (usize)__mu_pool_create;
+    MuContRuntimeKeep[13] = (usize)__mu_pool_release; MuContRuntimeKeep[14] = (usize)__mu_pool_alive;
+    MuContRuntimeKeep[15] = (usize)__mu_pool_get; MuContRuntimeKeep[16] = (usize)__mu_pool_set;
+    MuContRuntimeKeep[17] = (usize)__mu_map_new; MuContRuntimeKeep[18] = (usize)__mu_map_len;
+    MuContRuntimeKeep[19] = (usize)__mu_map_has; MuContRuntimeKeep[20] = (usize)__mu_map_set;
+    MuContRuntimeKeep[21] = (usize)__mu_map_remove; MuContRuntimeKeep[22] = (usize)__mu_map_get;
+    MuContRuntimeKeep[23] = (usize)__mu_bitset_new; MuContRuntimeKeep[24] = (usize)__mu_bitset_test;
+    MuContRuntimeKeep[25] = (usize)__mu_bitset_set; MuContRuntimeKeep[26] = (usize)__mu_bitset_clear;
+    MuContRuntimeKeep[27] = (usize)__mu_bitset_toggle; MuContRuntimeKeep[28] = (usize)__mu_bitset_any;
+    MuContRuntimeKeep[29] = (usize)__mu_bitset_all; MuContRuntimeKeep[30] = (usize)__mu_bitset_none;
+    MuContRuntimeKeep[31] = (usize)__mu_bitset_count;
+    MuContRuntimeKeep[32] = (usize)__mu_set_at; MuContRuntimeKeep[33] = (usize)__mu_queue_at;
+    MuContRuntimeKeep[34] = (usize)__mu_map_at;
+    sceneApiBind(scene);
+    MuBindings.addFunction(16896969270991092335, Native::IdFn      { .f = _sceneCreate });
+    MuBindings.addFunction(13507411202736970712, Native::IdPredFn  { .f = _sceneAlive });
+    MuBindings.addFunction(18142611255849463518, Native::CountFn   { .f = _sceneCount });
+    MuBindings.addFunction(9865181724174368231,  Native::IdVoidFn  { .f = _sceneDestroy });
+    MuBindings.addFunction(13153379133375833541, Native::IdPairFn  { .f = _sceneSetParent });
     MuHost = ScriptHost::new(&MuBindings);
     MuScripts = ScriptBindings::new(scene, MuBindingSlots, 64);
 }
@@ -114,8 +149,8 @@ pub void scriptLoadConfigured()
 
     if (extPath.len > 0)
     {
-        MuExtManifest.keys = MuExtKeys;
-        MuExtManifest.vals = MuExtVals;
+        MuExtManifest.keys = alloc<str>(EXT_MAX_ENTRIES);
+        MuExtManifest.vals = alloc<str>(EXT_MAX_ENTRIES);
         MuExtManifest.cap = EXT_MAX_ENTRIES;
         if (extLoad(extPath, &MuExtManifest))
         {
