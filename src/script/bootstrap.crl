@@ -11,7 +11,13 @@
 // scriptLoadConfigured() for the load attempt, wires scriptSystem onto
 // the Loop via scriptContext(), and calls scriptShutdown() on teardown.
 
-use script::sceneapi { sceneApiBind, _sceneCreate, _sceneAlive, _sceneCount, _sceneDestroy, _sceneSetParent };
+use script::sceneapi { sceneApiBind, _sceneCreate, _sceneAlive, _sceneCount, _sceneDestroy, _sceneSetParent,
+    __mu_scene_create, __mu_scene_alive, __mu_scene_count, __mu_scene_destroy,
+    __mu_scene_set_parent, __mu_scene_get_transform, __mu_scene_set_transform,
+    __mu_comp_add, __mu_comp_has, __mu_comp_remove, __mu_comp_get, __mu_comp_set,
+    __mu_camera_get, __mu_camera_set, __mu_mesh_get, __mu_mesh_set,
+    __mu_light_get, __mu_light_set, __mu_body_get, __mu_body_set,
+    __mu_collider_get, __mu_collider_set, __mu_character_get, __mu_character_set };
 use script::mucont {
     __mu_set_new, __mu_set_len, __mu_set_has, __mu_set_add, __mu_set_remove,
     __mu_queue_new, __mu_queue_len, __mu_queue_push, __mu_queue_pop,
@@ -53,6 +59,7 @@ ScriptBindings MuScripts;
 // bind these by name, so the linker must see live references
 usize[17] MuStrRuntimeKeep;
 usize[44] MuContRuntimeKeep;
+usize[24] MuSceneRuntimeKeep;
 
 ExtensionManifest MuExtManifest;
 bool MuScriptLoaded = false;
@@ -106,6 +113,19 @@ pub void scriptBoot(Scene* scene)
     MuContRuntimeKeep[32] = (usize)__mu_set_at; MuContRuntimeKeep[33] = (usize)__mu_queue_at;
     MuContRuntimeKeep[34] = (usize)__mu_map_at;
     sceneApiBind(scene);
+    MuSceneRuntimeKeep[0] = (usize)__mu_scene_create; MuSceneRuntimeKeep[1] = (usize)__mu_scene_alive;
+    MuSceneRuntimeKeep[2] = (usize)__mu_scene_count; MuSceneRuntimeKeep[3] = (usize)__mu_scene_destroy;
+    MuSceneRuntimeKeep[4] = (usize)__mu_scene_set_parent;
+    MuSceneRuntimeKeep[5] = (usize)__mu_scene_get_transform; MuSceneRuntimeKeep[6] = (usize)__mu_scene_set_transform;
+    MuSceneRuntimeKeep[7] = (usize)__mu_comp_add; MuSceneRuntimeKeep[8] = (usize)__mu_comp_has;
+    MuSceneRuntimeKeep[9] = (usize)__mu_comp_remove; MuSceneRuntimeKeep[10] = (usize)__mu_comp_get;
+    MuSceneRuntimeKeep[11] = (usize)__mu_comp_set;
+    MuSceneRuntimeKeep[12] = (usize)__mu_camera_get; MuSceneRuntimeKeep[13] = (usize)__mu_camera_set;
+    MuSceneRuntimeKeep[14] = (usize)__mu_mesh_get; MuSceneRuntimeKeep[15] = (usize)__mu_mesh_set;
+    MuSceneRuntimeKeep[16] = (usize)__mu_light_get; MuSceneRuntimeKeep[17] = (usize)__mu_light_set;
+    MuSceneRuntimeKeep[18] = (usize)__mu_body_get; MuSceneRuntimeKeep[19] = (usize)__mu_body_set;
+    MuSceneRuntimeKeep[20] = (usize)__mu_collider_get; MuSceneRuntimeKeep[21] = (usize)__mu_collider_set;
+    MuSceneRuntimeKeep[22] = (usize)__mu_character_get; MuSceneRuntimeKeep[23] = (usize)__mu_character_set;
     MuBindings.addFunction(16896969270991092335, Native::IdFn      { .f = _sceneCreate });
     MuBindings.addFunction(13507411202736970712, Native::IdPredFn  { .f = _sceneAlive });
     MuBindings.addFunction(18142611255849463518, Native::CountFn   { .f = _sceneCount });

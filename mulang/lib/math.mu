@@ -132,3 +132,9 @@ pub struct Frustum {
     pub p0: Vec4; pub p1: Vec4; pub p2: Vec4;
     pub p3: Vec4; pub p4: Vec4; pub p5: Vec4;
 }
+
+pub struct Transform {
+    pub position: Vec3;
+    pub rotation: Quat;
+    pub scale: Vec3;
+}

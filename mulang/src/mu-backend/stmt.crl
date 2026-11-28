@@ -10,7 +10,7 @@ use backend::types;
 use ast::ast {
     Loc, Op, Expr, ExprKind, Type, TypeKind, Stmt, StmtKind, Decl, DeclKind, Param,
     Pattern, PatternKind, Prong,
-    RtKind, RType, mkType,
+    RtKind, RType, mkType, stripGenericArgs,
     PtrList, newList, listPush
 , FL_LET, FL_ELSE, FL_SELF};
 use expr;
@@ -466,6 +466,222 @@ pub extend Backend
         self.curBlock = exit;
         self.loops = lp->next;
         self.bindings = savedB; // pop loop var + body bindings, keep outer scope
+    }
+
+    // alloca slot -> ptr-typed arg: agg slots carry the struct type tag,
+    // bitcast back to ptr for extern calls
+    IrValue* aggSlotPtr(IrValue* slot, IrType* ty)
+    {
+        if (slot == null) return null;
+        if (!self.irIsAgg(ty)) return slot;
+        IrInst* bc = self.builder.bitcast(slot, self.ctx->tyPtr(ty));
+        return bc != null ? &bc->base : null;
+    }
+
+    // bind a for-in element (or tuple destructure) to pattern names;
+    // addr is the element's address value (agg slots are address-typed,
+    // scalar slots are ptr-to-scalar)
+    void bindForElem(Pattern* p, IrValue* addr, IrType* ty, RType* rt)
+    {
+        if (p == null) return;
+        if (p->kind == PatternKind::PatWildcard) return;
+        if (p->kind == PatternKind::PatTuple && ty != null && ty->kind == IrTypeKind::Struct)
+        {
+            usize i = 0;
+            while (i < p->items->len && i < (usize)ty->nparams)
+            {
+                IrValue* fa = self.gepField(addr, (u32)i);
+                IrType* fty = ty->params[i];
+                RType* frt = rt != null && rt->args != null && i < rt->args->len ? (RType*)rt->args->data[i] : null;
+                if (fa != null) self.bindForElem((Pattern*)p->items->data[i], fa, fty, frt);
+                i++;
+            }
+            return;
+        }
+        if (p->kind != PatternKind::PatBinding || p->text.len == 0) return;
+        if (self.irIsAgg(ty))
+        {
+            self.pushBinding(p->text, addr, rt, true);
+            return;
+        }
+        IrInst* lv = self.builder.load(ty, addr);
+        if (lv == null) return;
+        IrValue* slot = self.slotAlloc(self.ctx->tyPtr(ty));
+        if (slot == null) return;
+        self.builder.store(&lv->base, slot);
+        self.pushBinding(p->text, slot, rt, true);
+    }
+
+    // `for x in set|queue|map` — index loop calling __mu_<kind>_len once and
+    // __mu_<kind>_at(h, i, out) per iteration; at returns 0 when the element
+    // was decoded into out. Map decodes key+value into two slots and packs
+    // them into the tuple element type.
+    void lowerForContainer(Stmt* s, RType* it)
+    {
+        str cn = stripGenericArgs(it->name);
+        str en = self.containerExtern(cn);
+        if (cn.equals("Pool") || cn.equals("Bitset"))
+        {
+            self.error(s->loc, "E0420", "cannot iterate this container");
+            return;
+        }
+        bool isMap = cn.equals("Map");
+        RType* ert = null;
+        RType* krt = null;
+        RType* vrt = null;
+        if (isMap && it->args != null && it->args->len > 1)
+        {
+            krt = (RType*)it->args->data[0];
+            vrt = (RType*)it->args->data[1];
+            PtrList* ta = newList(self.arena);
+            listPush(ta, (rawptr)(RType*)krt);
+            listPush(ta, (rawptr)(RType*)vrt);
+            ert = mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, ta);
+        }
+        else if (it->args != null && it->args->len > 0)
+        {
+            ert = (RType*)it->args->data[0];
+        }
+        IrType* ety = ert != null ? self.irOf(ert) : self.ctx->tyInt(64);
+        bool etyAgg = ety != null && self.irIsAgg(ety);
+
+        // handle: container values are i64; lowerExpr yields the handle
+        IrValue* hv = self.lowerExpr(s->expr);
+        if (hv == null) return;
+        // len once
+        str lfn = self.fmt("__mu_{}_len", en);
+        IrType*[1] lpt;
+        lpt[0] = self.ctx->tyInt(64);
+        IrFunc* lf = self.externShellForTy(lfn, self.ctx->tyInt(64), lpt, 1);
+        if (lf == null) return;
+        IrValue*[1] largs;
+        largs[0] = hv;
+        IrInst* lc = self.builder.call(&lf->base, largs, 1);
+        if (lc == null) return;
+
+        IrBlock* header = self.ctx->createBlock("for_header");
+        IrBlock* body = self.ctx->createBlock("for_body");
+        IrBlock* have = self.ctx->createBlock("for_have");
+        IrBlock* skip = self.ctx->createBlock("for_skip");
+        IrBlock* inc = self.ctx->createBlock("for_inc");
+        IrBlock* exit = self.ctx->createBlock("for_exit");
+        self.func->addBlock(header);
+        self.func->addBlock(body);
+        self.func->addBlock(have);
+        self.func->addBlock(skip);
+        self.func->addBlock(inc);
+        self.func->addBlock(exit);
+
+        LoopCtx* lp = (LoopCtx*)self.arena->alloc(@sizeof(LoopCtx), 8);
+        lp->breakTarget = exit;
+        lp->continueTarget = inc;
+        lp->label = s->label;
+        lp->next = self.loops;
+        self.loops = lp;
+
+        IrValue* iv = self.slotAlloc(self.ctx->tyPtr(self.ctx->tyInt(64)));
+        if (iv == null) return;
+        self.builder.store(self.ctx->constInt(self.ctx->tyInt(64), 0), iv);
+        IrValue* ls = self.slotAlloc(self.ctx->tyPtr(self.ctx->tyInt(64)));
+        if (ls == null) return;
+        self.builder.store(&lc->base, ls);
+        Binding* savedB = self.bindings;
+
+        self.builder.pos(header, null);
+        self.curBlock = header;
+        IrInst* cur = self.builder.load(self.ctx->tyInt(64), iv);
+        IrInst* ln = self.builder.load(self.ctx->tyInt(64), ls);
+        if (cur == null || ln == null) { self.builder.unreachable(); return; }
+        IrInst* cmp = self.builder.icmp(IrICmpPred::Ult, &cur->base, &ln->base);
+        if (cmp == null) { self.builder.unreachable(); return; }
+        self.builder.condBr(&cmp->base, body, exit);
+
+        // body: i = *iv; call __mu_<en>_at(h, i, outs...) -> tag
+        self.builder.pos(body, null);
+        self.curBlock = body;
+        IrInst* ci = self.builder.load(self.ctx->tyInt(64), iv);
+        if (ci == null) { self.builder.unreachable(); return; }
+        str afn = self.fmt("__mu_{}_at", en);
+        IrValue*[4] aa;
+        IrType*[4] at;
+        u32 an = 0;
+        aa[an] = hv; at[an] = self.ctx->tyInt(64); an++;
+        aa[an] = &ci->base; at[an] = self.ctx->tyInt(64); an++;
+        IrValue* es = null;
+        IrValue* ks = null;
+        IrValue* vs = null;
+        if (isMap)
+        {
+            IrType* kty = krt != null ? self.irOf(krt) : self.ctx->tyInt(64);
+            IrType* vty = vrt != null ? self.irOf(vrt) : self.ctx->tyInt(64);
+            ks = self.slotAlloc(kty);
+            vs = self.slotAlloc(vty);
+            if (ks == null || vs == null) { self.builder.unreachable(); return; }
+            aa[an] = self.aggSlotPtr(ks, kty); at[an] = self.ctx->tyPtr(kty); an++;
+            aa[an] = self.aggSlotPtr(vs, vty); at[an] = self.ctx->tyPtr(vty); an++;
+        }
+        else
+        {
+            es = self.slotAlloc(ety);
+            if (es == null) { self.builder.unreachable(); return; }
+            aa[an] = self.aggSlotPtr(es, ety); at[an] = self.ctx->tyPtr(ety); an++;
+        }
+        IrFunc* af = self.externShellForTy(afn, self.ctx->tyInt(64), at, an);
+        if (af == null) { self.builder.unreachable(); return; }
+        IrInst* ac = self.builder.call(&af->base, aa, an);
+        if (ac == null) { self.builder.unreachable(); return; }
+        IrInst* tg = self.builder.trunc(&ac->base, self.ctx->tyInt(32));
+        if (tg == null) { self.builder.unreachable(); return; }
+        IrValue* z = self.ctx->constInt(self.ctx->tyInt(32), 0);
+        IrInst* tc = self.builder.icmp(IrICmpPred::Eq, &tg->base, z);
+        if (tc == null) { self.builder.unreachable(); return; }
+        self.builder.condBr(&tc->base, have, skip);
+
+        // have: bind element, run body
+        self.builder.pos(have, null);
+        self.curBlock = have;
+        IrValue* elemAddr = null;
+        if (isMap)
+        {
+            IrValue* ts = self.slotAlloc(ety);
+            if (ts != null)
+            {
+                IrType* kty = krt != null ? self.irOf(krt) : self.ctx->tyInt(64);
+                IrType* vty = vrt != null ? self.irOf(vrt) : self.ctx->tyInt(64);
+                IrValue* f0 = self.gepField(ts, 0);
+                IrValue* f1 = self.gepField(ts, 1);
+                if (f0 != null && f1 != null)
+                {
+                    self.copyAgg(f0, ks, kty, 0);
+                    self.copyAgg(f1, vs, vty, 0);
+                    elemAddr = ts;
+                }
+            }
+        }
+        else elemAddr = es;
+        if (elemAddr != null && s->pat != null)
+            self.bindForElem(s->pat, elemAddr, ety, ert);
+        self.lowerBlock(s->a);
+        if (!self.isTerminated(self.builder.block)) self.builder.br(inc);
+
+        self.builder.pos(skip, null);
+        self.curBlock = skip;
+        self.builder.br(inc);
+
+        self.builder.pos(inc, null);
+        self.curBlock = inc;
+        IrInst* c2 = self.builder.load(self.ctx->tyInt(64), iv);
+        if (c2 != null)
+        {
+            IrInst* nx = self.builder.add(&c2->base, self.ctx->constInt(self.ctx->tyInt(64), 1));
+            if (nx != null) self.builder.store(&nx->base, iv);
+        }
+        self.builder.br(header);
+
+        self.builder.pos(exit, null);
+        self.curBlock = exit;
+        self.loops = lp->next;
+        self.bindings = savedB;
     }
 
     void lowerBreak(Stmt* s)

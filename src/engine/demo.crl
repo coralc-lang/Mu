@@ -13,7 +13,7 @@ use render::resources {
     SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT
 };
 use render::shader { shaderRegister, programLink };
-use render::primitives { primitiveCube };
+use render::primitives { PRIM_CUBE };
 use render::material { materialCreate, materialSetBaseColor };
 use render::camera {
     Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
@@ -53,7 +53,7 @@ u32 _demoLoad(str path, u8* out, u32 capacity)
     return (u32)read.unwrap();
 }
 
-EntityId _demoSpawn(Scene* scene, MeshHandle mesh, MaterialHandle material,
+EntityId _demoSpawn(Scene* scene, MeshHandle mesh, u32 prim, MaterialHandle material,
     Vec3 position, Vec3 scale)
 {
     Option<EntityId> created = scene->create();
@@ -71,6 +71,7 @@ EntityId _demoSpawn(Scene* scene, MeshHandle mesh, MaterialHandle material,
     MeshRenderer* renderer = (MeshRenderer*)slot.unwrap();
     renderer->mesh = (u32)mesh;
     renderer->material = (u32)material;
+    renderer->prim = prim;
     return id;
 }
 
@@ -122,12 +123,6 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
         return false;
     }
 
-    MeshHandle cubeMesh = primitiveCube();
-    if (cubeMesh == INVALID_MESH)
-    {
-        println("[mu:error] demo: primitive cube failed");
-        return false;
-    }
     MaterialHandle cubeMaterial = materialCreate(program);
     MaterialHandle groundMaterial = materialCreate(program);
     if (cubeMaterial == INVALID_MATERIAL || groundMaterial == INVALID_MATERIAL)
@@ -138,13 +133,13 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     materialSetBaseColor(cubeMaterial, Vec4::new(1.0f, 0.55f, 0.2f, 1.0f));
     materialSetBaseColor(groundMaterial, Vec4::new(0.25f, 0.28f, 0.34f, 1.0f));
 
-    if (_demoSpawn(scene, cubeMesh, cubeMaterial,
+    if (_demoSpawn(scene, INVALID_MESH, PRIM_CUBE, cubeMaterial,
             Vec3::new(0.0f, 0.8f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f)) == NIL)
     {
         println("[mu:error] demo: cube entity failed");
         return false;
     }
-    if (_demoSpawn(scene, cubeMesh, groundMaterial,
+    if (_demoSpawn(scene, INVALID_MESH, PRIM_CUBE, groundMaterial,
             Vec3::new(0.0f, -0.25f, 0.0f), Vec3::new(6.0f, 0.25f, 6.0f)) == NIL)
     {
         println("[mu:error] demo: ground entity failed");

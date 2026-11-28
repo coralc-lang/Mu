@@ -208,3 +208,33 @@ pub MeshHandle primitiveCapsule()
     _fillSphere(144, 192);
     return _primUpload(228, 384);
 }
+
+/* Primitive kind ids stored in MeshRenderer.prim. 0 = no primitive; the
+   renderer then uses the raw `mesh` handle instead. */
+pub const u32 PRIM_NONE = 0;
+pub const u32 PRIM_CUBE = 1;
+pub const u32 PRIM_PLANE = 2;
+pub const u32 PRIM_SPHERE = 3;
+pub const u32 PRIM_CAPSULE = 4;
+
+MeshHandle[8] PrimCache;
+u8[8] PrimReady;
+
+/// Returns the shared MeshHandle for a primitive kind, building and caching
+/// it on first use. Returns INVALID_MESH for unknown kinds.
+pub MeshHandle primMesh(u32 kind)
+{
+    if (kind == PRIM_NONE || kind >= 8) return INVALID_MESH;
+    if (PrimReady[kind] == 0)
+    {
+        MeshHandle mh = INVALID_MESH;
+        if (kind == PRIM_CUBE) mh = primitiveCube();
+        else if (kind == PRIM_PLANE) mh = primitivePlane();
+        else if (kind == PRIM_SPHERE) mh = primitiveSphere();
+        else if (kind == PRIM_CAPSULE) mh = primitiveCapsule();
+        PrimCache[kind] = mh;
+        PrimReady[kind] = 1;
+    }
+    return PrimCache[kind];
+}
+

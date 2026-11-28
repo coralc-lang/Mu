@@ -26,6 +26,7 @@ pub struct MeshRenderer
 {
     u32 mesh;
     u32 material;
+    u32 prim;
 }
 
 pub struct Light

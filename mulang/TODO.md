@@ -41,7 +41,17 @@
   field IrType array it already built
 - [x] `@dynlink` attribute — parser attr + backend externLib="dyn"
   (extern decls only; defined+pub export side pending .so export audit)
+- [x] `for x in Set/Queue` and `for (k,v) in Map` — sema elem types
+  (Map -> RtTuple), backend `lowerForContainer` + `__mu_<kind>_len/at`
+  engine accessors (`src/script/mucont.crl`); Pool/Bitset rejected.
+  Compiles + IR verified
+- [x] Script scene/component API — `__mu_scene_*` + `__mu_comp_*` +
+  per-type `__mu_{camera,mesh,light,body,collider,character}_{get,set}`
+  exports (src/script/sceneapi.crl), Mu wrappers in lib/scene.mu,
+  Transform added to lib/math.mu. Scalar ops verified live through
+  .muext
 
 ## Smart allocation (smarter_alloc.md)
 
 - [ ] Escape analysis, inject alloc/free, mimalloc heap
+

@@ -100,10 +100,13 @@ Last updated: 2026-11-18
   - Verified with `MU_RENDER_PROBE=1` section 10 against a NOOP bgfx device:
     stage/null/empty rejection, junk-binary graceful handling, dead-handle
     link rejection, destroy + dangling checks.
-  - Note: GLSL -> shaderc cooking is still open — no shaderc build exists
-    in-repo (`third_party/bgfx` is not vendored), so binaries must be cooked
-    externally until the cook step lands.
-- [ ] Render pipeline: GLSL -> shaderc cook step (vendored toolchain or external cook)
+  - Note: `tools/cook_shaders.sh` + `tools/cook_shaders.cpp` cook GLSL to
+    bgfx `.sc` binaries via system `shaderc_shared` (external cook; no
+    vendored shaderc in-repo).
+- [x] Render pipeline: GLSL -> shaderc cook step (vendored toolchain or external cook)
+  - Done: `tools/cook_shaders.sh` recooks every `assets/shaders/**/*.{vert,frag,comp}`
+    to `<name>.sc` next to the source; `assets/shaders/lighting/lit_cube.*.sc`
+    are the current cooked outputs.
 - [x] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
   - Done: `render/material.crl` owns the semantic model on MaterialRecord:
     base color factor, clamped metallic/roughness, three texture slots
@@ -129,7 +132,11 @@ Last updated: 2026-11-18
     builds POSITION/NORMAL/TEXCOORD0 layouts and attaches static buffers.
   - Verified with `MU_RENDER_PROBE=1` section 14: cube upload/attach/destroy through
     camera apply + bgfx NOOP draw submission; clean teardown.
-  - Next: wire `MeshRenderer` components to the primitive builders (scene data -> draw list).
+  - Done: `MeshRenderer.prim` (PRIM_CUBE/PLANE/SPHERE/CAPSULE) resolves lazily
+    through `primMesh()` in `render/primitives.crl`; `extractDrawList` prefers
+    `prim` over the raw `mesh` handle, so scene data selects primitives
+    without engine code. Mu-side `lib/scene.mu` mirrors the field + constants.
+    Demo entities now declare `PRIM_CUBE` instead of raw handles.
 - [ ] Lighting: directional + point lights, normals/tangents, physically based shading baseline
 - [ ] Debug draw: lines, grid, axes, collider wireframes, physics/query visualizers
 

@@ -8,6 +8,7 @@ use scene::components { MeshRenderer, meshRendererStore };
 use render::resources {
     MeshHandle, MaterialHandle, INVALID_MESH, INVALID_MATERIAL
 };
+use render::primitives { primMesh, PRIM_NONE };
 
 /// One renderable entity after extraction.
 pub struct DrawItem
@@ -75,10 +76,14 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
         Transform world;
         if (!scene->worldTransform(id, &world)) continue;
         MeshRenderer* source = (MeshRenderer*)found.unwrap();
-        
+        MeshHandle mesh = (MeshHandle)source->mesh;
+        if (source->prim != PRIM_NONE)
+            mesh = primMesh(source->prim);
+        if (mesh == INVALID_MESH) continue;
+
         DrawItem item = {
             .entity = id,
-            .mesh = (MeshHandle)source->mesh,
+            .mesh = mesh,
             .material = (MaterialHandle)source->material,
             .transform = Mat4::trs(world.position, world.rotation, world.scale)
         };

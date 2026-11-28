@@ -3,6 +3,7 @@
 // (Transform, Vec3) stay engine-side for now; scripts see ids and counts.
 
 use scene::scene { Scene, EntityId, NIL };
+import std::ios { println };
 
 Scene* MuSceneApi;
 
@@ -41,4 +42,272 @@ pub bool _sceneSetParent(EntityId child, EntityId parent)
     if (MuSceneApi == null) return false;
     Result<u32, str> r = MuSceneApi->setParent(child, parent);
     return r.isOk();
+}
+
+// ---- __mu_scene_* dynsym surface for Mu scripts ----
+// Scripts declare these as externs; the .so binds them at dlopen against
+// the engine's exported symbols (same mechanism as __mu_* containers).
+// All args/results are usize/u64 — Mu passes aggregates as pointers.
+
+use scene::scene { Transform };
+use scene::components { componentsRegistry };
+use scene::scene { ComponentRegistry, ComponentStore };
+
+#[[no_mangle]]
+pub usize __mu_scene_create()
+{
+    return (usize)_sceneCreate();
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_alive(usize id)
+{
+    return _sceneAlive((EntityId)id) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_count()
+{
+    return _sceneCount();
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_destroy(usize id)
+{
+    _sceneDestroy((EntityId)id);
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_set_parent(usize child, usize parent)
+{
+    return _sceneSetParent((EntityId)child, (EntityId)parent) ? 1 : 0;
+}
+
+// Transform is 40 bytes {Vec3 pos, Quat rot, Vec3 scale} — Mu's math.mu
+// Transform has the identical layout, passed across as a pointer.
+#[[no_mangle]]
+pub usize __mu_scene_get_transform(usize id, usize out)
+{
+    if (MuSceneApi == null || out == 0) return 0;
+    Transform* t = (Transform*)out;
+    return MuSceneApi->worldTransform((EntityId)id, t) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_set_transform(usize id, usize in_)
+{
+    if (MuSceneApi == null || in_ == 0) return 0;
+    Transform* t = (Transform*)in_;
+    return MuSceneApi->setLocal((EntityId)id, *t) ? 1 : 0;
+}
+
+// ---- components ----
+// type index = registry order: Camera=0 MeshRenderer=1 Light=2
+// RigidBody=3 Collider=4 Character=5 (see scene/components.crl).
+// get copies `stride` bytes into out; set copies them back from in_.
+
+#[[no_mangle]]
+pub usize __mu_comp_add(usize id, usize typeIdx)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || typeIdx >= (usize)reg->count) return 0;
+    ComponentStore* st = reg->types[typeIdx].store;
+    if (st == null) return 0;
+    Result<u32, str> r = st->add((EntityId)id);
+    return r.isOk() ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_comp_has(usize id, usize typeIdx)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || typeIdx >= (usize)reg->count) return 0;
+    ComponentStore* st = reg->types[typeIdx].store;
+    if (st == null) return 0;
+    return st->has((EntityId)id) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_comp_remove(usize id, usize typeIdx)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || typeIdx >= (usize)reg->count) return 0;
+    ComponentStore* st = reg->types[typeIdx].store;
+    if (st == null) return 0;
+    st->remove((EntityId)id);
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_comp_get(usize id, usize typeIdx, usize out)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || typeIdx >= (usize)reg->count || out == 0) return 0;
+    ComponentStore* st = reg->types[typeIdx].store;
+    if (st == null) return 0;
+    Option<rawptr> r = st->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* src = (u8*)r.unwrap();
+    u8* dst = (u8*)out;
+    u32 n = reg->types[typeIdx].stride;
+    for (u32 i = 0; i < n; i++) dst[i] = src[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_comp_set(usize id, usize typeIdx, usize in_)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || typeIdx >= (usize)reg->count || in_ == 0) return 0;
+    ComponentStore* st = reg->types[typeIdx].store;
+    if (st == null) return 0;
+    Option<rawptr> r = st->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* dst = (u8*)r.unwrap();
+    u8* src = (u8*)in_;
+    u32 n = reg->types[typeIdx].stride;
+    for (u32 i = 0; i < n; i++) dst[i] = src[i];
+    return 1;
+}
+
+// ---- per-component-type get/set ----
+// Mu needs a concrete struct type per extern signature, so the generic
+// __mu_comp_get/set (usize out) is complemented by typed entry points.
+// Each copies the component struct through the store's slot pointer.
+
+use scene::components {
+    Camera, MeshRenderer, Light, RigidBody, Collider, Character,
+    cameraStore, meshRendererStore, lightStore, rigidBodyStore,
+    colliderStore, characterStore
+};
+
+// typed per-component entry points — Mu extern signatures need concrete
+// struct types, so each component gets its own get/set pair. Layouts match
+// mulang/lib/scene.mu exactly (see src/scene/components.crl).
+
+#[[no_mangle]]
+pub usize __mu_camera_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = cameraStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(Camera); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_camera_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = cameraStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(Camera); i++) d[i] = s[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_mesh_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = meshRendererStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(MeshRenderer); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_mesh_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = meshRendererStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(MeshRenderer); i++) d[i] = s[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_light_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = lightStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(Light); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_light_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = lightStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(Light); i++) d[i] = s[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_body_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = rigidBodyStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(RigidBody); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_body_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = rigidBodyStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(RigidBody); i++) d[i] = s[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_collider_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = colliderStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(Collider); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_collider_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = colliderStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(Collider); i++) d[i] = s[i];
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_get(usize id, usize out)
+{
+    if (out == 0) return 0;
+    Option<rawptr> r = characterStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
+    for (usize i = 0; i < (usize)@sizeof(Character); i++) d[i] = s[i];
+    return 1;
+}
+#[[no_mangle]]
+pub usize __mu_character_set(usize id, usize in_)
+{
+    if (in_ == 0) return 0;
+    Option<rawptr> r = characterStore()->get((EntityId)id);
+    if (!r.isSome()) return 0;
+    u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
+    for (usize i = 0; i < (usize)@sizeof(Character); i++) d[i] = s[i];
+    return 1;
 }
