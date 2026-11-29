@@ -1,0 +1,157 @@
+/* Contact events: a Jolt ContactListener that translates body-id pairs into
+   scene entity pairs and queues them for the main thread. Jolt invokes the
+   callbacks on job threads during PhysicsSystem_Update, so pushes take a
+   mutex and never touch the scene; the engine drains the queue after step.
+   A fixed ring drops events on overflow rather than growing unboundedly. */
+
+import std::ios { println };
+use std::mutex { Mutex };
+use scene::scene { EntityId, NIL };
+use thirdparty::jolt {
+    ContactListener, BodyID, PhysicsSystem,
+    JoltC_ContactListener_Create, JoltC_ContactListener_Destroy,
+    JoltC_PhysicsSystem_SetContactListener
+};
+use physics::world { PhysicsWorld };
+
+/// Event kinds matching the Jolt listener phases.
+pub const u8 CONTACT_ADDED = 1;
+pub const u8 CONTACT_PERSISTED = 2;
+pub const u8 CONTACT_REMOVED = 3;
+
+/// One contact transition between two scene entities.
+pub struct ContactEvent
+{
+    EntityId a;
+    EntityId b;
+    u8 kind;
+}
+
+/// Ring capacity; oldest events are overwritten when producers outrun the
+/// drain. Persisted contacts dominate volume, so this bounds per-step noise.
+pub const u32 CONTACT_QUEUE_CAP = 2048;
+
+/// Process-wide queue shared by every started world (JoltC init is global).
+ContactEvent[CONTACT_QUEUE_CAP] MuContactEvents;
+u32 MuContactHead = 0;
+u32 MuContactTail = 0;
+Mutex MuContactLock;
+bool MuContactLockReady = false;
+
+/// The listener handle installed on the active physics system.
+ContactListener MuContactListener = null;
+
+void _contactLockInit()
+{
+    if (MuContactLockReady) return;
+    MuContactLock.init();
+    MuContactLockReady = true;
+}
+
+/// Maps a Jolt body id back to its scene entity through the world's record
+/// table. Linear scan: contact rates are modest and tables stay small.
+EntityId _bodyToEntity(PhysicsWorld* world, BodyID body)
+{
+    if (world == null || world->records == null) return NIL;
+    for (u32 i = 0; i < world->count; i++)
+    {
+        if (world->records[i].body == body)
+            return world->records[i].entity;
+    }
+    return NIL;
+}
+
+void _contactPush(PhysicsWorld* world, BodyID body1, BodyID body2, u8 kind)
+{
+    if (world == null) return;
+    _contactLockInit();
+    MuContactLock.lock();
+
+    u32 next = (MuContactHead + 1) % CONTACT_QUEUE_CAP;
+    if (next != MuContactTail)
+    {
+        MuContactEvents[MuContactHead].a = _bodyToEntity(world, body1);
+        MuContactEvents[MuContactHead].b = _bodyToEntity(world, body2);
+        MuContactEvents[MuContactHead].kind = kind;
+        MuContactHead = next;
+    }
+    // Overflow drops the event silently; the queue is a hint stream, not a
+    // reliable channel.
+
+    MuContactLock.unlock();
+}
+
+/// userData is the PhysicsWorld* passed at listener creation.
+PhysicsWorld* _contactWorld(rawptr userData)
+{
+    return (PhysicsWorld*)userData;
+}
+
+i32 _onContactValidate(rawptr userData, BodyID body1, BodyID body2)
+{
+    return 0; // JOLTC_VALIDATE_RESULT_ACCEPT_ALL
+}
+
+void _onContactAdded(rawptr userData, BodyID body1, BodyID body2)
+{
+    _contactPush(_contactWorld(userData), body1, body2, CONTACT_ADDED);
+}
+
+void _onContactPersisted(rawptr userData, BodyID body1, BodyID body2)
+{
+    _contactPush(_contactWorld(userData), body1, body2, CONTACT_PERSISTED);
+}
+
+void _onContactRemoved(rawptr userData, BodyID body1, BodyID body2)
+{
+    _contactPush(_contactWorld(userData), body1, body2, CONTACT_REMOVED);
+}
+
+/// Installs the contact listener on the world's physics system. Called from
+/// PhysicsWorld start; safe to call once per world.
+pub bool contactListenerInstall(PhysicsWorld* world)
+{
+    if (world == null || world->system == null) return false;
+    if (MuContactListener != null) return true;
+
+    MuContactListener = JoltC_ContactListener_Create(
+        _onContactValidate, _onContactAdded,
+        _onContactPersisted, _onContactRemoved, (rawptr)world);
+    if (MuContactListener == null)
+    {
+        println("[mu:error] physics: contact listener creation failed");
+        return false;
+    }
+    JoltC_PhysicsSystem_SetContactListener(world->system, MuContactListener);
+    println("[mu] physics: contact listener installed");
+    return true;
+}
+
+/// Removes and destroys the listener. Called from PhysicsWorld stop.
+pub void contactListenerRemove(PhysicsSystem system)
+{
+    if (system != null && MuContactListener != null)
+        JoltC_PhysicsSystem_SetContactListener(system, null);
+    if (MuContactListener != null)
+        JoltC_ContactListener_Destroy(MuContactListener);
+    MuContactListener = null;
+}
+
+/// Drains queued contact events into caller storage; returns the count
+/// copied. Call once per frame after physics step, on the main thread.
+pub u32 contactDrain(ContactEvent* out, u32 capacity)
+{
+    if (out == null || capacity == 0) return 0;
+    _contactLockInit();
+
+    MuContactLock.lock();
+    u32 n = 0;
+    while (n < capacity && MuContactTail != MuContactHead)
+    {
+        out[n] = MuContactEvents[MuContactTail];
+        MuContactTail = (MuContactTail + 1) % CONTACT_QUEUE_CAP;
+        n++;
+    }
+    MuContactLock.unlock();
+    return n;
+}

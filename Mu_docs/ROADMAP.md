@@ -151,16 +151,20 @@ Last updated: 2026-11-18
     current layout (backendType/diagnostics). `tools/cook_shaders.cpp`
     emits bin-v14 metadata (`num` as u16). Remaining: tangents,
     physically based shading baseline.
-- [ ] Debug draw: lines, grid, axes, collider wireframes, physics/query visualizers
+- [~] Debug draw: transient line-list renderer (`render/debug_draw.crl`) with
+  `debugLine`/`debugBox`/`debugAxes`/`debugGrid`; collider/query visualizers remain
 
 ### First playable loop
 
 - [ ] 3D demo: lit cube on the Jolt ground with a movable camera; validate physics<->render sync
-- [ ] Input: keyboard/mouse/gamepad state, just-pressed/released, wheel, focus loss, mouse capture
+- [~] Input: keyboard/mouse state, just-pressed/released, wheel, focus loss (`platform/input.crl`);
+  gamepad and mouse capture remain
 - [ ] Input: named rebindable action map, runtime rebinding, synthetic events for headless tests
-- [ ] Gameplay: camera controllers (fly, orbit, first-person, third-person) and editor camera
+- [~] Gameplay: fly camera controller (`engine/flycam.crl`, RMB-look + WASD + wheel speed);
+  orbit/first-person/third-person and editor camera remain
 - [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms
-- [ ] Physics: collision events, triggers/sensors, contact callbacks, layer/query polish, joints, ragdolls
+- [~] Physics: contact events via Jolt ContactListener -> entity-pair queue
+  (`physics/contacts.crl`, drained by `contactDrain`); triggers/sensors, joints, ragdolls remain
 
 ### Scene data
 

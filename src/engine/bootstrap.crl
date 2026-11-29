@@ -16,6 +16,7 @@
 use core::core { Loop, logInfo, logError };
 use math::math { Vec3 };
 use physics::world { physicsWorld, physicsSystem, start, stop };
+use physics::contacts { contactListenerInstall, contactListenerRemove };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
     platformNativeWindow, platformNativeDisplay, platformNativeType,
@@ -84,6 +85,7 @@ pub void engineInitPhysics()
         logError("physics: Jolt start failed");
         return;
     }
+    contactListenerInstall(&MuPhysics);
     logInfo("physics: Jolt world started");
     println("[mu] physics: body capacity={} active={}",
         MuPhysics.capacity, MuPhysics.count);
@@ -222,6 +224,7 @@ pub void engineRunLoop(bool demoStarted)
 pub void engineTeardown()
 {
     logInfo("engine: shutting down");
+    contactListenerRemove(MuPhysics.system);
     stop(&MuPhysics);
     scriptShutdown();
     println("[mu] engine: script host released");

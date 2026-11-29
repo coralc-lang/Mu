@@ -1,5 +1,6 @@
 pub mod body = use body;
 pub mod character = use character;
+pub mod contacts = use contacts;
 pub mod layers = use layers;
 pub mod probe = use probe;
 pub mod queries = use queries;
