@@ -173,6 +173,40 @@ pub void inputPump(InputState* input)
     }
 }
 
+/// Injects a synthetic key transition for tests/headless runs. Sets the
+/// same down/pressed/released flags a real SDL event would.
+pub void inputInjectKey(InputState* input, i32 scancode, bool down)
+{
+    if (input == null || scancode < 0 || scancode >= INPUT_KEY_COUNT) return;
+    if (down)
+    {
+        if (!input->down[scancode]) input->pressed[scancode] = true;
+        input->down[scancode] = true;
+    }
+    else
+    {
+        if (input->down[scancode]) input->released[scancode] = true;
+        input->down[scancode] = false;
+    }
+}
+
+/// Injects a synthetic mouse-button transition (button is 1-based).
+pub void inputInjectMouse(InputState* input, i32 button, bool down)
+{
+    if (input == null || button < 1 || button > 32) return;
+    u32 mask = (u32)1 << (u32)(button - 1);
+    if (down)
+    {
+        if ((input->mouseButtons & mask) == 0) input->mousePressed = input->mousePressed | mask;
+        input->mouseButtons = input->mouseButtons | mask;
+    }
+    else
+    {
+        if ((input->mouseButtons & mask) != 0) input->mouseReleased = input->mouseReleased | mask;
+        input->mouseButtons = input->mouseButtons & ~mask;
+    }
+}
+
 /// True while a key is held.
 pub bool inputKeyDown(InputState* input, i32 scancode)
 {

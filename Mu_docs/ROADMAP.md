@@ -159,7 +159,8 @@ Last updated: 2026-11-18
 - [ ] 3D demo: lit cube on the Jolt ground with a movable camera; validate physics<->render sync
 - [~] Input: keyboard/mouse state, just-pressed/released, wheel, focus loss (`platform/input.crl`);
   gamepad and mouse capture remain
-- [ ] Input: named rebindable action map, runtime rebinding, synthetic events for headless tests
+- [x] Input: named rebindable action map (`platform/actions.crl`), runtime
+  rebinding, synthetic events (`inputInjectKey`/`inputInjectMouse`)
 - [~] Gameplay: fly camera controller (`engine/flycam.crl`, RMB-look + WASD + wheel speed);
   orbit/first-person/third-person and editor camera remain
 - [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms

@@ -1,0 +1,165 @@
+/* Named input actions: a rebindable map from action names ("move.forward")
+   to concrete key/mouse bindings. Gameplay code queries actions, never raw
+   scancodes, so rebinding is data. The table is fixed-capacity static
+   storage like the rest of the engine's registries.
+
+   Bindings are (kind, index): kind 0 = keyboard scancode, kind 1 = mouse
+   button (1-based). An action is "down" while ANY of its bindings is down;
+   pressed/released fire on the frame any binding transitions. */
+
+use std::strutil { equalsIgnoreCase };
+use platform::input {
+    InputState, inputKeyDown, inputKeyPressed, inputKeyReleased,
+    inputMouseDown, inputMousePressed, inputMouseReleased
+};
+
+pub const u32 ACTION_MAX = 64;
+pub const u32 ACTION_BINDS_MAX = 8;
+
+pub const u8 ACTION_BIND_KEY = 0;
+pub const u8 ACTION_BIND_MOUSE = 1;
+
+/// One concrete binding inside an action.
+pub struct ActionBinding
+{
+    u8 kind;
+    u8 index;
+}
+
+/// A named action plus its binding list.
+pub struct ActionDef
+{
+    str name;
+    ActionBinding[ACTION_BINDS_MAX] binds;
+    u32 bindCount;
+}
+
+ActionDef[ACTION_MAX] MuActions;
+u32 MuActionCount = 0;
+
+/// Index of `name`, or -1. Case-insensitive like cvar lookup.
+pub i32 actionFind(str name)
+{
+    for (u32 k = 0; k < MuActionCount; k++)
+    {
+        if (equalsIgnoreCase(MuActions[k].name, name)) return (i32)k;
+    }
+    return -1;
+}
+
+/// Registers an empty action; false on duplicate or full table.
+pub bool actionAdd(str name)
+{
+    if (MuActionCount >= ACTION_MAX || actionFind(name) >= 0) return false;
+    MuActions[MuActionCount].name = name;
+    MuActions[MuActionCount].bindCount = 0;
+    MuActionCount = MuActionCount + 1;
+    return true;
+}
+
+/// Adds a binding to `name`, registering the action if needed. False when
+/// the binding list is full or the index is out of range.
+pub bool actionBind(str name, u8 kind, u32 index)
+{
+    i32 k = actionFind(name);
+    if (k < 0 && !actionAdd(name)) return false;
+    if (k < 0) k = actionFind(name);
+    ActionDef* a = &MuActions[k];
+    if (a->bindCount >= ACTION_BINDS_MAX) return false;
+    if (kind == ACTION_BIND_KEY && index >= 512) return false;
+    if (kind == ACTION_BIND_MOUSE && (index < 1 || index > 32)) return false;
+    if (kind != ACTION_BIND_KEY && kind != ACTION_BIND_MOUSE) return false;
+
+    // Dedup: rebinding the same key twice is a no-op success.
+    for (u32 i = 0; i < a->bindCount; i++)
+    {
+        if (a->binds[i].kind == kind && a->binds[i].index == (u8)index)
+            return true;
+    }
+    a->binds[a->bindCount].kind = kind;
+    a->binds[a->bindCount].index = (u8)index;
+    a->bindCount = a->bindCount + 1;
+    return true;
+}
+
+/// Convenience: bind a keyboard scancode.
+pub bool actionBindKey(str name, u32 scancode)
+{
+    return actionBind(name, ACTION_BIND_KEY, scancode);
+}
+
+/// Convenience: bind a mouse button (1-based).
+pub bool actionBindMouse(str name, u32 button)
+{
+    return actionBind(name, ACTION_BIND_MOUSE, button);
+}
+
+/// Clears every binding on `name`; the action stays registered.
+pub bool actionClearBinds(str name)
+{
+    i32 k = actionFind(name);
+    if (k < 0) return false;
+    MuActions[k].bindCount = 0;
+    return true;
+}
+
+bool _bindDown(ActionBinding b, InputState* input)
+{
+    if (b.kind == ACTION_BIND_KEY) return inputKeyDown(input, (i32)b.index);
+    return inputMouseDown(input, (i32)b.index);
+}
+
+bool _bindPressed(ActionBinding b, InputState* input)
+{
+    if (b.kind == ACTION_BIND_KEY) return inputKeyPressed(input, (i32)b.index);
+    return inputMousePressed(input, (i32)b.index);
+}
+
+bool _bindReleased(ActionBinding b, InputState* input)
+{
+    if (b.kind == ACTION_BIND_KEY) return inputKeyReleased(input, (i32)b.index);
+    return inputMouseReleased(input, (i32)b.index);
+}
+
+bool _scan(ActionDef* a, InputState* input, u8 edge)
+{
+    // edge: 0 = held, 1 = pressed this frame, 2 = released this frame
+    for (u32 i = 0; i < a->bindCount; i++)
+    {
+        ActionBinding b = a->binds[i];
+        if (edge == 0 && _bindDown(b, input)) return true;
+        if (edge == 1 && _bindPressed(b, input)) return true;
+        if (edge == 2 && _bindReleased(b, input)) return true;
+    }
+    return false;
+}
+
+/// True while any binding of `name` is held. Unknown actions are up.
+pub bool actionDown(str name, InputState* input)
+{
+    i32 k = actionFind(name);
+    if (k < 0 || input == null) return false;
+    return _scan(&MuActions[k], input, 0);
+}
+
+/// True on the frame any binding of `name` went down.
+pub bool actionPressed(str name, InputState* input)
+{
+    i32 k = actionFind(name);
+    if (k < 0 || input == null) return false;
+    return _scan(&MuActions[k], input, 1);
+}
+
+/// True on the frame any binding of `name` came up.
+pub bool actionReleased(str name, InputState* input)
+{
+    i32 k = actionFind(name);
+    if (k < 0 || input == null) return false;
+    return _scan(&MuActions[k], input, 2);
+}
+
+/// Number of registered actions.
+pub u32 actionCount()
+{
+    return MuActionCount;
+}

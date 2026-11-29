@@ -1,3 +1,4 @@
 pub mod platform = use platform;
 pub mod input = use input;
+pub mod actions = use actions;
 pub mod window = use window;
