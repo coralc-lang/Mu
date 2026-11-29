@@ -1,0 +1,138 @@
+/* Fly camera controller: turns raw InputState into camera motion.
+   Right mouse button held = mouse look (no pointer lock needed, so the
+   cursor stays usable). WASD move along the view plane, Space/Ctrl rise and
+   fall, mouse wheel scales speed. Attach once per camera; update every
+   frame before cameraApply. */
+
+use math::math { Vec3, F32 };
+use platform::input { InputState, inputKeyDown, KEY_A, KEY_D, KEY_S, KEY_W,
+    KEY_SPACE, KEY_LSHIFT };
+use platform::platform { platformInput };
+use render::camera { Camera };
+
+/// Look sensitivity in radians per pixel of mouse delta.
+pub const f32 FLYCAM_LOOK_SENS = 0.0026f;
+/// Base move speed in units/second; the wheel multiplies it.
+pub const f32 FLYCAM_BASE_SPEED = 6.0f;
+pub const f32 FLYCAM_MIN_SPEED = 0.25f;
+pub const f32 FLYCAM_MAX_SPEED = 60.0f;
+/// Pitch clamp keeps lookAt well-defined (no straight-up/down flip).
+const f32 FLYCAM_PITCH_LIMIT = 1.55f;
+
+/// Mouse button mask for "hold to look" (SDL button 3 = right).
+const u32 FLYCAM_LOOK_BUTTON = (u32)1 << 2u;
+
+/// Per-camera controller state. yaw/pitch are derived from the camera's
+/// position->target direction on attach, then owned by the controller.
+pub struct FlyCam
+{
+    Camera* cam;
+    f32 yaw;
+    f32 pitch;
+    f32 speed;
+    bool enabled;
+}
+
+/// The engine's single controller slot.
+pub FlyCam MuFlyCam;
+bool MuFlyCamReady = false;
+
+/// Binds a controller to `cam`, seeding yaw/pitch from its current view
+/// direction. Returns false when the camera is dead.
+pub bool flyCamAttach(Camera* cam)
+{
+    if (cam == null || !cam->active) return false;
+    Vec3 dir = cam->target.sub(cam->position);
+    if (dir.lengthSq() < 1e-12f) dir = Vec3::new(0.0f, 0.0f, -1.0f);
+    dir = dir.normalize();
+    MuFlyCam.cam = cam;
+    MuFlyCam.pitch = F32::asin(F32::clamp(dir.y, -1.0f, 1.0f));
+    MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
+    MuFlyCam.speed = FLYCAM_BASE_SPEED;
+    MuFlyCam.enabled = true;
+    MuFlyCamReady = true;
+    return true;
+}
+
+/// Releases the controller; the camera keeps its last transform.
+pub void flyCamDetach()
+{
+    MuFlyCam.cam = null;
+    MuFlyCam.enabled = false;
+    MuFlyCamReady = false;
+}
+
+/// Re-seeds yaw/pitch from the camera's current direction (e.g. after
+/// gameplay code moved the camera externally).
+pub void flyCamResync()
+{
+    if (!MuFlyCamReady || MuFlyCam.cam == null) return;
+    Camera* cam = MuFlyCam.cam;
+    Vec3 dir = cam->target.sub(cam->position).normalize();
+    MuFlyCam.pitch = F32::asin(F32::clamp(dir.y, -1.0f, 1.0f));
+    MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
+}
+
+/// Unit forward vector for the current yaw/pitch.
+Vec3 _flyCamForward()
+{
+    f32 cp = F32::cos(MuFlyCam.pitch);
+    return Vec3::new(
+        cp * F32::sin(MuFlyCam.yaw),
+        F32::sin(MuFlyCam.pitch),
+        cp * F32::cos(MuFlyCam.yaw));
+}
+
+/// Advances the bound camera by one frame of input. Safe headless and when
+/// detached; pass the frame dt in seconds.
+pub void flyCamUpdate(InputState* input, f32 dt)
+{
+    if (!MuFlyCamReady || MuFlyCam.cam == null || !MuFlyCam.enabled) return;
+    if (input == null || dt <= 0.0f) return;
+    Camera* cam = MuFlyCam.cam;
+
+    // Mouse look only while the right button is held.
+    if ((input->mouseButtons & FLYCAM_LOOK_BUTTON) != 0)
+    {
+        MuFlyCam.yaw = MuFlyCam.yaw
+            - (f32)input->mouseDeltaX * FLYCAM_LOOK_SENS;
+        MuFlyCam.pitch = F32::clamp(
+            MuFlyCam.pitch - (f32)input->mouseDeltaY * FLYCAM_LOOK_SENS,
+            -FLYCAM_PITCH_LIMIT, FLYCAM_PITCH_LIMIT);
+    }
+
+    // Wheel adjusts speed multiplicatively, clamped.
+    if (input->wheelY != 0.0f)
+    {
+        MuFlyCam.speed = F32::clamp(
+            MuFlyCam.speed * (1.0f + input->wheelY * 0.15f),
+            FLYCAM_MIN_SPEED, FLYCAM_MAX_SPEED);
+    }
+
+    Vec3 forward = _flyCamForward();
+    Vec3 worldUp = Vec3::new(0.0f, 1.0f, 0.0f);
+    Vec3 right = forward.cross(worldUp);
+    if (right.lengthSq() < 1e-8f)
+        right = Vec3::new(1.0f, 0.0f, 0.0f);
+    else
+        right = right.normalize();
+
+    f32 move = MuFlyCam.speed * dt;
+    Vec3 delta = Vec3::zero();
+    if (inputKeyDown(input, KEY_W)) delta = delta.add(forward.scale(move));
+    if (inputKeyDown(input, KEY_S)) delta = delta.sub(forward.scale(move));
+    if (inputKeyDown(input, KEY_D)) delta = delta.add(right.scale(move));
+    if (inputKeyDown(input, KEY_A)) delta = delta.sub(right.scale(move));
+    if (inputKeyDown(input, KEY_SPACE)) delta = delta.add(worldUp.scale(move));
+    if (inputKeyDown(input, KEY_LSHIFT)) delta = delta.sub(worldUp.scale(move));
+
+    if (delta.lengthSq() > 0.0f)
+    {
+        cam->position = cam->position.add(delta);
+        cam->target = cam->position.add(forward);
+    }
+    else
+    {
+        cam->target = cam->position.add(forward);
+    }
+}

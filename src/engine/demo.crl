@@ -9,7 +9,8 @@ use scene::components {
     MeshRenderer, meshRendererStore, Light, lightStore,
     LIGHT_DIRECTIONAL, LIGHT_POINT
 };
-use platform::platform { platformWidth, platformHeight };
+use platform::platform { platformWidth, platformHeight, platformInput };
+use engine::flycam { flyCamAttach, flyCamUpdate, flyCamDetach };
 use render::resources {
     MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
     INVALID_MESH, INVALID_MATERIAL, INVALID_PROGRAM, INVALID_SHADER,
@@ -203,11 +204,12 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     }
     DemoCamera->position = Vec3::new(0.0f, 3.2f, 7.0f);
     DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
+    flyCamAttach(DemoCamera);
     scene->update(0.0f);
 
     DemoReady = true;
     demoUpdate(null, 0.0f);
-    println("[mu] demo: lit cube on ground, view=0");
+    println("[mu] demo: lit cube on ground, view=0 (RMB+mouse look, WASD, Space/Ctrl, wheel=speed)");
     return true;
 }
 
@@ -217,10 +219,7 @@ pub void demoUpdate(rawptr ctx, f32 dt)
     if (!DemoReady || DemoCamera == null) return;
 
     DemoTime = DemoTime + dt;
-    f32 angle = DemoTime * 0.35f;
-    DemoCamera->position = Vec3::new(
-        F32::sin(angle) * 7.0f, 3.2f, F32::cos(angle) * 7.0f);
-    DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
+    flyCamUpdate(platformInput(), dt);
     DemoCamera->viewportWidth = (u16)platformWidth();
     DemoCamera->viewportHeight = (u16)platformHeight();
     if (DemoCamera->viewportWidth > 0 && DemoCamera->viewportHeight > 0)
@@ -267,6 +266,7 @@ pub void demoShutdown()
     DemoUProj = BGFX_INVALID_HANDLE;
     DemoUView = BGFX_INVALID_HANDLE;
     DemoUniformsCreated = false;
+    flyCamDetach();
     DemoReady = false;
     DemoCamera = null;
     DemoScene = null;
