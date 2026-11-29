@@ -180,7 +180,9 @@ Last updated: 2026-11-18
 
 ### Assets (M5)
 
-- [ ] Assets: handle table, aliases, GUID sidecars, dependency graph, refcounted unload
+- [~] Assets: registry (`assets/registry.crl`) — path/alias lookup, FNV GUIDs,
+  refcounted acquire/release, loader data slots. GUID sidecars, dependency
+  graph, and real unload remain
 - [ ] Assets: loaders for stb images, cgltf glTF, tinyexr HDR, drlibs/stb_vorbis audio, stb_truetype fonts, FastNoiseLite, MikkTSpace
 - [ ] Assets: async/background loading, hot-reload watcher, import metadata
 - [ ] Assets: cooked packs with miniz/zstd, container format, shipping build path

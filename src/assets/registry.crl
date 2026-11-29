@@ -1,0 +1,156 @@
+/* Asset registry (ROADMAP M5): canonical path -> handle table with
+   aliases, refcounted acquire/release, and a dependency slot. Loaders plug
+   in later; this file owns identity, lookup, and lifetime bookkeeping only.
+   GUIDs are FNV-1a of the canonical path for now — real `.guid` sidecars
+   land with the import pipeline. */
+
+use core::hash { hashStr };
+use std::strutil { equalsIgnoreCase };
+import std::ios { println };
+
+pub const u32 ASSET_MAX = 1024;
+
+/// Caller-chosen type tag (mesh, texture, audio, scene, ...).
+pub typedef AssetType = u32;
+
+/// One registered asset. `data` is loader-owned; the registry never frees.
+pub struct AssetEntry
+{
+    str path;          // canonical path (dedup key)
+    str alias;         // optional short name, "" when unset
+    u64 guid;
+    AssetType type;
+    u32 refcount;
+    rawptr data;
+    bool loaded;       // a loader filled `data`
+    bool alive;
+}
+
+AssetEntry[ASSET_MAX] MuAssets;
+u32 MuAssetCount = 0;
+
+str _emptyStr()
+{
+    return str::fromParts(null, 0);
+}
+
+bool _strEq(str a, str b)
+{
+    if (a.len != b.len) return false;
+    for (usize i = 0; i < a.len; i++)
+        if (a.ptr[i] != b.ptr[i]) return false;
+    return true;
+}
+
+/// Deterministic asset id derived from the canonical path.
+pub u64 assetGuidFor(str path)
+{
+    return hashStr(path);
+}
+
+/// Index of an entry by canonical path or alias (case-insensitive alias,
+/// case-sensitive path). -1 when absent.
+pub i32 assetFind(str key)
+{
+    for (u32 i = 0; i < MuAssetCount; i++)
+    {
+        if (!MuAssets[i].alive) continue;
+        if (_strEq(MuAssets[i].path, key)) return (i32)i;
+        if (MuAssets[i].alias.len > 0 &&
+            equalsIgnoreCase(MuAssets[i].alias, key))
+            return (i32)i;
+    }
+    return -1;
+}
+
+/// Registers `path` if new and returns its index; -1 when the table is
+/// full or `path` is empty. Re-registering is a no-op returning the index.
+pub i32 assetRegister(str path, AssetType type)
+{
+    if (path.len == 0 || MuAssetCount >= ASSET_MAX) return -1;
+    i32 existing = assetFind(path);
+    if (existing >= 0) return existing;
+
+    u32 i = MuAssetCount;
+    MuAssets[i].path = path;
+    MuAssets[i].alias = _emptyStr();
+    MuAssets[i].guid = assetGuidFor(path);
+    MuAssets[i].type = type;
+    MuAssets[i].refcount = 0;
+    MuAssets[i].data = null;
+    MuAssets[i].loaded = false;
+    MuAssets[i].alive = true;
+    MuAssetCount = MuAssetCount + 1;
+    return (i32)i;
+}
+
+/// Binds a short alias to a registered path. False when either side is
+/// missing or the alias collides with another entry.
+pub bool assetAlias(str alias, str path)
+{
+    i32 idx = assetFind(path);
+    if (idx < 0 || alias.len == 0) return false;
+    // alias must not shadow a different asset's path or alias
+    for (u32 i = 0; i < MuAssetCount; i++)
+    {
+        if (!MuAssets[i].alive || (i32)i == idx) continue;
+        if (equalsIgnoreCase(MuAssets[i].alias, alias) ||
+            _strEq(MuAssets[i].path, alias))
+            return false;
+    }
+    MuAssets[idx].alias = alias;
+    return true;
+}
+
+/// Increments the refcount for `key` (path or alias); -1 when unknown.
+pub i32 assetAcquire(str key)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return -1;
+    MuAssets[idx].refcount = MuAssets[idx].refcount + 1;
+    return idx;
+}
+
+/// Decrements the refcount; the entry unloads (alive=false) at zero.
+/// Returns the remaining refcount, or -1 for an unknown/dead key.
+pub i32 assetRelease(str key)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return -1;
+    if (MuAssets[idx].refcount == 0) return 0;
+    MuAssets[idx].refcount = MuAssets[idx].refcount - 1;
+    if (MuAssets[idx].refcount == 0)
+    {
+        MuAssets[idx].alive = false;
+        MuAssets[idx].loaded = false;
+        MuAssets[idx].data = null;
+    }
+    return (i32)MuAssets[idx].refcount;
+}
+
+/// Loader hook: stores the loaded payload on a live entry.
+pub bool assetSetData(str key, rawptr data)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return false;
+    MuAssets[idx].data = data;
+    MuAssets[idx].loaded = data != null;
+    return true;
+}
+
+/// Payload lookup; null when unknown or not yet loaded.
+pub rawptr assetData(str key)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0 || !MuAssets[idx].loaded) return null;
+    return MuAssets[idx].data;
+}
+
+/// Live (registered, not fully released) entry count.
+pub u32 assetCount()
+{
+    u32 n = 0;
+    for (u32 i = 0; i < MuAssetCount; i++)
+        if (MuAssets[i].alive) n++;
+    return n;
+}

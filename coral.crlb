@@ -19,6 +19,7 @@ build "MuEngine" {
 
     modules = [
         "alloc",
+        "assets",
         "core",
         "engine",
         "math",
