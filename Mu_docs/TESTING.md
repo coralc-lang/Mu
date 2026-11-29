@@ -1,0 +1,73 @@
+# Testing — `src/tests/`
+
+All engine unit tests live in the `tests` module (`src/tests/`). There are
+no per-feature probe files anymore; the legacy `MU_RENDER_PROBE=1` /
+`MU_PHYSICS_PROBE=1` env probes still exist for manual debugging but new
+coverage goes here.
+
+## Running
+
+```
+coralc build
+MU_TEST=1 ./build/muengine        # full suite, exits nonzero on failure
+coralc task test                  # same, via build file
+```
+
+`MU_TEST=1` runs after `engineInitCore` and exits **before** renderer,
+physics world, scripts, or the game loop start — suites must be fully
+headless (no window, no GPU). Suites that need Jolt bring up their own
+`PhysicsWorld` (JoltC_Init is process-global; `physics_test` is currently
+the only suite that touches it — keep it that way or serialize carefully).
+
+## Adding a suite
+
+1. New file `src/tests/<name>_test.crl`.
+2. `pub mod <name>_test = use <name>_test;` in `src/tests/lib.crl`.
+3. Call its entry fn from `runAllTests()` in `src/tests/runner.crl`.
+
+Use the harness (`tests::harness`): `suiteBegin("name")`, `check(cond,
+"label")`, `suiteEnd()`. `check` prints `[test:FAIL]` lines and counts;
+`testFailures()` feeds the runner's exit code. Aim for many small checks
+with descriptive labels over few big ones.
+
+## Rules for suite code
+
+- **Headless only.** No SDL window, no bgfx device, no real files outside
+  `assets/`. Use fixed stack/static buffers or `alloc`/`free` — never leak
+  per-check.
+- **Synthetic input**: `inputInjectKey`/`inputInjectMouse` +
+  `inputFrameBoundary` (clears one-frame edge flags like `inputPump` does).
+- **Physics**: construct a local `PhysicsWorld` on caller storage,
+  `start()`/`stop()` it inside the suite. Do not rely on engine loop order.
+- **Scenes**: `Scene::new(alloc(...), cap)` needs caller-provided
+  `entities`/`aliveIds`/`alivePos` arrays (see existing suites for the
+  static-buffer pattern).
+- **Floats**: compare with tolerance (`F32::abs(a-b) < eps`), never `==` —
+  compose/parsing introduces ulp error.
+- **Determinism**: no wall-clock, no RNG without a fixed seed, no env vars
+  except ones the suite sets itself.
+
+## Coral pitfalls that have already bitten us
+
+- Call arguments evaluate **right-to-left**. Never pass side-effecting
+  calls (`_numAfterEquals()`-style parsers) as multiple args to one call —
+  bind to locals first. This was a real shipped bug in `sceneload.crl`.
+- `C"..."` is a cstr, not a `str` — use plain `"..."`.
+- No adjacent string-literal concatenation; no nested fns; braceless `if`
+  takes exactly one statement (use braces for multi-statement branches).
+- `use x { f as g }` aliasing is not supported — give suite entry fns
+  unique names.
+
+## Coverage map (what each suite owns)
+
+| Suite | Covers |
+|---|---|
+| `math_test` | Vec/Quat/Mat ops, Euler, slerp-ish paths |
+| `scene_test` | spawn/destroy, hierarchy, world compose, epoch memo |
+| `components_test` | component stores add/get/remove/has, strides |
+| `cvar_test` | register/get/set typed, env override, dump |
+| `input_test` | key/mouse edges across frame boundaries, actions |
+| `assets_test` | registry acquire/release, aliases, GUIDs |
+| `sceneload_test` | text grammar: transforms, lights, parenting, bad parents |
+| `physics_test` | Jolt world lifecycle, gravity integration, contacts, sensors |
+| `profiler_test` | zone begin/end nesting, call counts, dump |

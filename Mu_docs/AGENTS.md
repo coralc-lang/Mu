@@ -1,0 +1,89 @@
+# Agent Directive — working on Mu
+
+Rules for any agent (human or AI) making increments to this engine. Follow
+them literally; they exist because parallel work has collided before.
+
+## Repos and boundaries
+
+- **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.
+  Everything under `src/`, `assets/`, `tools/`, `Mu_docs/`, `coral.crlb`,
+  `.github/`.
+- **Coral compiler/lib** (`/home/cerie/Documents/coral`, `~/.coral/lib/`):
+  a *different* tree with other agents' active WIP. Do not commit files you
+  didn't touch; do not "fix" compiler bugs you find — report them.
+- **`mulang/`** inside this repo is the Mu language frontend/backend —
+  also has parallel work. Same rule: touch only what your task needs.
+
+## Module ownership (pick your lane, stay in it)
+
+| Area | Paths | Notes |
+|---|---|---|
+| math | `src/math/` | pure value types, rarely changes |
+| core | `src/core/` | cvar, profiler, alloc helpers |
+| platform | `src/platform/` | SDL window/input abstraction |
+| scene | `src/scene/` | entities, hierarchy, component stores |
+| physics | `src/physics/` | JoltC bindings, world, contacts, body |
+| render | `src/render/` | bgfx bindings, primitives, lights, debug draw |
+| engine | `src/engine/` | bootstrap, loop, flycam, sceneload, demo |
+| assets | `src/assets/` | registry (bookkeeping only so far) |
+| script | `src/script/` | Mu script host, bindings |
+| tests | `src/tests/` | shared — see TESTING.md |
+| thirdparty | `src/thirdparty/` | bindings only, no logic |
+
+Two agents in the same directory = conflict. If your task crosses lanes,
+say so before starting.
+
+## The increment protocol
+
+Every unit of work is one commit, and every commit must:
+
+1. **Build clean**: `coralc build` (14+ modules, ~7s incremental).
+2. **Pass tests**: `MU_TEST=1 ./build/muengine` → `ALL PASS`.
+3. **Smoke headless** (for runtime-touching changes):
+   `SDL_VIDEODRIVER=dummy MU_RENDERER=null timeout 10 ./build/muengine`
+   — never leave a windowed run going; the user's desktop is live.
+4. **Update docs**: `Mu_docs/ROADMAP.md` checkbox/status and a line in
+   `Mu_docs/ENGINE.md` §18 implementation log. No doc update = incomplete.
+5. **Commit message**: `area: what` first line, why-focused body,
+   `Generated with [Devin](https://devin.ai)` + Co-Authored-By trailer.
+
+## Coral language rules (violating these wastes a build cycle)
+
+- **Call args evaluate right-to-left.** If an argument has side effects
+  (parser reads, counter bumps), bind it to a local first. Multiple
+  side-effecting args in one call = scrambled order, silently.
+- `C"..."` is `cstr`; `"..."` is `str`. They do not mix.
+- Arrays: `T[N] name;` — no `new[]`, no nested `[]` literals.
+- No nested functions, no closures, no `static` locals.
+- Braceless `if`/`else` takes exactly ONE statement — use `{}` for more.
+- Struct literals use `.field = value` syntax inside `{ }`.
+- `use path { name }` imports; there is no `as` aliasing in use lists.
+- Module-level mutable state needs `pub` on the variable.
+- `Mutex` comes from `use mutex { Mutex }` (methods on `rawptr`);
+  `alloc`/`free` from `std::mman`; `println` needs `import std::ios`.
+
+## Testing requirements
+
+- New subsystem → new suite in `src/tests/` per TESTING.md. No new
+  `MU_*_PROBE` env probes; those are legacy manual-debug tools.
+- Bug fix → a `check()` that reproduces it, if feasible headless.
+- Anything touching Jolt must be exercised by `physics_test` (it owns the
+  only JoltC_Init in the test path).
+- Renderer changes can't be unit-tested headless — verify via
+  `MU_RENDERER=null` smoke + a single short windowed run ONLY if the user
+  is present/approving; prefer `timeout` and `SDL_VIDEODRIVER=dummy`.
+
+## Style
+
+- Compact, idiomatic Coral; match surrounding file conventions.
+- No comments unless they explain *why* something non-obvious exists
+  (ABI quirks, workarounds, ordering hazards like the arg-eval rule).
+- No dead code, no commented-out blocks, no TODO comments in committed
+  code — the roadmap/docs are the place for "later".
+
+## What "done" looks like for roadmap items
+
+Roadmap checkboxes in `Mu_docs/ROADMAP.md` get `[x]` only when: code
+merged to `main`, builds clean, tests pass, docs updated, and the feature
+was verified at least headless (windowed verification noted as pending if
+it couldn't run). Partial work gets `[~]` with a one-line reason.

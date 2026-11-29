@@ -238,7 +238,7 @@ Last updated: 2026-11-18
 
 - [ ] Platform: Web/Emscripten main-callback loop, threads on/off split, GLES3 feature floor
 - [ ] Platform: Windows/macOS/Android build, packaging, CI matrix
-- [ ] Testing: deterministic headless CI runs, physics/query probes, replay/frame-step debugging
+- [~] Testing: `src/tests/` module — 9 suites, 189 checks, headless via `MU_TEST=1` (see Mu_docs/TESTING.md). Remaining: CI wiring, replay/frame-step debugging
 
 ### 2D bonus
 
