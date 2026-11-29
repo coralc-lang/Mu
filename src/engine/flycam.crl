@@ -12,6 +12,7 @@ use platform::actions {
     ACTION_BIND_MOUSE
 };
 use render::camera { Camera };
+use scene::scene { Scene, EntityId, Transform, NIL };
 use core::cvar { cvarGetFloat };
 
 /// Look sensitivity in radians per pixel of mouse delta.
@@ -28,6 +29,7 @@ const f32 FLYCAM_PITCH_LIMIT = 1.55f;
 pub const u8 FLYCAM_MODE_FLY = 0;
 pub const u8 FLYCAM_MODE_FPS = 1;
 pub const u8 FLYCAM_MODE_ORBIT = 2;
+pub const u8 FLYCAM_MODE_TPS = 3;
 
 /// Per-camera controller state. yaw/pitch are derived from the camera's
 /// position->target direction on attach, then owned by the controller.
@@ -40,6 +42,8 @@ pub struct FlyCam
     f32 speedMul;
     f32 orbitDist;
     Vec3 orbitTarget;
+    Scene* followScene;
+    EntityId followId;
     u8 mode;
     bool enabled;
 }
@@ -77,6 +81,8 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.speedMul = 1.0f;
     MuFlyCam.orbitDist = 5.0f;
     MuFlyCam.orbitTarget = Vec3::zero();
+    MuFlyCam.followScene = null;
+    MuFlyCam.followId = NIL;
     MuFlyCam.mode = FLYCAM_MODE_FLY;
     MuFlyCam.enabled = true;
     MuFlyCamReady = true;
@@ -91,19 +97,43 @@ pub void flyCamDetach()
     MuFlyCamReady = false;
 }
 
-/// Switches controller mode. Entering orbit mode seeds the target and
+/// Third-person follow: orbit math around a scene entity's world
+/// position each frame. Distance/pan still work; the target tracks the
+/// entity until flyCamFollow(null, NIL) releases it.
+pub void flyCamFollow(Scene* scene, EntityId id, f32 distance)
+{
+    if (scene == null || id == NIL || !scene->alive(id))
+    {
+        MuFlyCam.followScene = null;
+        MuFlyCam.followId = NIL;
+        return;
+    }
+    MuFlyCam.followScene = scene;
+    MuFlyCam.followId = id;
+    MuFlyCam.orbitDist = distance > 0.1f ? distance : 4.0f;
+    flyCamSetMode(FLYCAM_MODE_TPS);
+}
+
+/// Releases entity follow (mode stays TPS orbiting the last target).
+pub void flyCamUnfollow()
+{
+    MuFlyCam.followScene = null;
+    MuFlyCam.followId = NIL;
+}
+
+/// Switches controller mode. Entering orbit/TPS seeds the target and
 /// distance from the camera's current view.
 pub void flyCamSetMode(u8 mode)
 {
-    if (mode == FLYCAM_MODE_ORBIT && MuFlyCam.mode != FLYCAM_MODE_ORBIT &&
-        MuFlyCam.cam != null)
+    if ((mode == FLYCAM_MODE_ORBIT || mode == FLYCAM_MODE_TPS) &&
+        MuFlyCam.mode != mode && MuFlyCam.cam != null)
     {
         MuFlyCam.orbitTarget = MuFlyCam.cam->target;
         Vec3 d = MuFlyCam.cam->position.sub(MuFlyCam.orbitTarget);
         MuFlyCam.orbitDist = d.length();
         if (MuFlyCam.orbitDist < 0.1f) MuFlyCam.orbitDist = 0.1f;
     }
-    if (mode <= FLYCAM_MODE_ORBIT) MuFlyCam.mode = mode;
+    if (mode <= FLYCAM_MODE_TPS) MuFlyCam.mode = mode;
     else MuFlyCam.mode = FLYCAM_MODE_FLY;
 }
 
@@ -205,8 +235,25 @@ pub void flyCamUpdate(InputState* input, f32 dt)
     Vec3 forward = _flyCamForward();
     Vec3 worldUp = Vec3::new(0.0f, 1.0f, 0.0f);
 
-    if (MuFlyCam.mode == FLYCAM_MODE_ORBIT)
+    if (MuFlyCam.mode >= FLYCAM_MODE_ORBIT)
     {
+        // TPS: the orbit target tracks the followed entity's world
+        // position (with a small head offset) each frame.
+        if (MuFlyCam.mode == FLYCAM_MODE_TPS &&
+            MuFlyCam.followScene != null && MuFlyCam.followId != NIL)
+        {
+            Transform wt;
+            if (MuFlyCam.followScene->worldTransform(MuFlyCam.followId, &wt))
+            {
+                MuFlyCam.orbitTarget = wt.position.add(
+                    Vec3::new(0.0f, 1.5f, 0.0f));
+            }
+            else
+            {
+                MuFlyCam.followScene = null;
+                MuFlyCam.followId = NIL;
+            }
+        }
         _flyCamOrbitUpdate(input, cam, forward, worldUp, dt);
         return;
     }
