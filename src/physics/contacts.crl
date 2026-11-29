@@ -10,7 +10,8 @@ use scene::scene { EntityId, NIL };
 use thirdparty::jolt {
     ContactListener, BodyID, PhysicsSystem,
     JoltC_ContactListener_Create, JoltC_ContactListener_Destroy,
-    JoltC_PhysicsSystem_SetContactListener
+    JoltC_PhysicsSystem_SetContactListener,
+    JoltC_BodyInterface_IsSensor
 };
 use physics::world { PhysicsWorld };
 
@@ -135,6 +136,29 @@ pub void contactListenerRemove(PhysicsSystem system)
     if (MuContactListener != null)
         JoltC_ContactListener_Destroy(MuContactListener);
     MuContactListener = null;
+}
+
+/// True when the entity's body is a sensor (trigger). Sensors still
+/// generate contact events; this distinguishes trigger pairs from solid
+/// collisions when draining.
+pub bool contactEntityIsSensor(PhysicsWorld* world, EntityId entity)
+{
+    if (world == null || world->bodies == null) return false;
+    for (u32 i = 0; i < world->count; i++)
+    {
+        if (world->records[i].entity == entity)
+            return JoltC_BodyInterface_IsSensor(world->bodies,
+                world->records[i].body) != 0;
+    }
+    return false;
+}
+
+/// True when either side of a drained event is a sensor.
+pub bool contactEventIsTrigger(PhysicsWorld* world, const ContactEvent* ev)
+{
+    if (ev == null) return false;
+    return contactEntityIsSensor(world, ev->a) ||
+        contactEntityIsSensor(world, ev->b);
 }
 
 /// Drains queued contact events into caller storage; returns the count

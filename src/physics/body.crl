@@ -13,6 +13,7 @@ use thirdparty::jolt {
     JoltC_BodyCreationSettings_Destroy,
     JoltC_BodyCreationSettings_SetFriction,
     JoltC_BodyCreationSettings_SetRestitution,
+    JoltC_BodyCreationSettings_SetIsSensor,
     JoltC_BodyInterface_CreateAndAddBody,
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_SetLinearVelocity,
@@ -20,7 +21,7 @@ use thirdparty::jolt {
     JoltC_Shape_Release
 };
 
-Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bool dynamic, u32 layer)
+Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bool dynamic, u32 layer, bool sensor)
 {
     if (world == null || !world->started)
         return Result<u32, str>::Err { .error = "physics: world not started" };
@@ -59,6 +60,7 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bo
     // Conservative defaults for now; per-material tuning comes later.
     JoltC_BodyCreationSettings_SetFriction(settings, 0.5f);
     JoltC_BodyCreationSettings_SetRestitution(settings, 0.0f);
+    if (sensor) JoltC_BodyCreationSettings_SetIsSensor(settings, 1);
     
     BodyID body = JoltC_BodyInterface_CreateAndAddBody(world->bodies, settings, ACTIVATE);
     
@@ -86,7 +88,7 @@ pub Result<u32, str> addBox(PhysicsWorld* world, EntityId entity, Vec3 halfExten
 pub Result<u32, str> addBoxOnLayer(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, bool dynamic, u32 layer)
 {
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, dynamic, layer);
+    return _addShape(world, entity, shape, dynamic, layer, false);
 }
 
 /// Creates a sphere body on layer 0.
@@ -99,7 +101,23 @@ pub Result<u32, str> addSphere(PhysicsWorld* world, EntityId entity, f32 radius,
 pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 radius, bool dynamic, u32 layer)
 {
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, dynamic, layer);
+    return _addShape(world, entity, shape, dynamic, layer, false);
+}
+
+/// Creates a static box trigger: it reports contacts but never collides.
+/// Contact events still arrive through the listener; check
+/// contactEntityIsSensor to tell trigger pairs apart.
+pub Result<u32, str> addTriggerBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, u32 layer)
+{
+    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
+    return _addShape(world, entity, shape, false, layer, true);
+}
+
+/// Creates a static sphere trigger (see addTriggerBox).
+pub Result<u32, str> addTriggerSphere(PhysicsWorld* world, EntityId entity, f32 radius, u32 layer)
+{
+    Shape shape = JoltC_SphereShape_Create(radius);
+    return _addShape(world, entity, shape, false, layer, true);
 }
 
 i32 _find(PhysicsWorld* world, EntityId entity)

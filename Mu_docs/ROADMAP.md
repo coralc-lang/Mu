@@ -166,7 +166,9 @@ Last updated: 2026-11-18
   selects); orbit/third-person and editor camera remain
 - [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms
 - [~] Physics: contact events via Jolt ContactListener -> entity-pair queue
-  (`physics/contacts.crl`, drained by `contactDrain`); triggers/sensors, joints, ragdolls remain
+  (`physics/contacts.crl`, drained by `contactDrain`); triggers via
+  `addTriggerBox`/`addTriggerSphere` + `contactEventIsTrigger`; joints,
+  ragdolls remain
 
 ### Scene data
 

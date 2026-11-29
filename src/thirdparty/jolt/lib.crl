@@ -224,3 +224,5 @@ pub typedef ContactListener = rawptr;
 pub extern ContactListener JoltC_ContactListener_Create(i32(rawptr, BodyID, BodyID) onValidate, void(rawptr, BodyID, BodyID) onAdded, void(rawptr, BodyID, BodyID) onPersisted, void(rawptr, BodyID, BodyID) onRemoved, rawptr userData);
 pub extern void JoltC_ContactListener_Destroy(ContactListener listener);
 pub extern void JoltC_PhysicsSystem_SetContactListener(PhysicsSystem system, ContactListener listener);
+pub extern void JoltC_BodyCreationSettings_SetIsSensor(BodyCreationSettings settings, CBool value);
+pub extern CBool JoltC_BodyInterface_IsSensor(BodyInterface iface, BodyID bodyID);
