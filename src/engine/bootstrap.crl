@@ -14,6 +14,9 @@
 */
 
 use core::core { Loop, logInfo, logError };
+use core::cvar {
+    cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr, cvarDump, cvarCount
+};
 use math::math { Vec3 };
 use physics::world { physicsWorld, physicsSystem, start, stop };
 use physics::contacts { contactListenerInstall, contactListenerRemove };
@@ -64,6 +67,19 @@ pub void engineInitCore()
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
     cameraInitDefault();
+
+    // Console variables: defaults here, MU_CVAR_<NAME> env overrides win.
+    // MU_CVARS=1 dumps the table once at startup.
+    cvarAddBool("debug.showGrid", true);
+    cvarAddBool("debug.showAxes", true);
+    cvarAddFloat("flycam.speed", 6.0f);
+    cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
+    Option<String> dumpCvars = get("MU_CVARS");
+    if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
+    {
+        println("[mu] cvars: {} registered", cvarCount());
+        cvarDump();
+    }
 }
 
 /// Script host: binding table + dlopen'd library + per-entity slots.

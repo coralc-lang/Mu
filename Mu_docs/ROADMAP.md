@@ -181,7 +181,8 @@ Last updated: 2026-11-18
 
 ### Debug and profiling
 
-- [ ] Debug: CVars, debug console, on-screen stats/log overlay
+- [~] Debug: CVars (`core/cvar.crl`, typed registry + `MU_CVAR_*` env overrides +
+  `MU_CVARS=1` dump); debug console and on-screen stats/log overlay remain
 - [ ] Debug: profiler instrumentation API, CPU/GPU zones, frame marks, plots
 
 ### Scripting (M2, shifted back)

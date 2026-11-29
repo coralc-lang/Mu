@@ -11,6 +11,7 @@ use scene::components {
 };
 use platform::platform { platformWidth, platformHeight, platformInput };
 use engine::flycam { flyCamAttach, flyCamUpdate, flyCamDetach };
+use core::cvar { cvarGetBool };
 use render::resources {
     MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
     INVALID_MESH, INVALID_MATERIAL, INVALID_PROGRAM, INVALID_SHADER,
@@ -236,10 +237,14 @@ pub void demoUpdate(rawptr ctx, f32 dt)
         lightsExtract(DemoScene, DemoCamera->position);
 
         // Debug overlay: ground grid, origin axes, and a line to the
-        // point light so its position is visible.
-        Vec4 gridColor = Vec4::new(0.35f, 0.4f, 0.5f, 1.0f);
-        debugGrid(Vec3::new(0.0f, 0.01f, 0.0f), 12.0f, 1.0f, gridColor);
-        debugAxes(Vec3::new(0.0f, 0.02f, 0.0f), 1.5f);
+        // point light so its position is visible. CVars gate each piece.
+        if (cvarGetBool("debug.showGrid"))
+        {
+            Vec4 gridColor = Vec4::new(0.35f, 0.4f, 0.5f, 1.0f);
+            debugGrid(Vec3::new(0.0f, 0.01f, 0.0f), 12.0f, 1.0f, gridColor);
+        }
+        if (cvarGetBool("debug.showAxes"))
+            debugAxes(Vec3::new(0.0f, 0.02f, 0.0f), 1.5f);
         Vec3 lightPos = Vec3::new(2.5f, 1.6f, 1.5f);
         debugLine(Vec3::new(0.0f, 0.05f, 0.0f), lightPos,
             Vec4::new(1.0f, 0.6f, 0.3f, 1.0f));

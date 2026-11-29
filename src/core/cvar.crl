@@ -1,0 +1,322 @@
+/* Console-style variables: named typed values with defaults, runtime
+   lookup/set by name, and `MU_CVAR_<NAME>` environment overrides applied
+   at registration. The table is fixed-capacity static storage, matching
+   the engine's other registries (cameras, render resources).
+
+   Naming: env keys are `MU_CVAR_` + the cvar name uppercased with every
+   non-alphanumeric byte folded to `_` (so `render.shadows` ->
+   `MU_CVAR_RENDER_SHADOWS`). String cvar values are heap-copied so env
+   strings and literals never dangle. */
+
+use std::strutil { trim, equalsIgnoreCase };
+use std::env { get };
+import std::string { String };
+import std::ios { println };
+import std::mman { alloc };
+
+pub const u32 CVAR_MAX = 128;
+pub const u8 CVAR_BOOL = 0;
+pub const u8 CVAR_INT = 1;
+pub const u8 CVAR_FLOAT = 2;
+pub const u8 CVAR_STR = 3;
+
+/// One registered variable. Only the field matching `kind` is meaningful.
+pub struct Cvar
+{
+    str name;
+    u8 kind;
+    bool b;
+    i32 i;
+    f32 f;
+    str s;
+}
+
+Cvar[CVAR_MAX] MuCvars;
+u32 MuCvarCount = 0;
+
+/// Case-insensitive lookup; -1 when absent.
+pub i32 cvarFind(str name)
+{
+    for (u32 k = 0; k < MuCvarCount; k++)
+    {
+        if (equalsIgnoreCase(MuCvars[k].name, name)) return (i32)k;
+    }
+    return -1;
+}
+
+str _dupStr(str s)
+{
+    u8* buf = (u8*)alloc<u8>(s.len + 1);
+    usize i = 0;
+    while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+    buf[s.len] = 0;
+    return str::fromParts(buf, s.len);
+}
+
+// Builds "MU_CVAR_<NAME>" into a static scratch buffer; registration is
+// init-time only so a shared buffer is safe.
+u8[160] MuCvarEnvScratch;
+
+str _envKeyFor(str name)
+{
+    usize n = 0;
+    str prefix = "MU_CVAR_";
+    usize i = 0;
+    while (i < prefix.len && n < 150) { MuCvarEnvScratch[n] = prefix.ptr[i]; n++; i++; }
+    i = 0;
+    while (i < name.len && n < 155)
+    {
+        u8 c = name.ptr[i];
+        if (c >= 'a' && c <= 'z') c = c - 32;
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) c = '_';
+        MuCvarEnvScratch[n] = c;
+        n++;
+        i++;
+    }
+    MuCvarEnvScratch[n] = 0;
+    return str::fromParts(MuCvarEnvScratch, n);
+}
+
+Option<str> _envOverride(str name)
+{
+    str key = _envKeyFor(name);
+    Option<String> v = get(key);
+    if (!v.isSome()) return Option<str>::None;
+    String s = v.unwrap();
+    return Option<str>::Some { .value = _dupStr(str::fromParts(s.ptr, s.len)) };
+}
+
+bool _parseBool(str v)
+{
+    str t = trim(v);
+    return equalsIgnoreCase(t, "true") || equalsIgnoreCase(t, "on") ||
+        equalsIgnoreCase(t, "yes") || equalsIgnoreCase(t, "1");
+}
+
+i32 _parseI32(str v)
+{
+    str t = trim(v);
+    usize i = 0;
+    bool neg = false;
+    if (i < t.len && (t.ptr[i] == '-' || t.ptr[i] == '+'))
+    {
+        neg = t.ptr[i] == '-';
+        i++;
+    }
+    i64 r = 0;
+    while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+    {
+        r = r * 10 + (i64)(t.ptr[i] - '0');
+        i++;
+    }
+    return (i32)(neg ? -r : r);
+}
+
+f32 _parseF32(str v)
+{
+    str t = trim(v);
+    usize i = 0;
+    bool neg = false;
+    if (i < t.len && (t.ptr[i] == '-' || t.ptr[i] == '+'))
+    {
+        neg = t.ptr[i] == '-';
+        i++;
+    }
+    f64 r = 0.0;
+    while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+    {
+        r = r * 10.0 + (f64)(t.ptr[i] - '0');
+        i++;
+    }
+    if (i < t.len && t.ptr[i] == '.')
+    {
+        i++;
+        f64 place = 0.1;
+        while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+        {
+            r = r + (f64)(t.ptr[i] - '0') * place;
+            place = place * 0.1;
+            i++;
+        }
+    }
+    if (i < t.len && (t.ptr[i] == 'e' || t.ptr[i] == 'E'))
+    {
+        i++;
+        bool eneg = false;
+        if (i < t.len && (t.ptr[i] == '-' || t.ptr[i] == '+'))
+        {
+            eneg = t.ptr[i] == '-';
+            i++;
+        }
+        i32 e = 0;
+        while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+        {
+            e = e * 10 + (i32)(t.ptr[i] - '0');
+            i++;
+        }
+        f64 m = 1.0;
+        for (i32 k = 0; k < e; k++) m = m * (eneg ? 0.1 : 10.0);
+        r = r * m;
+    }
+    return (f32)(neg ? -r : r);
+}
+
+/// Registers a bool cvar; env override wins over `def`. False on duplicate
+/// or a full table.
+pub bool cvarAddBool(str name, bool def)
+{
+    if (MuCvarCount >= CVAR_MAX || cvarFind(name) >= 0) return false;
+    bool v = def;
+    Option<str> env = _envOverride(name);
+    if (env.isSome()) v = _parseBool(env.unwrap());
+    MuCvars[MuCvarCount] = Cvar {
+        .name = _dupStr(name), .kind = CVAR_BOOL, .b = v,
+        .i = 0, .f = 0.0f, .s = ""
+    };
+    MuCvarCount = MuCvarCount + 1;
+    return true;
+}
+
+/// Registers an int cvar; env override wins over `def`.
+pub bool cvarAddInt(str name, i32 def)
+{
+    if (MuCvarCount >= CVAR_MAX || cvarFind(name) >= 0) return false;
+    i32 v = def;
+    Option<str> env = _envOverride(name);
+    if (env.isSome()) v = _parseI32(env.unwrap());
+    MuCvars[MuCvarCount] = Cvar {
+        .name = _dupStr(name), .kind = CVAR_INT, .b = false,
+        .i = v, .f = 0.0f, .s = ""
+    };
+    MuCvarCount = MuCvarCount + 1;
+    return true;
+}
+
+/// Registers a float cvar; env override wins over `def`.
+pub bool cvarAddFloat(str name, f32 def)
+{
+    if (MuCvarCount >= CVAR_MAX || cvarFind(name) >= 0) return false;
+    f32 v = def;
+    Option<str> env = _envOverride(name);
+    if (env.isSome()) v = _parseF32(env.unwrap());
+    MuCvars[MuCvarCount] = Cvar {
+        .name = _dupStr(name), .kind = CVAR_FLOAT, .b = false,
+        .i = 0, .f = v, .s = ""
+    };
+    MuCvarCount = MuCvarCount + 1;
+    return true;
+}
+
+/// Registers a string cvar; env override wins over `def`.
+pub bool cvarAddStr(str name, str def)
+{
+    if (MuCvarCount >= CVAR_MAX || cvarFind(name) >= 0) return false;
+    str v = def;
+    Option<str> env = _envOverride(name);
+    if (env.isSome()) v = env.unwrap();
+    MuCvars[MuCvarCount] = Cvar {
+        .name = _dupStr(name), .kind = CVAR_STR, .b = false,
+        .i = 0, .f = 0.0f, .s = _dupStr(v)
+    };
+    MuCvarCount = MuCvarCount + 1;
+    return true;
+}
+
+/// Sets a cvar from a string, parsed per its kind. False when unknown.
+pub bool cvarSet(str name, str value)
+{
+    i32 k = cvarFind(name);
+    if (k < 0) return false;
+    Cvar* c = &MuCvars[k];
+    if (c->kind == CVAR_BOOL) c->b = _parseBool(value);
+    else if (c->kind == CVAR_INT) c->i = _parseI32(value);
+    else if (c->kind == CVAR_FLOAT) c->f = _parseF32(value);
+    else if (c->kind == CVAR_STR) c->s = _dupStr(trim(value));
+    return true;
+}
+
+/// Typed setters; each returns false on unknown name or kind mismatch.
+pub bool cvarSetBool(str name, bool v)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_BOOL) return false;
+    MuCvars[k].b = v;
+    return true;
+}
+
+pub bool cvarSetInt(str name, i32 v)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_INT) return false;
+    MuCvars[k].i = v;
+    return true;
+}
+
+pub bool cvarSetFloat(str name, f32 v)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_FLOAT) return false;
+    MuCvars[k].f = v;
+    return true;
+}
+
+pub bool cvarSetStr(str name, str v)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_STR) return false;
+    MuCvars[k].s = _dupStr(v);
+    return true;
+}
+
+/// Getters return the kind's zero value when the name is unknown or the
+/// kind mismatches; callers that need presence use cvarFind first.
+pub bool cvarGetBool(str name)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_BOOL) return false;
+    return MuCvars[k].b;
+}
+
+pub i32 cvarGetInt(str name)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_INT) return 0;
+    return MuCvars[k].i;
+}
+
+pub f32 cvarGetFloat(str name)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_FLOAT) return 0.0f;
+    return MuCvars[k].f;
+}
+
+pub str cvarGetStr(str name)
+{
+    i32 k = cvarFind(name);
+    if (k < 0 || MuCvars[k].kind != CVAR_STR) return "";
+    return MuCvars[k].s;
+}
+
+/// Number of registered cvars.
+pub u32 cvarCount()
+{
+    return MuCvarCount;
+}
+
+/// Prints every registered cvar; the seed of a future debug console dump.
+pub void cvarDump()
+{
+    for (u32 k = 0; k < MuCvarCount; k++)
+    {
+        Cvar* c = &MuCvars[k];
+        if (c->kind == CVAR_BOOL)
+            println("{} = {}", c->name, c->b ? "true" : "false");
+        else if (c->kind == CVAR_INT)
+            println("{} = {}", c->name, c->i);
+        else if (c->kind == CVAR_FLOAT)
+            println("{} = {}", c->name, c->f);
+        else
+            println("{} = {}", c->name, c->s);
+    }
+}

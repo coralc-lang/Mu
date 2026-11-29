@@ -9,6 +9,7 @@ use platform::input { InputState, inputKeyDown, KEY_A, KEY_D, KEY_S, KEY_W,
     KEY_SPACE, KEY_LSHIFT };
 use platform::platform { platformInput };
 use render::camera { Camera };
+use core::cvar { cvarGetFloat };
 
 /// Look sensitivity in radians per pixel of mouse delta.
 pub const f32 FLYCAM_LOOK_SENS = 0.0026f;
@@ -30,6 +31,7 @@ pub struct FlyCam
     f32 yaw;
     f32 pitch;
     f32 speed;
+    f32 speedMul;
     bool enabled;
 }
 
@@ -49,6 +51,7 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.pitch = F32::asin(F32::clamp(dir.y, -1.0f, 1.0f));
     MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
     MuFlyCam.speed = FLYCAM_BASE_SPEED;
+    MuFlyCam.speedMul = 1.0f;
     MuFlyCam.enabled = true;
     MuFlyCamReady = true;
     return true;
@@ -101,11 +104,20 @@ pub void flyCamUpdate(InputState* input, f32 dt)
             -FLYCAM_PITCH_LIMIT, FLYCAM_PITCH_LIMIT);
     }
 
-    // Wheel adjusts speed multiplicatively, clamped.
+    // The flycam.speed cvar supplies the base speed each frame; the wheel
+    // multiplier stacks on top so runtime changes aren't stomped.
+    f32 base = cvarGetFloat("flycam.speed");
+    if (base <= 0.0f) base = FLYCAM_BASE_SPEED;
+    MuFlyCam.speed = F32::clamp(base * MuFlyCam.speedMul,
+        FLYCAM_MIN_SPEED, FLYCAM_MAX_SPEED);
+
+    // Wheel adjusts the multiplier, clamped through the speed bounds.
     if (input->wheelY != 0.0f)
     {
-        MuFlyCam.speed = F32::clamp(
-            MuFlyCam.speed * (1.0f + input->wheelY * 0.15f),
+        MuFlyCam.speedMul = F32::clamp(
+            MuFlyCam.speedMul * (1.0f + input->wheelY * 0.15f),
+            FLYCAM_MIN_SPEED / base, FLYCAM_MAX_SPEED / base);
+        MuFlyCam.speed = F32::clamp(base * MuFlyCam.speedMul,
             FLYCAM_MIN_SPEED, FLYCAM_MAX_SPEED);
     }
 
