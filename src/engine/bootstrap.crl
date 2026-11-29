@@ -34,6 +34,7 @@ use render::bgfx {
 };
 use render::bgfx_device { bgfxIsReady };
 use engine::demo { demoStart, demoUpdate, demoShutdown };
+use render::debug_draw { debugDrawInit, debugDrawShutdown };
 use engine::state {
     MuScene, MuRenderer, MuLoop, MuPhysics,
     MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, MuPhysicsBodies,
@@ -173,6 +174,9 @@ pub void engineInitRenderer()
         }
     }
     if (!rendererReady) logInfo("renderer: null");
+
+    // Debug draw needs a live bgfx device for its line program.
+    if (bgfxIsReady()) debugDrawInit();
 }
 
 /// First playable scene: cooked lit shader + primitive cube/ground on the
@@ -222,6 +226,7 @@ pub void engineTeardown()
     scriptShutdown();
     println("[mu] engine: script host released");
     demoShutdown();
+    debugDrawShutdown();
     cameraShutdown();
     vertexLayoutShutdown();
     renderResourcesShutdown();

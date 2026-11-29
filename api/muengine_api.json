@@ -1,0 +1,1652 @@
+{
+  "abi": "muengine",
+  "version": 1,
+  "structs": [
+    {
+      "name": "MuTrapReport",
+      "fields": [
+        {
+          "type": "usize",
+          "name": "kind"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        },
+        {
+          "type": "usize",
+          "name": "file"
+        },
+        {
+          "type": "usize",
+          "name": "line"
+        },
+        {
+          "type": "usize",
+          "name": "fnName"
+        }
+      ]
+    },
+    {
+      "name": "MuTrapDrain",
+      "fields": [
+        {
+          "type": "usize",
+          "name": "ptr"
+        },
+        {
+          "type": "usize",
+          "name": "count"
+        }
+      ]
+    },
+    {
+      "name": "MuStrRet",
+      "fields": [
+        {
+          "type": "usize",
+          "name": "data"
+        },
+        {
+          "type": "usize",
+          "name": "len"
+        }
+      ]
+    },
+    {
+      "name": "MuLogDrain",
+      "fields": [
+        {
+          "type": "usize",
+          "name": "data"
+        },
+        {
+          "type": "usize",
+          "name": "len"
+        }
+      ]
+    },
+    {
+      "name": "MuBitsetRet",
+      "fields": [
+        {
+          "type": "usize",
+          "name": "words"
+        },
+        {
+          "type": "usize",
+          "name": "nbits"
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "name": "__mu_alloc",
+      "module": "mualloc",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "size"
+        }
+      ]
+    },
+    {
+      "name": "__mu_realloc",
+      "module": "mualloc",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "ptr"
+        },
+        {
+          "type": "usize",
+          "name": "size"
+        }
+      ]
+    },
+    {
+      "name": "__mu_free",
+      "module": "mualloc",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "ptr"
+        },
+        {
+          "type": "usize",
+          "name": "size"
+        }
+      ]
+    },
+    {
+      "name": "__mu_memcpy",
+      "module": "mualloc",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "dst"
+        },
+        {
+          "type": "usize",
+          "name": "src"
+        },
+        {
+          "type": "usize",
+          "name": "n"
+        }
+      ]
+    },
+    {
+      "name": "__mu_memset",
+      "module": "mualloc",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "dst"
+        },
+        {
+          "type": "usize",
+          "name": "v"
+        },
+        {
+          "type": "usize",
+          "name": "n"
+        }
+      ]
+    },
+    {
+      "name": "__mu_trap",
+      "module": "mualloc",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "kind"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        },
+        {
+          "type": "usize",
+          "name": "file"
+        },
+        {
+          "type": "usize",
+          "name": "line"
+        },
+        {
+          "type": "usize",
+          "name": "fn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_trap_drain",
+      "module": "mualloc",
+      "returns": "MuTrapDrain",
+      "params": []
+    },
+    {
+      "name": "__mu_str_concat",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_eq",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_ne",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_lt",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_le",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_gt",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_ge",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_contains",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_starts",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_ends",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_indexOf",
+      "module": "mustr",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "rp"
+        },
+        {
+          "type": "usize",
+          "name": "rl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_sub",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        },
+        {
+          "type": "usize",
+          "name": "start"
+        },
+        {
+          "type": "usize",
+          "name": "count"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_lower",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_upper",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_trim",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        }
+      ]
+    },
+    {
+      "name": "__mu_str_reverse",
+      "module": "mustr",
+      "returns": "MuStrRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "lp"
+        },
+        {
+          "type": "usize",
+          "name": "ll"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_i8",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "i8",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_i16",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "i16",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_i32",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "i32",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_i64",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "i64",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_isize",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "isize",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_u8",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "u8",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_u16",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "u16",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_u32",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "u32",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_u64",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "u64",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_usize",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_f32",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "f32",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_f64",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "f64",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_bool",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "u8",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_char",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "i32",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_str",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "data"
+        },
+        {
+          "type": "usize",
+          "name": "len"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_ptr",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_opt",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_res",
+      "module": "mulog",
+      "returns": "void",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        }
+      ]
+    },
+    {
+      "name": "__mu_log_nl",
+      "module": "mulog",
+      "returns": "void",
+      "params": []
+    },
+    {
+      "name": "__mu_log_drain",
+      "module": "mulog",
+      "returns": "MuLogDrain",
+      "params": []
+    },
+    {
+      "name": "__mu_log_clear",
+      "module": "mulog",
+      "returns": "void",
+      "params": []
+    },
+    {
+      "name": "__mu_set_new",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "elemSize"
+        }
+      ]
+    },
+    {
+      "name": "__mu_set_len",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        }
+      ]
+    },
+    {
+      "name": "__mu_set_has",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_set_add",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_set_remove",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_queue_new",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "elemSize"
+        }
+      ]
+    },
+    {
+      "name": "__mu_queue_len",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        }
+      ]
+    },
+    {
+      "name": "__mu_queue_push",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_queue_pop",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_new",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "cap"
+        },
+        {
+          "type": "usize",
+          "name": "elemSize"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_len",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_cap",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_create",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_release",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "handle"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_alive",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "handle"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_get",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "handle"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pool_set",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "handle"
+        },
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_new",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "kSize"
+        },
+        {
+          "type": "usize",
+          "name": "vSize"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_len",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_has",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "ka"
+        },
+        {
+          "type": "usize",
+          "name": "kb"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_set",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "ka"
+        },
+        {
+          "type": "usize",
+          "name": "kb"
+        },
+        {
+          "type": "usize",
+          "name": "va"
+        },
+        {
+          "type": "usize",
+          "name": "vb"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_remove",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "ka"
+        },
+        {
+          "type": "usize",
+          "name": "kb"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_get",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "ka"
+        },
+        {
+          "type": "usize",
+          "name": "kb"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_new",
+      "module": "mucont",
+      "returns": "MuBitsetRet",
+      "params": [
+        {
+          "type": "usize",
+          "name": "nbits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_test",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_set",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_clear",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_toggle",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_any",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_all",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_none",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        }
+      ]
+    },
+    {
+      "name": "__mu_bitset_count",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "bs"
+        }
+      ]
+    },
+    {
+      "name": "__mu_set_at",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_queue_at",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_map_at",
+      "module": "mucont",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "kOut"
+        },
+        {
+          "type": "usize",
+          "name": "vOut"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_create",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_scene_alive",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_count",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_scene_destroy",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_set_parent",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "child"
+        },
+        {
+          "type": "usize",
+          "name": "parent"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_get_transform",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_set_transform",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_add",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "typeIdx"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_has",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "typeIdx"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_remove",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "typeIdx"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "typeIdx"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "typeIdx"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_camera_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_camera_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_mesh_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_mesh_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_light_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_light_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_body_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_body_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_collider_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_collider_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_get",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_set",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "in_"
+        }
+      ]
+    }
+  ]
+}

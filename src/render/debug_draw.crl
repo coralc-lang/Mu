@@ -1,0 +1,259 @@
+/* Debug draw: immediate-mode line primitives (lines, grids, axes)
+   submitted as a transient vertex stream at the end of the frame.
+   Lines accumulate between debugBeginFrame calls; debugDrawFlush()
+   (invoked by the bgfx draw path after scene draws) packs them into a
+   transient vertex buffer and submits with the unlit line program.
+
+   Vertex format: position (3 x f32) + color (4 x u8 normalized) = 16B.
+   Uniforms share the scene program's global names (uProj/uView/uModel):
+   bgfx keys uniforms by name, so debugSetViewProj only has to set them
+   once per frame — the lit loop's per-item uModel is overridden with
+   identity for the line pass. */
+
+use math::math { Vec3, Vec4, Mat4 };
+use render::resources {
+    ProgramHandle, ShaderHandle, INVALID_PROGRAM, INVALID_SHADER,
+    SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT
+};
+use render::shader { shaderRegister, programLink };
+use render::vertex_layout {
+    VertexLayoutHandle, vertexLayoutCreate, vertexLayoutAdd, vertexLayoutEnd,
+    vertexLayoutDestroy, vertexLayoutGet, INVALID_LAYOUT
+};
+use render::bgfx_device { bgfxIsReady };
+use bgfx::types {
+    bgfx_uniform_handle_t, bgfx_transient_vertex_buffer_t,
+    bgfx_vertex_layout_t, BGFX_UNIFORM_TYPE_MAT4,
+    BGFX_ATTRIB_POSITION, BGFX_ATTRIB_COLOR0, BGFX_ATTRIB_TYPE_FLOAT,
+    BGFX_ATTRIB_TYPE_UINT8, BGFX_INVALID_HANDLE, BGFX_TOPOLOGY_LINE_LIST,
+    BGFX_STATE_WRITE_RGB, BGFX_STATE_WRITE_A, BGFX_STATE_DEPTH_TEST_LESS
+};
+use bgfx::resources { bgfx_create_uniform, bgfx_destroy_uniform };
+use bgfx::draw {
+    bgfx_alloc_transient_vertex_buffer, bgfx_set_transient_vertex_buffer,
+    bgfx_set_uniform, bgfx_submit
+};
+import std::fios { FileHandle, fileOpen, fileClose, fileRead };
+import std::fs { IoError };
+import std::result { Result };
+import std::ios { println };
+
+const u32 DEBUG_MAX_VERTS = 8192;    // 4096 lines per frame
+
+struct DebugVert
+{
+    f32 px;
+    f32 py;
+    f32 pz;
+    u8 r;
+    u8 g;
+    u8 b;
+    u8 a;
+}
+
+u8[4096] DebugVertBlob;
+u8[4096] DebugFragBlob;
+DebugVert[DEBUG_MAX_VERTS] DebugVerts;
+u32 DebugVertCount = 0;
+ProgramHandle DebugProgram = INVALID_PROGRAM;
+VertexLayoutHandle DebugLayout = INVALID_LAYOUT;
+bgfx_uniform_handle_t DebugUProj = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t DebugUView = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t DebugUModel = BGFX_INVALID_HANDLE;
+bool DebugReady = false;
+
+u32 _debugLoad(str path, u8* out, u32 capacity)
+{
+    Result<FileHandle, IoError> open = fileOpen(path, "rb");
+    if (open.isErr()) return 0;
+    FileHandle fh = open.unwrap();
+    Result<usize, IoError> read = fileRead(fh, out, (usize)capacity);
+    fileClose(fh);
+    if (read.isErr()) return 0;
+    return (u32)read.unwrap();
+}
+
+u8 _debugChannel(f32 v)
+{
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    return (u8)(v * 255.0f + 0.5f);
+}
+
+/// Registers the line program and vertex layout. Call once after the
+/// bgfx device is up; safe to call when it is not (no-ops).
+pub bool debugDrawInit()
+{
+    if (DebugReady) return true;
+    if (!bgfxIsReady()) return false;
+
+    u32 vertSize = _debugLoad(
+        "assets/shaders/debug/line.vert.sc", DebugVertBlob, 4096);
+    u32 fragSize = _debugLoad(
+        "assets/shaders/debug/line.frag.sc", DebugFragBlob, 4096);
+    if (vertSize == 0 || fragSize == 0)
+    {
+        println("[mu:error] debug draw: cooked shader load failed");
+        return false;
+    }
+    ShaderHandle vsh = shaderRegister(
+        SHADER_STAGE_VERTEX, DebugVertBlob, vertSize);
+    ShaderHandle fsh = shaderRegister(
+        SHADER_STAGE_FRAGMENT, DebugFragBlob, fragSize);
+    if (vsh == INVALID_SHADER || fsh == INVALID_SHADER)
+    {
+        println("[mu:error] debug draw: shader registration failed");
+        return false;
+    }
+    DebugProgram = programLink(vsh, fsh);
+    if (DebugProgram == INVALID_PROGRAM)
+    {
+        println("[mu:error] debug draw: program link failed");
+        return false;
+    }
+
+    DebugLayout = vertexLayoutCreate();
+    if (DebugLayout == INVALID_LAYOUT) return false;
+    if (!vertexLayoutAdd(DebugLayout, BGFX_ATTRIB_POSITION, 3,
+            BGFX_ATTRIB_TYPE_FLOAT, false, false))
+    {
+        vertexLayoutDestroy(DebugLayout);
+        DebugLayout = INVALID_LAYOUT;
+        return false;
+    }
+    if (!vertexLayoutAdd(DebugLayout, BGFX_ATTRIB_COLOR0, 4,
+            BGFX_ATTRIB_TYPE_UINT8, true, false))
+    {
+        vertexLayoutDestroy(DebugLayout);
+        DebugLayout = INVALID_LAYOUT;
+        return false;
+    }
+    if (!vertexLayoutEnd(DebugLayout))
+    {
+        vertexLayoutDestroy(DebugLayout);
+        DebugLayout = INVALID_LAYOUT;
+        return false;
+    }
+
+    // Same global uniform names as the lit program — bgfx keys uniforms
+    // by name, so values set for the scene apply here too.
+    DebugUProj = bgfx_create_uniform(C"uProj", BGFX_UNIFORM_TYPE_MAT4, 1);
+    DebugUView = bgfx_create_uniform(C"uView", BGFX_UNIFORM_TYPE_MAT4, 1);
+    DebugUModel = bgfx_create_uniform(C"uModel", BGFX_UNIFORM_TYPE_MAT4, 1);
+    if (DebugUProj == BGFX_INVALID_HANDLE || DebugUView == BGFX_INVALID_HANDLE
+        || DebugUModel == BGFX_INVALID_HANDLE)
+    {
+        println("[mu:error] debug draw: uniform creation failed");
+        return false;
+    }
+
+    DebugReady = true;
+    println("[mu] debug draw: line program ready");
+    return true;
+}
+
+/// Releases the line program handles. Layout/program belong to the
+/// render resource tables and are destroyed by renderResourcesShutdown.
+pub void debugDrawShutdown()
+{
+    if (DebugReady && bgfxIsReady())
+    {
+        if (DebugUProj != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DebugUProj);
+        if (DebugUView != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DebugUView);
+        if (DebugUModel != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(DebugUModel);
+    }
+    DebugUProj = BGFX_INVALID_HANDLE;
+    DebugUView = BGFX_INVALID_HANDLE;
+    DebugUModel = BGFX_INVALID_HANDLE;
+    DebugVertCount = 0;
+    DebugReady = false;
+}
+
+/// Pushes one line segment; silently drops when the frame is full.
+pub void debugLine(Vec3 a, Vec3 b, Vec4 color)
+{
+    if (DebugVertCount + 2 > DEBUG_MAX_VERTS) return;
+    DebugVert* va = &DebugVerts[DebugVertCount];
+    DebugVert* vb = &DebugVerts[DebugVertCount + 1];
+    va->px = a.x; va->py = a.y; va->pz = a.z;
+    vb->px = b.x; vb->py = b.y; vb->pz = b.z;
+    u8 r = _debugChannel(color.x);
+    u8 g = _debugChannel(color.y);
+    u8 bl = _debugChannel(color.z);
+    u8 al = _debugChannel(color.w);
+    va->r = r; va->g = g; va->b = bl; va->a = al;
+    vb->r = r; vb->g = g; vb->b = bl; vb->a = al;
+    DebugVertCount = DebugVertCount + 2;
+}
+
+/// XZ grid centered on `center`, `size` total extent, `step` between
+/// lines. Useful for ground-plane visualization.
+pub void debugGrid(Vec3 center, f32 size, f32 step, Vec4 color)
+{
+    if (step <= 0.0f) return;
+    f32 half = size * 0.5f;
+    f32 x = -half;
+    while (x <= half)
+    {
+        debugLine(
+            Vec3::new(center.x + x, center.y, center.z - half),
+            Vec3::new(center.x + x, center.y, center.z + half),
+            color);
+        debugLine(
+            Vec3::new(center.x - half, center.y, center.z + x),
+            Vec3::new(center.x + half, center.y, center.z + x),
+            color);
+        x = x + step;
+    }
+}
+
+/// RGB axis triad at `pos` (X red, Y green, Z blue), `scale` long.
+pub void debugAxes(Vec3 pos, f32 scale)
+{
+    debugLine(pos, pos.add(Vec3::new(scale, 0.0f, 0.0f)), Vec4::new(1.0f, 0.0f, 0.0f, 1.0f));
+    debugLine(pos, pos.add(Vec3::new(0.0f, scale, 0.0f)), Vec4::new(0.0f, 1.0f, 0.0f, 1.0f));
+    debugLine(pos, pos.add(Vec3::new(0.0f, 0.0f, scale)), Vec4::new(0.0f, 0.35f, 1.0f, 1.0f));
+}
+
+/// Feeds the shared view/projection uniforms for the line pass. Call
+/// once per frame after the camera matrices are known.
+pub void debugSetViewProj(Mat4 view, Mat4 proj)
+{
+    if (!DebugReady || !bgfxIsReady()) return;
+    bgfx_set_uniform(DebugUView, (rawptr)&view, 1);
+    bgfx_set_uniform(DebugUProj, (rawptr)&proj, 1);
+}
+
+/// Submits accumulated lines and clears the buffer. Called by the bgfx
+/// draw path after scene draws; safe no-op when empty or not ready.
+pub void debugDrawFlush()
+{
+    if (!DebugReady || !bgfxIsReady() || DebugProgram == INVALID_PROGRAM
+        || DebugLayout == INVALID_LAYOUT || DebugVertCount == 0)
+    {
+        DebugVertCount = 0;
+        return;
+    }
+    const bgfx_vertex_layout_t* layout = vertexLayoutGet(DebugLayout);
+    if (layout == null) { DebugVertCount = 0; return; }
+
+    bgfx_transient_vertex_buffer_t tvb;
+    bgfx_alloc_transient_vertex_buffer(&tvb, DebugVertCount, layout);
+    if (tvb.data == null) { DebugVertCount = 0; return; }
+
+    // Pack verts into the transient buffer (16B stride, same layout).
+    u8* dst = (u8*)tvb.data;
+    u8* src = (u8*)&DebugVerts[0];
+    usize bytes = (usize)DebugVertCount * 16;
+    for (usize i = 0; i < bytes; i++) dst[i] = src[i];
+
+    Mat4 identity = Mat4::identity();
+    bgfx_set_uniform(DebugUModel, (rawptr)&identity, 1);
+    bgfx_set_transient_vertex_buffer(0, &tvb, 0, DebugVertCount);
+    bgfx_submit(0, (bgfx_program_handle_t)DebugProgram, 0,
+        BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS);
+    DebugVertCount = 0;
+}

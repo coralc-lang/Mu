@@ -33,6 +33,7 @@ use render::extract { DrawList, DrawItem };
 use render::lights {
     MuLightDir, MuLightColor, MuViewPos, MuPointPos, MuPointColor
 };
+use render::debug_draw { debugDrawFlush };
 use render::resources {
     RenderResources, MeshRecord, MaterialRecord, ProgramRecord,
     defaultRenderResources
@@ -280,6 +281,7 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
                 bgfx_submit(0, program->bgfxHandle, 0, BGFX_DISCARD_ALL);
             }
         }
+        debugDrawFlush();
         bgfx_touch(0);
         bgfx_frame(0);
     }
