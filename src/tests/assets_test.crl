@@ -1,0 +1,57 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use assets::registry {
+    assetRegister, assetAlias, assetAcquire, assetRelease,
+    assetSetData, assetData, assetFind, assetCount, assetGuidFor,
+    ASSET_MAX
+};
+
+pub void runAssets()
+{
+    suiteBegin("assets");
+
+    // register + find by path
+    i32 a = assetRegister("textures/dirt.png", 1);
+    i32 b = assetRegister("models/crate.mesh", 2);
+    check(a >= 0 && b >= 0 && a != b, "register two assets");
+    check(assetFind("textures/dirt.png") == a, "find by path");
+    check(assetFind("models/crate.mesh") == b, "find second");
+    check(assetFind("missing") < 0, "missing -> -1");
+
+    // re-register returns same index (dedup by path)
+    check(assetRegister("textures/dirt.png", 1) == a, "dedup re-register");
+
+    // alias: case-insensitive find, collision rejected
+    check(assetAlias("dirt", "textures/dirt.png"), "alias set");
+    check(assetFind("DIRT") == a, "alias case-insensitive");
+    check(!assetAlias("crate", "no/such/path"), "alias missing path rejected");
+    check(!assetAlias("dirt", "models/crate.mesh"), "alias collision rejected");
+
+    // acquire/release refcounting
+    check(assetAcquire("dirt") == a, "acquire via alias");
+    check(assetAcquire("textures/dirt.png") == a, "acquire via path");
+    check(assetRelease("dirt") == 1, "release -> 1 left");
+    check(assetRelease("textures/dirt.png") == 0, "release -> 0 unloads");
+    check(assetFind("textures/dirt.png") < 0, "unloaded not findable");
+    // re-register after unload gets a slot again
+    check(assetRegister("textures/dirt.png", 1) >= 0, "re-register after unload");
+
+    // data slot round-trip
+    u8 payload = 42;
+    check(assetSetData("models/crate.mesh", (rawptr)&payload), "setData");
+    check(assetData("models/crate.mesh") == (rawptr)&payload, "getData");
+    check(assetData("missing") == null, "data missing null");
+
+    // guid deterministic
+    check(assetGuidFor("textures/dirt.png") == assetGuidFor("textures/dirt.png"),
+        "guid deterministic");
+    check(assetGuidFor("a") != assetGuidFor("b"), "guids differ");
+
+    // release unknown safe
+    check(assetRelease("nope") < 0, "release unknown -1");
+    check(assetAcquire("nope") < 0, "acquire unknown -1");
+
+    // capacity bound is a constant; just ensure count is sane
+    check(assetCount() >= 1 && assetCount() <= ASSET_MAX, "count in range");
+
+    suiteEnd();
+}

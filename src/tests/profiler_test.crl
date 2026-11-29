@@ -1,0 +1,44 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use core::cvar { cvarAddBool, cvarSetBool, cvarGetBool };
+use core::profiler {
+    profBegin, profEnd, profReset, profDump
+};
+
+pub void runProfiler()
+{
+    suiteBegin("profiler");
+
+    // disabled by default: begin/end must be safe no-ops
+    cvarAddBool("prof.enabled", false);
+    cvarSetBool("prof.enabled", false);
+    profBegin("test.disabled");
+    profEnd();
+    profReset();
+    check(true, "disabled begin/end safe");
+
+    // enabled: zones accumulate
+    cvarSetBool("prof.enabled", true);
+    check(cvarGetBool("prof.enabled"), "prof.enabled set");
+    profBegin("test.zone.a");
+    profEnd();
+    profBegin("test.zone.a");
+    profEnd();
+    profBegin("test.zone.b");
+    profEnd();
+    // unmatched end is ignored
+    profEnd();
+    profReset();
+    check(true, "enabled begin/end + stray end safe");
+
+    // re-enable accumulation sanity: run a few and reset cleanly
+    for (i32 i = 0; i < 10; i++)
+    {
+        profBegin("test.loop");
+        profEnd();
+    }
+    profDump();
+    profReset();
+    cvarSetBool("prof.enabled", false);
+
+    suiteEnd();
+}

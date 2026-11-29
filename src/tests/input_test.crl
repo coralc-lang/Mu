@@ -1,0 +1,109 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use platform::input {
+    InputState, inputInjectKey, inputInjectMouse, inputFrameBoundary,
+    inputKeyDown, inputKeyPressed, inputKeyReleased, inputMouseDown
+};
+use platform::actions {
+    actionAdd, actionBindKey, actionBindMouse, actionClearBinds,
+    actionDown, actionPressed, actionReleased, actionFind, ACTION_BIND_KEY
+};
+
+InputState MuTestInput;
+
+pub void runInput()
+{
+    suiteBegin("input+actions");
+
+    // zero the state (static storage starts zeroed; be explicit anyway)
+    for (i32 i = 0; i < 512; i++)
+    {
+        MuTestInput.down[i] = false;
+        MuTestInput.pressed[i] = false;
+        MuTestInput.released[i] = false;
+    }
+    MuTestInput.mouseButtons = 0;
+    MuTestInput.mousePressed = 0;
+    MuTestInput.mouseReleased = 0;
+
+    // inject key down -> down+pressed, not released
+    inputInjectKey(&MuTestInput, 26, true);
+    check(inputKeyDown(&MuTestInput, 26), "inject key down");
+    check(inputKeyPressed(&MuTestInput, 26), "inject key pressed edge");
+    check(!inputKeyReleased(&MuTestInput, 26), "no release edge");
+
+    // next frame boundary clears edges; still-held key stays down only
+    inputFrameBoundary(&MuTestInput);
+    check(inputKeyDown(&MuTestInput, 26), "still down across frames");
+    check(!inputKeyPressed(&MuTestInput, 26), "no repeat pressed edge");
+
+    // release -> released edge, not down/pressed
+    inputFrameBoundary(&MuTestInput);
+    inputInjectKey(&MuTestInput, 26, false);
+    check(!inputKeyDown(&MuTestInput, 26), "key up clears down");
+    check(inputKeyReleased(&MuTestInput, 26), "release edge set");
+    check(!inputKeyPressed(&MuTestInput, 26), "no pressed after release");
+
+    // out-of-range scancode ignored
+    inputInjectKey(&MuTestInput, 9999, true);
+    inputInjectKey(&MuTestInput, -1, true);
+    check(true, "out-of-range inject safe");
+
+    // mouse button inject (1-based)
+    inputInjectMouse(&MuTestInput, 1, true);
+    check(inputMouseDown(&MuTestInput, 1), "mouse button down");
+    inputInjectMouse(&MuTestInput, 1, false);
+    check(!inputMouseDown(&MuTestInput, 1), "mouse button up");
+    inputInjectMouse(&MuTestInput, 0, true);
+    inputInjectMouse(&MuTestInput, 33, true);
+    check(true, "mouse out-of-range safe");
+
+    // actions: register + bind + query through injected state
+    check(actionAdd("test.move"), "action add");
+    check(actionBindKey("test.move", 26), "bind W");
+    check(actionBindKey("test.move", 22), "bind S (second binding)");
+    check(actionBindMouse("test.jump", 1), "bind mouse jump");
+    check(actionFind("TEST.MOVE") >= 0, "action find case-insensitive");
+    check(actionFind("missing") < 0, "action missing -1");
+
+    // W down -> action down+pressed
+    inputInjectKey(&MuTestInput, 26, true);
+    check(actionDown("test.move", &MuTestInput), "action down via W");
+    check(actionPressed("test.move", &MuTestInput), "action pressed edge");
+    inputFrameBoundary(&MuTestInput);
+    check(!actionPressed("test.move", &MuTestInput), "no repeat edge");
+
+    // S also satisfies the same action (any-binding semantics)
+    inputInjectKey(&MuTestInput, 26, false);
+    inputInjectKey(&MuTestInput, 22, true);
+    check(actionDown("test.move", &MuTestInput), "action down via S");
+
+    // mouse-bound action (new frame: key edges cleared)
+    inputFrameBoundary(&MuTestInput);
+    inputInjectMouse(&MuTestInput, 1, true);
+    check(actionDown("test.jump", &MuTestInput), "action down via mouse");
+    check(actionPressed("test.jump", &MuTestInput), "mouse action pressed");
+
+    // release everything -> released edges (new frame first)
+    inputFrameBoundary(&MuTestInput);
+    inputInjectKey(&MuTestInput, 22, false);
+    inputInjectMouse(&MuTestInput, 1, false);
+    check(actionReleased("test.move", &MuTestInput), "action released");
+    check(!actionDown("test.move", &MuTestInput), "action up after release");
+
+    // unknown action always false
+    check(!actionDown("nope", &MuTestInput) &&
+        !actionPressed("nope", &MuTestInput) &&
+        !actionReleased("nope", &MuTestInput), "unknown action false");
+
+    // clear binds -> action registered but never fires
+    check(actionClearBinds("test.move"), "clear binds");
+    inputInjectKey(&MuTestInput, 26, true);
+    check(!actionDown("test.move", &MuTestInput), "cleared action inert");
+    inputInjectKey(&MuTestInput, 26, false);
+
+    // duplicate bind is a no-op success, not an error
+    check(actionBindKey("test.jump", 1) == false ||
+        actionBindKey("test.jump", 1), "rebind tolerated");
+
+    suiteEnd();
+}

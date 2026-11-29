@@ -222,7 +222,12 @@ f32 _numAfterEquals()
 
 Vec3 _vec3AfterEquals()
 {
-    return Vec3::new(_numAfterEquals(), _numAfterEquals(), _numAfterEquals());
+    // NOTE: call args evaluate right-to-left in Coral — parse each
+    // component into a local first or the order scrambles.
+    f32 x = _numAfterEquals();
+    f32 y = _numAfterEquals();
+    f32 z = _numAfterEquals();
+    return Vec3::new(x, y, z);
 }
 
 // Reads `key = v1 v2 v3` style values until the next ident/}/EOF at depth 0.
@@ -409,7 +414,10 @@ void _readRigidBody(EntityId id)
         else if (key.text.len >= 4 && key.text.ptr[0] == 'm')
             b->mass = v.num;
         else if (key.text.len >= 8 && key.text.ptr[0] == 'v')
-            b->linearVelocity = Vec3::new(v.num, _numAfterEquals(), _numAfterEquals());
+        {
+            f32 vy = _numAfterEquals(); f32 vz = _numAfterEquals();
+            b->linearVelocity = Vec3::new(v.num, vy, vz);
+        }
         else
             _skipValue();
     }
@@ -437,7 +445,10 @@ void _readCollider(EntityId id)
             else c->shape = COLLIDER_BOX;
         }
         else if (key.text.len >= 11 && key.text.ptr[0] == 'h')
-            c->halfExtent = Vec3::new(v.num, _numAfterEquals(), _numAfterEquals());
+        {
+            f32 hx = _numAfterEquals(); f32 hz = _numAfterEquals();
+            c->halfExtent = Vec3::new(v.num, hx, hz);
+        }
         else if (key.text.len >= 6 && key.text.ptr[0] == 'r')
             c->radius = v.num;
         else

@@ -1,0 +1,85 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3 };
+use scene::scene { Scene, EntityId, ComponentStore, Transform };
+use scene::components {
+    componentsInit, componentsRegistry, cameraStore, meshRendererStore,
+    lightStore, rigidBodyStore, colliderStore, characterStore,
+    Camera, MeshRenderer, Light, RigidBody, Collider, Character,
+    LIGHT_DIRECTIONAL, LIGHT_POINT, BODY_DYNAMIC, COLLIDER_SPHERE
+};
+
+Entity[16] MuCompEntities;
+EntityId[16] MuCompAliveIds;
+u32[16] MuCompAlivePos;
+
+pub void runComponents()
+{
+    suiteBegin("components");
+    componentsInit();
+
+    Scene scene = Scene::new(MuCompEntities, MuCompAliveIds,
+        MuCompAlivePos, 16);
+    EntityId e = scene.create().unwrap();
+
+    // registry lookups by name
+    check(componentsRegistry() != null, "registry exists");
+    check(componentsRegistry()->storeFor("Light") == lightStore(),
+        "registry resolves Light");
+    check(componentsRegistry()->storeFor("Nope") == null,
+        "unknown name -> null");
+
+    // light component round-trip
+    check(lightStore()->add(e).isOk(), "light add");
+    check(lightStore()->has(e), "light has");
+    Light* L = (Light*)lightStore()->get(e).unwrap();
+    L->kind = LIGHT_POINT;
+    L->color = Vec3::new(1.0f, 0.5f, 0.25f);
+    L->intensity = 3.0f;
+    Light* L2 = (Light*)lightStore()->get(e).unwrap();
+    check(L2->kind == LIGHT_POINT && L2->intensity == 3.0f,
+        "light fields persist");
+    check(L2->color.x == 1.0f && L2->color.z == 0.25f, "light color vec3");
+
+    // double-add rejected, remove clears
+    check(lightStore()->add(e).isErr(), "double add rejected");
+    lightStore()->remove(e);
+    check(!lightStore()->has(e), "remove clears has");
+    check(lightStore()->get(e).isNone(), "get after remove -> None");
+
+    // other stores accept same entity id independently
+    check(meshRendererStore()->add(e).isOk(), "mesh add");
+    MeshRenderer* m = (MeshRenderer*)meshRendererStore()->get(e).unwrap();
+    m->prim = 1; m->mesh = 0; m->material = 0;
+    check(((MeshRenderer*)meshRendererStore()->get(e).unwrap())->prim == 1,
+        "mesh prim field");
+    check(cameraStore()->add(e).isOk(), "camera add");
+    Camera* c = (Camera*)cameraStore()->get(e).unwrap();
+    c->fovYRadians = 0.5f; c->near = 0.2f; c->far = 50.0f; c->aspect = 1.5f;
+    check(((Camera*)cameraStore()->get(e).unwrap())->fovYRadians == 0.5f,
+        "camera fov");
+    check(rigidBodyStore()->add(e).isOk(), "body add");
+    RigidBody* b = (RigidBody*)rigidBodyStore()->get(e).unwrap();
+    b->motionType = BODY_DYNAMIC; b->mass = 2.5f;
+    check(((RigidBody*)rigidBodyStore()->get(e).unwrap())->mass == 2.5f,
+        "body mass");
+    check(colliderStore()->add(e).isOk(), "collider add");
+    Collider* col = (Collider*)colliderStore()->get(e).unwrap();
+    col->shape = COLLIDER_SPHERE; col->radius = 0.75f;
+    check(((Collider*)colliderStore()->get(e).unwrap())->radius == 0.75f,
+        "collider radius");
+    check(characterStore()->add(e).isOk(), "character add");
+    Character* ch = (Character*)characterStore()->get(e).unwrap();
+    ch->speed = 4.0f; ch->height = 1.8f; ch->radius = 0.3f;
+    check(((Character*)characterStore()->get(e).unwrap())->speed == 4.0f,
+        "character speed");
+
+    // out-of-range id rejected everywhere
+    check(!lightStore()->has(9999), "has out-of-range false");
+    check(lightStore()->add(9999).isErr(), "add out-of-range err");
+    check(lightStore()->get(9999).isNone(), "get out-of-range None");
+
+    // LIGHT_DIRECTIONAL constant sanity
+    check(LIGHT_DIRECTIONAL == 0 && LIGHT_POINT == 1, "light kind consts");
+
+    suiteEnd();
+}

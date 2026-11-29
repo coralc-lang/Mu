@@ -173,6 +173,15 @@ pub void inputPump(InputState* input)
     }
 }
 
+/// Marks a frame boundary for synthetic-input tests: clears the one-frame
+/// edge flags (pressed/released/deltas) exactly like inputPump does before
+/// draining real SDL events. Real frames get this via inputPump.
+pub void inputFrameBoundary(InputState* input)
+{
+    if (input == null) return;
+    _beginFrame(input);
+}
+
 /// Injects a synthetic key transition for tests/headless runs. Sets the
 /// same down/pressed/released flags a real SDL event would.
 pub void inputInjectKey(InputState* input, i32 scancode, bool down)

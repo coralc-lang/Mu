@@ -1,0 +1,81 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3, Quat };
+use scene::scene { Scene, Entity, EntityId, Transform, NIL };
+
+Entity[64] MuTestEntities;
+EntityId[64] MuTestAliveIds;
+u32[64] MuTestAlivePos;
+
+pub void runScene()
+{
+    suiteBegin("scene");
+
+    Scene scene = Scene::new(MuTestEntities, MuTestAliveIds,
+        MuTestAlivePos, 64);
+
+    check(scene.count == 0 && scene.aliveCount == 0, "fresh scene empty");
+
+    Option<EntityId> a = scene.create();
+    Option<EntityId> b = scene.create();
+    Option<EntityId> c = scene.create();
+    check(a.isSome() && b.isSome() && c.isSome(), "create three");
+    EntityId ea = a.unwrap();
+    EntityId eb = b.unwrap();
+    EntityId ec = c.unwrap();
+    check(ea == 0 && eb == 1 && ec == 2, "ids sequential");
+    check(scene.aliveCount == 3, "aliveCount 3");
+    check(scene.alive(ea) && !scene.alive(999), "alive bounds");
+
+    // transforms
+    Transform t = Transform::zero();
+    t.position = Vec3::new(1.0f, 2.0f, 3.0f);
+    t.rotation = Quat::identity();
+    t.scale = Vec3::one();
+    check(scene.setLocal(ea, t), "setLocal");
+    Transform out;
+    scene.update(0.016f);
+    check(scene.worldTransform(ea, &out), "worldTransform after update");
+    check(out.position.x == 1.0f && out.position.y == 2.0f, "world pos composed");
+
+    // parenting + compose
+    check(scene.setParent(ec, ea).isOk(), "setParent child->parent");
+    Transform pt = Transform::zero();
+    pt.position = Vec3::new(10.0f, 0.0f, 0.0f);
+    pt.scale = Vec3::one();
+    scene.setLocal(ea, pt);
+    Transform ct = Transform::zero();
+    ct.position = Vec3::new(1.0f, 0.0f, 0.0f);
+    ct.scale = Vec3::one();
+    scene.setLocal(ec, ct);
+    scene.update(0.016f);
+    check(scene.worldTransform(ec, &out), "child worldTransform");
+    check(out.position.x == 11.0f, "child world = parent + local");
+
+    // cycle rejection
+    check(scene.setParent(ea, ec).isErr(), "cycle rejected");
+    check(scene.setParent(ea, ea).isErr(), "self-parent rejected");
+    check(scene.setParent(999, ea).isErr(), "dead child rejected");
+    check(scene.setParent(ea, 999).isErr(), "dead parent rejected");
+
+    // destroy: children detach to roots
+    scene.destroy(ea);
+    check(!scene.alive(ea), "destroyed not alive");
+    check(scene.aliveCount == 2, "aliveCount 2 after destroy");
+    check(scene.entities[ec].parent == NIL, "child detached to root");
+    scene.update(0.016f);
+    check(scene.worldTransform(ec, &out), "orphan still transforms");
+    check(out.position.x == 1.0f, "orphan world = local");
+
+    // double destroy / out-of-range safe
+    scene.destroy(ea);
+    scene.destroy(9999);
+    check(scene.aliveCount == 2, "idempotent destroy");
+
+    // capacity: fill to 64
+    u32 made = 3;
+    while (scene.create().isSome()) made++;
+    check(made == 64, "capacity reached at 64");
+    check(scene.create().isNone(), "create fails when full");
+
+    suiteEnd();
+}

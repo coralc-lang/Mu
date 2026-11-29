@@ -1,0 +1,70 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use core::cvar {
+    cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr,
+    cvarGetBool, cvarGetInt, cvarGetFloat, cvarGetStr,
+    cvarSet, cvarSetBool, cvarSetInt, cvarSetFloat, cvarSetStr,
+    cvarFind, cvarCount, CVAR_BOOL, CVAR_INT, CVAR_FLOAT, CVAR_STR
+};
+
+pub void runCvar()
+{
+    suiteBegin("cvar");
+
+    u32 before = cvarCount();
+    check(cvarAddBool("test.flag", false), "add bool");
+    check(cvarAddInt("test.num", 41), "add int");
+    check(cvarAddFloat("test.pi", 3.5f), "add float");
+    check(cvarAddStr("test.name", "hello"), "add str");
+    check(cvarCount() == before + 4, "count grew by 4");
+
+    // defaults
+    check(!cvarGetBool("test.flag"), "bool default false");
+    check(cvarGetInt("test.num") == 41, "int default");
+    check(cvarGetFloat("test.pi") == 3.5f, "float default");
+    check(cvarGetStr("test.name").len == 5, "str default len");
+
+    // typed setters
+    check(cvarSetBool("test.flag", true) && cvarGetBool("test.flag"),
+        "setBool");
+    check(cvarSetInt("test.num", -7) && cvarGetInt("test.num") == -7,
+        "setInt negative");
+    check(cvarSetFloat("test.pi", 2.25f) &&
+        cvarGetFloat("test.pi") == 2.25f, "setFloat");
+    check(cvarSetStr("test.name", "world") &&
+        cvarGetStr("test.name").len == 5, "setStr");
+
+    // kind mismatch rejected
+    check(!cvarSetBool("test.num", true), "setBool on int rejected");
+    check(!cvarSetInt("test.flag", 3), "setInt on bool rejected");
+    check(cvarGetInt("test.num") == -7, "mismatch left value");
+
+    // string set parses per kind
+    check(cvarSet("test.flag", "true") && cvarGetBool("test.flag"),
+        "cvarSet bool true");
+    check(cvarSet("test.flag", "off") && !cvarGetBool("test.flag"),
+        "cvarSet bool off");
+    check(cvarSet("test.num", "-42") && cvarGetInt("test.num") == -42,
+        "cvarSet int parse");
+    check(cvarSet("test.pi", "1.5") && cvarGetFloat("test.pi") == 1.5f,
+        "cvarSet float parse");
+    check(cvarSet("test.pi", "1e2") && cvarGetFloat("test.pi") == 100.0f,
+        "cvarSet float exponent");
+    check(cvarSet("test.name", "  spaced  ") , "cvarSet str");
+
+    // lookup semantics
+    check(cvarFind("TEST.FLAG") >= 0, "find case-insensitive");
+    check(cvarFind("missing") < 0, "find missing -1");
+    check(!cvarAddBool("test.flag", true), "duplicate rejected");
+
+    // unknown getters return zero values
+    check(!cvarGetBool("nope") && cvarGetInt("nope") == 0 &&
+        cvarGetFloat("nope") == 0.0f && cvarGetStr("nope").len == 0,
+        "unknown getters zero");
+
+    // kind constants sanity via stored entries is internal; constants are
+    // compile-time — just ensure they are distinct
+    check(CVAR_BOOL != CVAR_INT && CVAR_INT != CVAR_FLOAT &&
+        CVAR_FLOAT != CVAR_STR, "kind consts distinct");
+
+    suiteEnd();
+}

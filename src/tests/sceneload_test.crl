@@ -1,0 +1,71 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3 };
+use std::math { F32 };
+use engine::sceneload { sceneLoadText };
+use scene::scene { Scene, Entity, EntityId, Transform, NIL };
+use scene::components {
+    componentsInit, lightStore, meshRendererStore, colliderStore,
+    Light, MeshRenderer, Collider, LIGHT_POINT, COLLIDER_BOX
+};
+
+Entity[32] MuLoadEntities;
+EntityId[32] MuLoadAliveIds;
+u32[32] MuLoadAlivePos;
+
+// Single-line scene text; the parser is whitespace-insensitive.
+str MuTestSceneText = "scene \"Test\" version=1 entity \"Sun\" { transform { position = 2.5 1.6 1.5 } light { kind = point color = 1 0.5 0.25 intensity = 2.0 } } entity \"Crate\" parent=\"Sun\" { transform { position = 0 0.5 0 rotation = 0 0 0 1 scale = 2 2 2 } mesh_renderer { prim = sphere material = 3 } } entity \"Floor\" { transform { position = 0 -0.5 0 scale = 20 1 20 } collider { shape = box half_extent = 10 0.5 10 } } entity \"Orphan\" parent=\"Missing\" { transform { position = 9 9 9 } }";
+
+pub void runSceneLoad()
+{
+    suiteBegin("sceneload");
+    componentsInit();
+
+    Scene scene = Scene::new(MuLoadEntities, MuLoadAliveIds,
+        MuLoadAlivePos, 32);
+    Result<u32, str> res = sceneLoadText(&scene, MuTestSceneText);
+    check(res.isOk(), "parse ok");
+    check(res.unwrap() == 4, "four entities loaded");
+    check(scene.count == 4, "scene count 4");
+
+    // entity order = file order: Sun=0 Crate=1 Floor=2 Orphan=3
+    // Sun: light component with parsed fields
+    check(lightStore()->has(0), "sun has light");
+    Light* sun = (Light*)lightStore()->get(0).unwrap();
+    check(sun->kind == LIGHT_POINT, "light kind point");
+    check(sun->intensity == 2.0f, "light intensity");
+    check(sun->color.y == 0.5f, "light color g");
+
+    // Crate: parented to Sun, mesh_renderer prim=sphere(3), material=3
+    check(scene.entities[1].parent == 0, "crate parented to sun");
+    check(meshRendererStore()->has(1), "crate has mesh_renderer");
+    MeshRenderer* mr = (MeshRenderer*)meshRendererStore()->get(1).unwrap();
+    check(mr->prim == 3 && mr->material == 3, "prim sphere + material");
+
+    // transforms: crate local pos + scale parsed
+    check(scene.entities[1].local.position.y == 0.5f, "crate pos y");
+    check(scene.entities[1].local.scale.x == 2.0f, "crate scale x");
+    check(scene.entities[1].local.rotation.w == 1.0f, "crate quat w");
+
+    // Floor: collider box with half extents
+    check(colliderStore()->has(2), "floor has collider");
+    Collider* col = (Collider*)colliderStore()->get(2).unwrap();
+    check(col->shape == COLLIDER_BOX, "collider box");
+    check(col->halfExtent.x == 10.0f, "half extent x");
+
+    // Orphan: missing parent -> stays root, entity still created
+    check(scene.entities[3].parent == NIL, "missing parent -> root");
+    check(scene.alive(3), "orphan alive");
+
+    // composed world: crate is child of sun -> world pos = sun + local
+    // (tolerance: float compose isn't exact — 1.6f + 0.5f != 2.1f bitwise)
+    scene.update(0.016f);
+    Transform wt;
+    check(scene.worldTransform(1, &wt), "crate worldTransform");
+    f32 dx = F32::abs(wt.position.x - 2.5f);
+    f32 dy = F32::abs(wt.position.y - 2.1f);
+    f32 dz = F32::abs(wt.position.z - 1.5f);
+    check(dx < 0.001f && dy < 0.001f && dz < 0.001f,
+        "crate world = sun + local");
+
+    suiteEnd();
+}

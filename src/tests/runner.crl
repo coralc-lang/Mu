@@ -1,0 +1,35 @@
+/* Test-suite runner: executes every subsystem suite headless and returns
+   the failure count. Driven by MU_TEST=1 in engine/main.crl — the suites
+   live in this module so they share the engine's module graph without a
+   second binary. */
+
+use tests::harness { testFailures };
+use tests::math_test { runMath };
+use tests::scene_test { runScene };
+use tests::components_test { runComponents };
+use tests::cvar_test { runCvar };
+use tests::input_test { runInput };
+use tests::assets_test { runAssets };
+use tests::sceneload_test { runSceneLoad };
+use tests::physics_test { runPhysics };
+use tests::profiler_test { runProfiler };
+import std::ios { println };
+
+/// Runs all suites; returns nonzero when any check failed.
+pub i32 runAllTests()
+{
+    println("[test] muengine test suite");
+    runMath();
+    runScene();
+    runComponents();
+    runCvar();
+    runInput();
+    runAssets();
+    runSceneLoad();
+    runPhysics();
+    runProfiler();
+    i32 fails = testFailures();
+    if (fails == 0) println("[test] ALL PASS");
+    else println("[test] {} FAILURES", fails);
+    return fails == 0 ? 0 : 1;
+}

@@ -1,0 +1,97 @@
+/* Headless physics suite: real Jolt world, dynamic bodies must fall onto
+   the static ground, contact events must drain, and a trigger sphere must
+   report contacts without blocking. Runs fully without a GPU. */
+
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3 };
+use physics::world {
+    PhysicsWorld, physicsWorld, start, stop, step, BodyRecord
+};
+use physics::body { addBox, addTriggerSphere };
+use physics::contacts {
+    contactListenerInstall, contactListenerRemove, contactDrain,
+    contactEventIsTrigger, contactEntityIsSensor,
+    ContactEvent
+};
+use scene::scene { Scene, Entity, EntityId };
+import std::ios { println };
+
+BodyRecord[256] MuPhysRecords;
+Entity[256] MuPhysEntities;
+EntityId[256] MuPhysAliveIds;
+u32[256] MuPhysAlivePos;
+
+pub void runPhysics()
+{
+    suiteBegin("physics");
+
+    Scene scene = Scene::new(MuPhysEntities, MuPhysAliveIds,
+        MuPhysAlivePos, 256);
+    PhysicsWorld world = physicsWorld(MuPhysRecords, 256);
+
+    check(start(&world, &scene, Vec3::new(0.0f, -9.81f, 0.0f)),
+        "physics world starts");
+    check(world.started, "world started flag");
+    check(contactListenerInstall(&world), "contact listener installs");
+
+    // ground (static) + falling box (dynamic) + trigger sphere
+    Option<EntityId> g = scene.create();
+    Option<EntityId> b = scene.create();
+    Option<EntityId> t = scene.create();
+    check(g.isSome() && b.isSome() && t.isSome(), "entities created");
+    EntityId ge = g.unwrap();
+    EntityId be = b.unwrap();
+    EntityId te = t.unwrap();
+
+    scene.entities[ge].local.position = Vec3::new(0.0f, -0.5f, 0.0f);
+    scene.entities[be].local.position = Vec3::new(0.0f, 4.0f, 0.0f);
+    scene.entities[te].local.position = Vec3::new(0.0f, 0.2f, 0.0f);
+
+    check(addBox(&world, ge, Vec3::new(20.0f, 0.5f, 20.0f), false).isOk(),
+        "ground body");
+    check(addBox(&world, be, Vec3::new(0.5f, 0.5f, 0.5f), true).isOk(),
+        "dynamic box body");
+    check(addTriggerSphere(&world, te, 2.0f, 0).isOk(),
+        "trigger sphere body");
+    check(world.count == 3, "three body records");
+
+    // step 2 simulated seconds; box must fall and rest on the ground
+    f32 boxY = 4.0f;
+    for (i32 i = 0; i < 120; i++)
+    {
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    // read back through the scene transform (step copies root transforms)
+    // find the box entity's composed local position
+    boxY = scene.entities[be].local.position.y;
+    check(boxY < 1.5f && boxY > 0.0f, "box fell onto ground");
+    check(boxY < 3.9f, "box actually moved down");
+
+    // contact events: the trigger sphere overlaps the ground region and
+    // the box landed on the ground -> drain should yield events
+    ContactEvent[64] events;
+    u32 n = contactDrain(events, 64);
+    check(n > 0, "contact events drained");
+
+    bool sawTrigger = false;
+    bool sawSolid = false;
+    for (u32 i = 0; i < n; i++)
+    {
+        if (contactEventIsTrigger(&world, &events[i])) sawTrigger = true;
+        else sawSolid = true;
+    }
+    check(sawTrigger, "trigger contact reported");
+    check(sawSolid, "solid contact reported");
+
+    // sensor query helper
+    check(contactEntityIsSensor(&world, te), "trigger entity is sensor");
+    check(!contactEntityIsSensor(&world, ge), "ground not sensor");
+    check(!contactEntityIsSensor(&world, 9999), "unknown entity not sensor");
+
+    contactListenerRemove(world.system);
+    stop(&world);
+    check(!world.started, "world stopped");
+
+    suiteEnd();
+}

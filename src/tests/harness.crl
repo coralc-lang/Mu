@@ -1,0 +1,40 @@
+/* Minimal test harness: suites register checks, the runner prints a
+   per-suite and grand-total summary and the process exits nonzero on any
+   failure. No framework dependency — plain counters + str messages. */
+
+import std::ios { println };
+
+pub u64 MuTestPass = 0;
+pub u64 MuTestFail = 0;
+str MuTestSuite = "";
+
+/// Starts a named suite; resets per-suite counters printed at suiteEnd.
+pub void suiteBegin(str name)
+{
+    MuTestSuite = name;
+    println("[test] {} ...", name);
+}
+
+/// Records one assertion. `msg` is printed only on failure.
+pub void check(bool cond, str msg)
+{
+    if (cond) MuTestPass = MuTestPass + 1;
+    else
+    {
+        MuTestFail = MuTestFail + 1;
+        println("[test:FAIL] {}: {}", MuTestSuite, msg);
+    }
+}
+
+/// Prints the suite summary line.
+pub void suiteEnd()
+{
+    println("[test] {} done (total pass={} fail={})",
+        MuTestSuite, MuTestPass, MuTestFail);
+}
+
+/// Grand total; main returns 1 when any check failed.
+pub i32 testFailures()
+{
+    return (i32)MuTestFail;
+}

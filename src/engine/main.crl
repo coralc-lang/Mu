@@ -17,6 +17,7 @@ use engine::bootstrap {
 };
 use render::probe { runRenderResourceProbe };
 use render::resources { renderResourcesShutdown };
+use tests::runner { runAllTests };
 import std::env { get };
 
 /// Boots the engine and returns a process exit code. GUI runs choose bgfx
@@ -27,9 +28,12 @@ pub i32 main()
     logInfo("engine: initializing subsystems");
     engineInitCore();
 
-    // Test path: MU_RENDER_PROBE=1 runs the render resource probe and exits
-    // immediately; script, physics, and the loop never start. The probe
-    // manages its own subsystem init/teardown.
+    // Test paths exit before script/physics/renderer bring-up:
+    // MU_TEST=1 runs the full unit suite (src/tests/), MU_RENDER_PROBE=1
+    // runs the legacy render resource probe.
+    if (get("MU_TEST").isSome())
+        return runAllTests();
+
     if (get("MU_RENDER_PROBE").isSome())
     {
         bool probeOk = runRenderResourceProbe();

@@ -1,0 +1,51 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3, Vec4, Quat, Mat4, F32 };
+
+pub void runMath()
+{
+    suiteBegin("math");
+
+    Vec3 a = Vec3::new(1.0f, 2.0f, 3.0f);
+    Vec3 b = Vec3::new(4.0f, 5.0f, 6.0f);
+    check(a.add(b).x == 5.0f && a.add(b).y == 7.0f && a.add(b).z == 9.0f,
+        "vec3 add");
+    check(a.sub(b).x == -3.0f, "vec3 sub");
+    check(a.scale(2.0f).y == 4.0f, "vec3 scale");
+    check(a.dot(b) == 32.0f, "vec3 dot");
+    check(a.cross(b).z == -3.0f, "vec3 cross z");
+    check(a.lengthSq() == 14.0f, "vec3 lengthSq");
+    Vec3 n = Vec3::new(0.0f, 3.0f, 0.0f).normalize();
+    check(n.y == 1.0f, "vec3 normalize");
+    check(Vec3::zero().length() == 0.0f, "vec3 zero length");
+
+    Quat q = Quat::fromAxisAngle(Vec3::new(0.0f, 1.0f, 0.0f), 1.5707963f);
+    Vec3 rotated = q.rotate(Vec3::new(1.0f, 0.0f, 0.0f));
+    check(F32::abs(rotated.z - 1.0f) < 0.001f ||
+          F32::abs(rotated.z + 1.0f) < 0.001f, "quat rotate 90deg y");
+    Quat ident = Quat::identity();
+    check(ident.rotate(Vec3::new(1.0f, 2.0f, 3.0f)).x == 1.0f, "identity rotate");
+
+    Mat4 eye = Mat4::lookAt(Vec3::new(0.0f, 0.0f, 5.0f),
+        Vec3::zero(), Vec3::new(0.0f, 1.0f, 0.0f));
+    check(F32::abs(eye.col3.z) == 5.0f, "lookAt translation magnitude");
+    Mat4 proj = Mat4::perspective(1.0471976f, 1.7778f, 0.1f, 100.0f);
+    check(proj.col0.x != 0.0f && proj.col1.y != 0.0f, "perspective nonzero");
+    Mat4 id = Mat4::identity();
+    check(id.col0.x == 1.0f && id.col3.w == 1.0f, "mat4 identity");
+    Mat4 t = eye.transpose();
+    check(t.col1.x == eye.col0.y && t.col0.y == eye.col1.x,
+        "mat4 transpose swaps elements");
+
+    check(F32::clamp(5.0f, 0.0f, 1.0f) == 1.0f, "f32 clamp");
+    check(F32::abs(-2.5f) == 2.5f, "f32 abs");
+    check(F32::sqrt(16.0f) == 4.0f, "f32 sqrt");
+    check(F32::sin(0.0f) == 0.0f && F32::cos(0.0f) == 1.0f, "f32 sin/cos 0");
+    check(F32::abs(F32::sin(1.5707963f) - 1.0f) < 0.001f, "f32 sin pi/2");
+    check(F32::atan2(1.0f, 0.0f) > 1.5f, "f32 atan2");
+
+    Vec4 v4 = Vec4::new(1.0f, 2.0f, 3.0f, 4.0f);
+    check(v4.dot(Vec4::new(1.0f, 0.0f, 0.0f, 0.0f)) == 1.0f, "vec4 dot");
+    check(v4.xyz().z == 3.0f, "vec4 xyz");
+
+    suiteEnd();
+}

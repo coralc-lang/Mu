@@ -28,6 +28,7 @@ build "MuEngine" {
         "render",
         "scene",
         "script",
+        "tests",
         "thirdparty",
         "thirdparty/sdl",
         "thirdparty/bgfx",
@@ -171,6 +172,7 @@ build "MuEngine" {
     }
 }
 
+
 task "run" {
     after = ["build"];
     exec  = "build/muengine";
@@ -184,4 +186,9 @@ task "physics-probe" {
 task "render-probe" {
     after = ["build"];
     exec  = "bash -c 'MU_RENDER_PROBE=1 build/muengine'";
+}
+
+task "test" {
+    after = ["build"];
+    exec  = "bash -c 'MU_TEST=1 build/muengine'";
 }
