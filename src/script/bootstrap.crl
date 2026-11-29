@@ -37,6 +37,7 @@ use script::extension {
     extLoad, extLibraryFor, extPlatformOs, extPlatformArch
 };
 use scene::scene { Scene };
+use core::hash { hashStr };
 import std::env { get };
 import std::string { String };
 import std::ios { println };
@@ -55,11 +56,45 @@ BindingTable MuBindings;
 ScriptHost MuHost;
 ScriptBinding[64] MuBindingSlots;
 ScriptBindings MuScripts;
-// keep-alive roots for the __mu_str_* dynsym surface: dlopen'd Mu scripts
-// bind these by name, so the linker must see live references
-usize[17] MuStrRuntimeKeep;
-usize[44] MuContRuntimeKeep;
-usize[24] MuSceneRuntimeKeep;
+// Keep-alive roots for the dynsym surfaces: dlopen'd Mu scripts bind these
+// by name, so the linker must see live references. Initializer lists keep
+// each table compact; counts must match the element count exactly.
+usize[17] MuStrRuntimeKeep = {
+    (usize)__mu_str_concat, (usize)__mu_str_eq, (usize)__mu_str_ne,
+    (usize)__mu_str_lt, (usize)__mu_str_le, (usize)__mu_str_gt,
+    (usize)__mu_str_ge, (usize)__mu_str_contains, (usize)__mu_str_starts,
+    (usize)__mu_str_ends, (usize)__mu_str_indexOf, (usize)__mu_str_sub,
+    (usize)__mu_str_lower, (usize)__mu_str_upper, (usize)__mu_str_trim,
+    (usize)__mu_str_reverse
+};
+usize[35] MuContRuntimeKeep = {
+    (usize)__mu_set_new, (usize)__mu_set_len, (usize)__mu_set_has,
+    (usize)__mu_set_add, (usize)__mu_set_remove, (usize)__mu_set_at,
+    (usize)__mu_queue_new, (usize)__mu_queue_len, (usize)__mu_queue_push,
+    (usize)__mu_queue_pop, (usize)__mu_queue_at,
+    (usize)__mu_pool_new, (usize)__mu_pool_len, (usize)__mu_pool_cap,
+    (usize)__mu_pool_create, (usize)__mu_pool_release, (usize)__mu_pool_alive,
+    (usize)__mu_pool_get, (usize)__mu_pool_set,
+    (usize)__mu_map_new, (usize)__mu_map_len, (usize)__mu_map_has,
+    (usize)__mu_map_set, (usize)__mu_map_remove, (usize)__mu_map_get,
+    (usize)__mu_map_at,
+    (usize)__mu_bitset_new, (usize)__mu_bitset_test, (usize)__mu_bitset_set,
+    (usize)__mu_bitset_clear, (usize)__mu_bitset_toggle, (usize)__mu_bitset_any,
+    (usize)__mu_bitset_all, (usize)__mu_bitset_none, (usize)__mu_bitset_count
+};
+usize[24] MuSceneRuntimeKeep = {
+    (usize)__mu_scene_create, (usize)__mu_scene_alive, (usize)__mu_scene_count,
+    (usize)__mu_scene_destroy, (usize)__mu_scene_set_parent,
+    (usize)__mu_scene_get_transform, (usize)__mu_scene_set_transform,
+    (usize)__mu_comp_add, (usize)__mu_comp_has, (usize)__mu_comp_remove,
+    (usize)__mu_comp_get, (usize)__mu_comp_set,
+    (usize)__mu_camera_get, (usize)__mu_camera_set,
+    (usize)__mu_mesh_get, (usize)__mu_mesh_set,
+    (usize)__mu_light_get, (usize)__mu_light_set,
+    (usize)__mu_body_get, (usize)__mu_body_set,
+    (usize)__mu_collider_get, (usize)__mu_collider_set,
+    (usize)__mu_character_get, (usize)__mu_character_set
+};
 
 ExtensionManifest MuExtManifest;
 bool MuScriptLoaded = false;
@@ -69,68 +104,20 @@ bool MuScriptLoaded = false;
 pub void scriptBoot(Scene* scene)
 {
     MuBindings = BindingTable::new(MuBindingEntries, 128);
-    // __mu_* runtime bridge: keys are FNV-1a-64 of the canonical symbol
-    // name, computed at compile time (see core/hash.crl).
-    MuBindings.addFunction(13900922427759179383, Native::AllocFn   { .f = __mu_alloc });
-    MuBindings.addFunction(15658739354731702640, Native::ReallocFn { .f = __mu_realloc });
-    MuBindings.addFunction(16945746050097918036, Native::FreeFn    { .f = __mu_free });
-    MuBindings.addFunction(1256632633371454811,  Native::MemCpyFn  { .f = __mu_memcpy });
-    MuBindings.addFunction(9798132637355408465,  Native::MemSetFn  { .f = __mu_memset });
-    MuBindings.addFunction(14383532703630422997, Native::TrapFn    { .f = __mu_trap });
-    MuStrRuntimeKeep[0] = (usize)__mu_str_concat;
-    MuStrRuntimeKeep[1] = (usize)__mu_str_eq;
-    MuStrRuntimeKeep[2] = (usize)__mu_str_ne;
-    MuStrRuntimeKeep[3] = (usize)__mu_str_lt;
-    MuStrRuntimeKeep[4] = (usize)__mu_str_le;
-    MuStrRuntimeKeep[5] = (usize)__mu_str_gt;
-    MuStrRuntimeKeep[6] = (usize)__mu_str_ge;
-    MuStrRuntimeKeep[7] = (usize)__mu_str_contains;
-    MuStrRuntimeKeep[8] = (usize)__mu_str_starts;
-    MuStrRuntimeKeep[9] = (usize)__mu_str_ends;
-    MuStrRuntimeKeep[10] = (usize)__mu_str_indexOf;
-    MuStrRuntimeKeep[11] = (usize)__mu_str_sub;
-    MuStrRuntimeKeep[12] = (usize)__mu_str_lower;
-    MuStrRuntimeKeep[13] = (usize)__mu_str_upper;
-    MuStrRuntimeKeep[14] = (usize)__mu_str_trim;
-    MuStrRuntimeKeep[15] = (usize)__mu_str_reverse;
-    MuContRuntimeKeep[0] = (usize)__mu_set_new; MuContRuntimeKeep[1] = (usize)__mu_set_len;
-    MuContRuntimeKeep[2] = (usize)__mu_set_has; MuContRuntimeKeep[3] = (usize)__mu_set_add;
-    MuContRuntimeKeep[4] = (usize)__mu_set_remove;
-    MuContRuntimeKeep[5] = (usize)__mu_queue_new; MuContRuntimeKeep[6] = (usize)__mu_queue_len;
-    MuContRuntimeKeep[7] = (usize)__mu_queue_push; MuContRuntimeKeep[8] = (usize)__mu_queue_pop;
-    MuContRuntimeKeep[9] = (usize)__mu_pool_new; MuContRuntimeKeep[10] = (usize)__mu_pool_len;
-    MuContRuntimeKeep[11] = (usize)__mu_pool_cap; MuContRuntimeKeep[12] = (usize)__mu_pool_create;
-    MuContRuntimeKeep[13] = (usize)__mu_pool_release; MuContRuntimeKeep[14] = (usize)__mu_pool_alive;
-    MuContRuntimeKeep[15] = (usize)__mu_pool_get; MuContRuntimeKeep[16] = (usize)__mu_pool_set;
-    MuContRuntimeKeep[17] = (usize)__mu_map_new; MuContRuntimeKeep[18] = (usize)__mu_map_len;
-    MuContRuntimeKeep[19] = (usize)__mu_map_has; MuContRuntimeKeep[20] = (usize)__mu_map_set;
-    MuContRuntimeKeep[21] = (usize)__mu_map_remove; MuContRuntimeKeep[22] = (usize)__mu_map_get;
-    MuContRuntimeKeep[23] = (usize)__mu_bitset_new; MuContRuntimeKeep[24] = (usize)__mu_bitset_test;
-    MuContRuntimeKeep[25] = (usize)__mu_bitset_set; MuContRuntimeKeep[26] = (usize)__mu_bitset_clear;
-    MuContRuntimeKeep[27] = (usize)__mu_bitset_toggle; MuContRuntimeKeep[28] = (usize)__mu_bitset_any;
-    MuContRuntimeKeep[29] = (usize)__mu_bitset_all; MuContRuntimeKeep[30] = (usize)__mu_bitset_none;
-    MuContRuntimeKeep[31] = (usize)__mu_bitset_count;
-    MuContRuntimeKeep[32] = (usize)__mu_set_at; MuContRuntimeKeep[33] = (usize)__mu_queue_at;
-    MuContRuntimeKeep[34] = (usize)__mu_map_at;
+    // Binding keys are FNV-1a-64 of the canonical symbol name — hashStr
+    // computes the same value the Mu compiler emits, at runtime.
+    MuBindings.addFunction(hashStr("__mu_alloc"),   Native::AllocFn   { .f = __mu_alloc });
+    MuBindings.addFunction(hashStr("__mu_realloc"), Native::ReallocFn { .f = __mu_realloc });
+    MuBindings.addFunction(hashStr("__mu_free"),    Native::FreeFn    { .f = __mu_free });
+    MuBindings.addFunction(hashStr("__mu_memcpy"),  Native::MemCpyFn  { .f = __mu_memcpy });
+    MuBindings.addFunction(hashStr("__mu_memset"),  Native::MemSetFn  { .f = __mu_memset });
+    MuBindings.addFunction(hashStr("__mu_trap"),    Native::TrapFn    { .f = __mu_trap });
     sceneApiBind(scene);
-    MuSceneRuntimeKeep[0] = (usize)__mu_scene_create; MuSceneRuntimeKeep[1] = (usize)__mu_scene_alive;
-    MuSceneRuntimeKeep[2] = (usize)__mu_scene_count; MuSceneRuntimeKeep[3] = (usize)__mu_scene_destroy;
-    MuSceneRuntimeKeep[4] = (usize)__mu_scene_set_parent;
-    MuSceneRuntimeKeep[5] = (usize)__mu_scene_get_transform; MuSceneRuntimeKeep[6] = (usize)__mu_scene_set_transform;
-    MuSceneRuntimeKeep[7] = (usize)__mu_comp_add; MuSceneRuntimeKeep[8] = (usize)__mu_comp_has;
-    MuSceneRuntimeKeep[9] = (usize)__mu_comp_remove; MuSceneRuntimeKeep[10] = (usize)__mu_comp_get;
-    MuSceneRuntimeKeep[11] = (usize)__mu_comp_set;
-    MuSceneRuntimeKeep[12] = (usize)__mu_camera_get; MuSceneRuntimeKeep[13] = (usize)__mu_camera_set;
-    MuSceneRuntimeKeep[14] = (usize)__mu_mesh_get; MuSceneRuntimeKeep[15] = (usize)__mu_mesh_set;
-    MuSceneRuntimeKeep[16] = (usize)__mu_light_get; MuSceneRuntimeKeep[17] = (usize)__mu_light_set;
-    MuSceneRuntimeKeep[18] = (usize)__mu_body_get; MuSceneRuntimeKeep[19] = (usize)__mu_body_set;
-    MuSceneRuntimeKeep[20] = (usize)__mu_collider_get; MuSceneRuntimeKeep[21] = (usize)__mu_collider_set;
-    MuSceneRuntimeKeep[22] = (usize)__mu_character_get; MuSceneRuntimeKeep[23] = (usize)__mu_character_set;
-    MuBindings.addFunction(16896969270991092335, Native::IdFn      { .f = _sceneCreate });
-    MuBindings.addFunction(13507411202736970712, Native::IdPredFn  { .f = _sceneAlive });
-    MuBindings.addFunction(18142611255849463518, Native::CountFn   { .f = _sceneCount });
-    MuBindings.addFunction(9865181724174368231,  Native::IdVoidFn  { .f = _sceneDestroy });
-    MuBindings.addFunction(13153379133375833541, Native::IdPairFn  { .f = _sceneSetParent });
+    MuBindings.addFunction(hashStr("scene.create"),     Native::IdFn     { .f = _sceneCreate });
+    MuBindings.addFunction(hashStr("scene.alive"),      Native::IdPredFn { .f = _sceneAlive });
+    MuBindings.addFunction(hashStr("scene.count"),      Native::CountFn  { .f = _sceneCount });
+    MuBindings.addFunction(hashStr("scene.destroy"),    Native::IdVoidFn { .f = _sceneDestroy });
+    MuBindings.addFunction(hashStr("scene.setParent"),  Native::IdPairFn { .f = _sceneSetParent });
     MuHost = ScriptHost::new(&MuBindings);
     MuScripts = ScriptBindings::new(scene, MuBindingSlots, 64);
 }

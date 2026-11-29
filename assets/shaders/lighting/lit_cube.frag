@@ -8,14 +8,8 @@ layout(std140, binding = 0) uniform U {
     vec4 uLightDir;
     vec4 uLightColor;
     vec4 uViewPos;
-    vec4 uPointPos0;
-    vec4 uPointColor0;
-    vec4 uPointPos1;
-    vec4 uPointColor1;
-    vec4 uPointPos2;
-    vec4 uPointColor2;
-    vec4 uPointPos3;
-    vec4 uPointColor3;
+    vec4 uPointPos[4];
+    vec4 uPointColor[4];
 } u;
 
 void main() {
@@ -26,13 +20,14 @@ void main() {
     float spec = pow(max(dot(reflect(-L, N), V), 0.0), 48.0);
     vec3 light = u.uLightColor.rgb * (0.18 + 0.82 * diff);
     light += vec3(1.0) * spec * 0.35 * u.uLightColor.rgb;
-    {
-        vec3 lp = u.uPointPos0.xyz - v_world;
+    for (int i = 0; i < 4; i++) {
+        if (u.uPointPos[i].w <= 0.0) continue;
+        vec3 lp = u.uPointPos[i].xyz - v_world;
         float d = length(lp);
         vec3 ld = lp / max(d, 1e-4);
         float nd = max(dot(N, ld), 0.0);
         float att = 1.0 / (1.0 + 0.08 * d * d);
-        light += u.uPointColor0.rgb * u.uPointPos0.w * att * nd;
+        light += u.uPointColor[i].rgb * u.uPointPos[i].w * att * nd;
     }
     float checker = mod(floor(v_texcoord0.x * 8.0) + floor(v_texcoord0.y * 8.0), 2.0);
     vec3 albedo = u.uBaseColor.rgb * (0.85 + 0.15 * checker);

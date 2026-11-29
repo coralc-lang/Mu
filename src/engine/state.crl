@@ -1,0 +1,22 @@
+/* Engine singleton state: caller-owned backing storage for every
+   subsystem. Capacities are the engine's soft caps for one run;
+   subsystems never allocate beyond them. main.crl orchestrates; all
+   state lives here so bootstrap modules can reach it without circular
+   imports. */
+
+use scene::scene { Scene, Entity, EntityId };
+use render::render { Renderer };
+use core::core { Loop };
+use physics::world { BodyRecord, PhysicsWorld };
+
+pub const u32 ENGINE_SCENE_CAPACITY = 4096;
+pub const u32 ENGINE_PHYSICS_CAPACITY = 4096;
+
+pub Entity[ENGINE_SCENE_CAPACITY] MuSceneStorage;
+pub EntityId[ENGINE_SCENE_CAPACITY] MuSceneAliveIds;
+pub u32[ENGINE_SCENE_CAPACITY] MuSceneAlivePos;
+pub Scene MuScene;
+pub Renderer MuRenderer;
+pub Loop MuLoop;
+pub BodyRecord[ENGINE_PHYSICS_CAPACITY] MuPhysicsBodies;
+pub PhysicsWorld MuPhysics;

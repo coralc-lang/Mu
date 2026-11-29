@@ -741,6 +741,24 @@ pub bool runRenderResourceProbe()
         println("[mu:error] render probe: primitiveCube record mismatch");
         return false;
     }
+    // Remaining primitives: plane (4v/6i), sphere (84v/432i),
+    // capsule (228v/1152i). NOOP backend still runs full buffer upload.
+    MeshHandle plane = primitivePlane();
+    MeshHandle sphere = primitiveSphere();
+    MeshHandle capsule = primitiveCapsule();
+    MeshRecord* planeRec = plane == INVALID_MESH ? null : defaultRenderResources()->getMesh(plane);
+    MeshRecord* sphereRec = sphere == INVALID_MESH ? null : defaultRenderResources()->getMesh(sphere);
+    MeshRecord* capsuleRec = capsule == INVALID_MESH ? null : defaultRenderResources()->getMesh(capsule);
+    if (planeRec == null || planeRec->vertexCount != 4 || planeRec->indexCount != 6 ||
+        sphereRec == null || sphereRec->vertexCount != 84 || sphereRec->indexCount != 432 ||
+        capsuleRec == null || capsuleRec->vertexCount != 228 || capsuleRec->indexCount != 1152)
+    {
+        println("[mu:error] render probe: primitive record mismatch");
+        return false;
+    }
+    defaultRenderResources()->destroyMesh(plane);
+    defaultRenderResources()->destroyMesh(sphere);
+    defaultRenderResources()->destroyMesh(capsule);
     cameraInitDefault();
     Camera* smokeCam = cameraCreate(1, 1.0f, 0.1f, 100.0f, 1280, 720);
     if (smokeCam == null || !cameraApply(smokeCam))

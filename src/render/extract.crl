@@ -66,10 +66,10 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
     if (scene == null || meshes == null) return 0;
     if (meshes->data == null || meshes->present == null) return 0;
 
-    u32 entities = scene->entityCount();
-    for (u32 id = 0; id < entities; id++)
+    // Dense alive list: every id here is live by construction.
+    for (u32 i = 0; i < scene->aliveCount; i++)
     {
-        if (!scene->alive(id)) continue;
+        u32 id = scene->aliveIds[i];
         Option<rawptr> found = meshes->get(id);
         if (found.isNone()) continue;
 

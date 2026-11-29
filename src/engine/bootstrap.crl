@@ -1,0 +1,231 @@
+/* Engine bootstrap: owns subsystem bring-up and teardown so main() only
+   orchestrates. Each stage is one call; ordering constraints are encoded
+   in the stage boundaries (scene before components, resources before
+   device, physics/scripts before renderer shutdown).
+
+   Stages:
+     engineInitCore      — scene, components, render tables, layouts, camera
+     engineInitScript    — binding table, .muext/MU_SCRIPT resolution, load
+     engineInitPhysics   — Jolt world + gravity
+     engineInitRenderer  — platform + bgfx/SDL/null selection (env-driven)
+     engineInitDemo      — first playable scene when a device is up
+     engineRunLoop       — wire Loop hooks and run until quit
+     engineTeardown      — reverse-order shutdown
+*/
+
+use core::core { Loop, logInfo, logError };
+use math::math { Vec3 };
+use physics::world { physicsWorld, physicsSystem, start, stop };
+use platform::platform {
+    platformInit, platformShutdown, platformSdlWindow,
+    platformNativeWindow, platformNativeDisplay, platformNativeType,
+    platformBackendName, platformWidth, platformHeight
+};
+use render::render { nullRenderer };
+use render::resources { renderResourcesInit, renderResourcesShutdown };
+use render::vertex_layout {
+    vertexLayoutInit, vertexLayoutShutdown, DEFAULT_LAYOUT_CAPACITY
+};
+use render::camera { cameraInitDefault, cameraShutdown };
+use render::sdl { sdlStart, sdlRenderer };
+use render::bgfx {
+    bgfxStart, bgfxRenderer, bgfxRendererType, bgfxRendererName,
+    bgfxRendererTypeFromName
+};
+use render::bgfx_device { bgfxIsReady };
+use engine::demo { demoStart, demoUpdate, demoShutdown };
+use engine::state {
+    MuScene, MuRenderer, MuLoop, MuPhysics,
+    MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, MuPhysicsBodies,
+    ENGINE_SCENE_CAPACITY, ENGINE_PHYSICS_CAPACITY
+};
+use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
+use scene::scene { Scene };
+use scene::components { componentsInit };
+use script::bootstrap {
+    scriptBoot, scriptLoadConfigured, scriptContext, scriptUpdate, scriptShutdown
+};
+import std::env { get };
+import std::string { String };
+import std::ios { println };
+
+/// Scene + component stores + render handle tables + vertex layouts +
+/// default camera. No graphics device is touched here.
+pub void engineInitCore()
+{
+    // Build order is dependency order: scene first (components need
+    // stores), then render handle tables, then vertex layouts.
+    MuScene = Scene::new(
+        MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, ENGINE_SCENE_CAPACITY);
+    println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
+    componentsInit();
+    renderResourcesInit();
+    vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
+    cameraInitDefault();
+}
+
+/// Script host: binding table + dlopen'd library + per-entity slots.
+/// scriptLoadConfigured resolves MU_EXTENSION / mu.muext / MU_SCRIPT.
+/// Nothing runs until the loop calls scriptUpdate each tick.
+pub void engineInitScript()
+{
+    scriptBoot(&MuScene);
+    scriptLoadConfigured();
+}
+
+/// Physics: Jolt world with engine gravity; bodies are backed by
+/// MuPhysicsBodies and synced from the scene every sim tick.
+pub void engineInitPhysics()
+{
+    MuPhysics = physicsWorld(MuPhysicsBodies, ENGINE_PHYSICS_CAPACITY);
+    if (!start(&MuPhysics, &MuScene, Vec3::new(0.0f, -9.81f, 0.0f)))
+    {
+        logError("physics: Jolt start failed");
+        return;
+    }
+    logInfo("physics: Jolt world started");
+    println("[mu] physics: body capacity={} active={}",
+        MuPhysics.capacity, MuPhysics.count);
+}
+
+/// Renderer selection inputs, from env: MU_SDL_RENDERER forces the SDL
+/// presenter; MU_BGFX_RENDERER picks the bgfx backend; MU_BGFX_FALLBACK=0
+/// forbids falling back to another backend.
+i32 _rendererRequestFromEnv()
+{
+    // MU_BGFX_RENDERER: auto, vulkan, opengl, gles, d3d11, d3d12, metal,
+    // webgpu, or noop. Add new window backends in platform/window.crl;
+    // bgfx uses native type 0 there except Wayland, which needs type 1.
+    Option<String> rendererEnv = get("MU_BGFX_RENDERER");
+    if (rendererEnv.isNone()) return BGFX_RENDERER_TYPE_COUNT;
+    String rendererName = rendererEnv.unwrap();
+    i32 requested = bgfxRendererTypeFromName(rendererName.asView());
+    if (requested < 0)
+    {
+        logError("renderer: unknown MU_BGFX_RENDERER; using auto");
+        return BGFX_RENDERER_TYPE_COUNT;
+    }
+    return requested;
+}
+
+i32 _rendererFallbackFromEnv()
+{
+    Option<String> fallbackEnv = get("MU_BGFX_FALLBACK");
+    if (fallbackEnv.isNone()) return 1;
+    String fallbackName = fallbackEnv.unwrap();
+    if (fallbackName.equalsView("0") || fallbackName.equalsView("false")
+        || fallbackName.equalsView("off"))
+        return 0;
+    return 1;
+}
+
+/// Platform + renderer bring-up. Starts with the null renderer so draw
+/// calls stay safe even fully headless, then upgrades to bgfx (preferred)
+/// or the SDL presenter fallback.
+pub void engineInitRenderer()
+{
+    MuRenderer = nullRenderer();
+
+    if (!platformInit())
+    {
+        logInfo("platform: no window; running headless");
+        logInfo("renderer: null");
+        return;
+    }
+
+    bool forceSdl = get("MU_SDL_RENDERER").isSome();
+    i32 requestedRenderer = _rendererRequestFromEnv();
+    i32 bgfxFallback = _rendererFallbackFromEnv();
+    bool rendererReady = false;
+
+    // bgfx is the real renderer. The SDL path stays around as a cheap
+    // bring-up fallback for machines where bgfx cannot create a device.
+    if (!forceSdl)
+    {
+        if (bgfxStart(
+            platformWidth(), platformHeight(),
+            platformNativeWindow(), platformNativeDisplay(),
+            platformNativeType(), requestedRenderer, bgfxFallback))
+        {
+            MuRenderer = bgfxRenderer();
+            i32 rendererType = bgfxRendererType();
+            println("[mu] renderer: bgfx ({}) type {} platform={} requested={} fallback={}",
+                bgfxRendererName(rendererType), rendererType,
+                platformBackendName(), requestedRenderer, bgfxFallback);
+            rendererReady = true;
+        }
+        else
+        {
+            logError("renderer: bgfx init failed; trying SDL fallback");
+        }
+    }
+    if (!rendererReady)
+    {
+        if (sdlStart(platformSdlWindow()))
+        {
+            MuRenderer = sdlRenderer();
+            println("[mu] renderer: SDL3 window presentation");
+            rendererReady = true;
+        }
+        else
+        {
+            logError("renderer: SDL renderer init failed");
+        }
+    }
+    if (!rendererReady) logInfo("renderer: null");
+}
+
+/// First playable scene: cooked lit shader + primitive cube/ground on the
+/// default camera. Only meaningful when a bgfx device is up; the null/SDL
+/// fallback still runs the bare loop.
+pub bool engineInitDemo()
+{
+    if (!bgfxIsReady()) return false;
+    bool demoStarted = demoStart(&MuScene, platformWidth(), platformHeight());
+    if (demoStarted) logInfo("demo: lit cube scene started");
+    else logError("demo: scene start failed");
+    return demoStarted;
+}
+
+/// Wires the loop: the renderer's draw hook fires per frame (extract
+/// rebuilds the draw list inside it), physicsSystem steps the Jolt world,
+/// and scriptSystem ticks the script host. The demo prepares camera +
+/// global uniforms before each extract/draw when it started.
+pub void engineRunLoop(bool demoStarted)
+{
+    MuLoop = Loop::new(
+        &MuScene, &MuRenderer, (rawptr)&MuPhysics, physicsSystem);
+    MuLoop.scriptCtx = scriptContext();
+    MuLoop.scriptUpdate = scriptUpdate;
+    if (demoStarted)
+    {
+        MuLoop.presentCtx = null;
+        MuLoop.presentUpdate = demoUpdate;
+    }
+
+    println("[mu] loop: dt={} hz={}", MuLoop.dt, 60);
+    logInfo("engine running");
+    MuLoop.runUntilQuit();
+
+    println("[mu] engine: run summary frames={} ticks={} entities={} bodies={}",
+        MuLoop.frameCount, MuLoop.simTicks, MuScene.count, MuPhysics.count);
+}
+
+/// Reverse-order shutdown: physics and scripts first, then render
+/// resources and vertex layouts while bgfx is still alive (their destroys
+/// route into bgfx destroy calls), then the device itself via the
+/// renderer's shutdown hook, then the platform layer.
+pub void engineTeardown()
+{
+    logInfo("engine: shutting down");
+    stop(&MuPhysics);
+    scriptShutdown();
+    println("[mu] engine: script host released");
+    demoShutdown();
+    cameraShutdown();
+    vertexLayoutShutdown();
+    renderResourcesShutdown();
+    MuRenderer.shutdown(MuRenderer.ctx);
+    platformShutdown();
+    logInfo("engine stopped");
+}

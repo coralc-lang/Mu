@@ -1,56 +1,23 @@
-/* Mu Engine entry point: build the subsystems once, hand them to Loop, and
- * run until something asks to quit. Gameplay and demos belong outside this
- * file; main only owns process lifetime and backend selection.
+/* Mu Engine entry point: run the bootstrap stages in dependency order and
+ * return a process exit code. Gameplay and demos belong outside this file;
+ * main only owns process lifetime — all subsystem bring-up, renderer
+ * selection, loop wiring, and teardown live in engine/bootstrap.crl, with
+ * shared state in engine/state.crl.
  *
- * Flow: static storages below back each subsystem (scene, render tables,
- * bindings, physics). main() builds subsystems bottom-up, then either exits
- * early for MU_RENDER_PROBE=1, or wires script + physics onto the Loop,
- * picks a renderer (bgfx > SDL fallback > null), and runs until quit.
- * Teardown mirrors init in reverse so destroys always happen in valid order.
+ * Flow: engineInitCore builds scene/render/layouts bottom-up, then either
+ * exits early for MU_RENDER_PROBE=1, or runs script + physics + renderer +
+ * demo bring-up, wires the Loop, runs until quit, and tears down in
+ * reverse.
  */
 
-use core::core { Loop, logInfo, logError };
-use math::math { Vec3 };
-use physics::world { BodyRecord, PhysicsWorld, physicsWorld, physicsSystem, start, stop };
-use platform::platform {
-    platformInit, platformShutdown, platformSdlWindow,
-    platformNativeWindow, platformNativeDisplay, platformNativeType,
-    platformBackendName, platformWidth, platformHeight
+use core::core { logInfo };
+use engine::bootstrap {
+    engineInitCore, engineInitScript, engineInitPhysics,
+    engineInitRenderer, engineInitDemo, engineRunLoop, engineTeardown
 };
-use render::render { Renderer, nullRenderer };
-use render::resources { renderResourcesInit, renderResourcesShutdown };
-use render::vertex_layout {
-    vertexLayoutInit, vertexLayoutShutdown, DEFAULT_LAYOUT_CAPACITY
-};
-use render::camera { cameraInitDefault, cameraShutdown, };
 use render::probe { runRenderResourceProbe };
-use render::sdl { sdlStart, sdlRenderer };
-use render::bgfx {
-    bgfxStart, bgfxRenderer, bgfxRendererType, bgfxRendererName,
-    bgfxRendererTypeFromName
-};
-use render::bgfx_device { bgfxIsReady };
-use engine::demo { demoStart, demoUpdate, demoShutdown };
-use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
-use scene::scene { Scene, Entity };
-use scene::components { componentsInit };
-use script::bootstrap {
-    scriptBoot, scriptLoadConfigured, scriptContext, scriptUpdate, scriptShutdown
-};
+use render::resources { renderResourcesShutdown };
 import std::env { get };
-import std::string { String };
-import std::ios { println };
-
-// Engine singletons: caller-owned backing storage for every subsystem.
-// Capacities are the engine's soft caps for one run; subsystems never
-// allocate beyond them.
-
-Entity[4096] MuSceneStorage;
-Scene MuScene;
-Renderer MuRenderer;
-Loop MuLoop;
-BodyRecord[4096] MuPhysicsBodies;
-PhysicsWorld MuPhysics;
 
 /// Boots the engine and returns a process exit code. GUI runs choose bgfx
 /// first and fall back to the SDL presenter.
@@ -58,16 +25,7 @@ pub i32 main()
 {
     logInfo("engine starting");
     logInfo("engine: initializing subsystems");
-
-    // Build order is dependency order: scene first (components need stores),
-    // then render handle tables, then vertex layouts. Nothing here talks to
-    // a graphics device yet.
-    MuScene = Scene::new(MuSceneStorage, 4096);
-    println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
-    componentsInit();
-    renderResourcesInit();
-    vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
-    cameraInitDefault();
+    engineInitCore();
 
     // Test path: MU_RENDER_PROBE=1 runs the render resource probe and exits
     // immediately; script, physics, and the loop never start. The probe
@@ -79,149 +37,11 @@ pub i32 main()
         return probeOk ? 0 : 1;
     }
 
-    // Script host: binding table + dlopen'd library + per-entity slots.
-    // scriptLoadConfigured resolves MU_EXTENSION / mu.muext / MU_SCRIPT.
-    // Nothing runs until the loop calls scriptUpdate each tick.
-    scriptBoot(&MuScene);
-    scriptLoadConfigured();
-
-    // Physics: Jolt world with engine gravity; bodies are backed by
-    // MuPhysicsBodies and synced from the scene every sim tick.
-    MuPhysics = physicsWorld(MuPhysicsBodies, 4096);
-    if (!start(&MuPhysics, &MuScene, Vec3::new(0.0f, -9.81f, 0.0f)))
-        logError("physics: Jolt start failed");
-    else
-    {
-        logInfo("physics: Jolt world started");
-        println("[mu] physics: body capacity={} active={}",
-            MuPhysics.capacity, MuPhysics.count);
-    }
-
-    // Renderer selection inputs, from env: MU_SDL_RENDERER forces the SDL
-    // presenter; MU_BGFX_RENDERER picks the bgfx backend; MU_BGFX_FALLBACK=0
-    // forbids falling back to another backend.
-    bool forceSdl = get("MU_SDL_RENDERER").isSome();
-
-    // MU_BGFX_RENDERER: auto, vulkan, opengl, gles, d3d11, d3d12, metal,
-    // webgpu, or noop. MU_BGFX_FALLBACK=0 makes the request strict. Add new
-    // window backends in platform/window.crl; bgfx uses native type 0 there
-    // except Wayland, which needs type 1.
-    i32 requestedRenderer = BGFX_RENDERER_TYPE_COUNT;
-    Option<String> rendererEnv = get("MU_BGFX_RENDERER");
-    if (rendererEnv.isSome())
-    {
-        String rendererName = rendererEnv.unwrap();
-        requestedRenderer = bgfxRendererTypeFromName(rendererName.asView());
-        if (requestedRenderer < 0)
-        {
-            logError("renderer: unknown MU_BGFX_RENDERER; using auto");
-            requestedRenderer = BGFX_RENDERER_TYPE_COUNT;
-        }
-    }
-
-    i32 bgfxFallback = 1;
-    Option<String> fallbackEnv = get("MU_BGFX_FALLBACK");
-    if (fallbackEnv.isSome())
-    {
-        String fallbackName = fallbackEnv.unwrap();
-        if (fallbackName.equalsView("0") || fallbackName.equalsView("false")
-            || fallbackName.equalsView("off"))
-            bgfxFallback = 0;
-    }
-
-    // Start with the null renderer, then upgrade below. The loop always
-    // holds *some* renderer so draw calls stay safe even fully headless.
-    MuRenderer = nullRenderer();
-
-    if (platformInit()) {
-        // bgfx is the real renderer. The SDL path stays around as a cheap
-        // bring-up fallback for machines where bgfx cannot create a device.
-        bool rendererReady = false;
-        if (!forceSdl)
-        {
-            if (bgfxStart(
-                platformWidth(), platformHeight(),
-                platformNativeWindow(), platformNativeDisplay(),
-                platformNativeType(), requestedRenderer, bgfxFallback))
-            {
-                MuRenderer = bgfxRenderer();
-                i32 rendererType = bgfxRendererType();
-                println("[mu] renderer: bgfx ({}) type {} platform={} requested={} fallback={}",
-                    bgfxRendererName(rendererType), rendererType,
-                    platformBackendName(), requestedRenderer, bgfxFallback);
-                rendererReady = true;
-            }
-            else
-            {
-                logError("renderer: bgfx init failed; trying SDL fallback");
-            }
-        }
-        if (!rendererReady)
-        {
-            if (sdlStart(platformSdlWindow()))
-            {
-                MuRenderer = sdlRenderer();
-                println("[mu] renderer: SDL3 window presentation");
-                rendererReady = true;
-            }
-            else
-            {
-                logError("renderer: SDL renderer init failed");
-            }
-        }
-        if (!rendererReady) logInfo("renderer: null");
-    }
-    else
-    {
-        logInfo("platform: no window; running headless");
-        logInfo("renderer: null");
-    }
-
-    // First playable scene: cooked lit shader + primitive cube/ground on the
-    // default camera. Only meaningful when a bgfx device is up; the null/SDL
-    // fallback still runs the bare loop.
-    bool demoStarted = false;
-    if (bgfxIsReady())
-    {
-        demoStarted = demoStart(&MuScene, platformWidth(), platformHeight());
-        if (demoStarted) logInfo("demo: lit cube scene started");
-        else logError("demo: scene start failed");
-    }
-
-    // Wire the loop: the renderer's draw hook fires per frame (extract
-    // rebuilds the draw list inside it), physicsSystem steps the Jolt world,
-    // and scriptSystem ticks the script host. The demo prepares camera +
-    // global uniforms before each extract/draw when it started.
-    MuLoop = Loop::new(
-        &MuScene, &MuRenderer, (rawptr)&MuPhysics, physicsSystem);
-    MuLoop.scriptCtx = scriptContext();
-    MuLoop.scriptUpdate = scriptUpdate;
-    if (demoStarted)
-    {
-        MuLoop.presentCtx = null;
-        MuLoop.presentUpdate = demoUpdate;
-    }
-
-    println("[mu] loop: dt={} hz={}", MuLoop.dt, 60);
-    logInfo("engine running");
-    MuLoop.runUntilQuit();
-
-    println("[mu] engine: run summary frames={} ticks={} entities={} bodies={}",
-        MuLoop.frameCount, MuLoop.simTicks, MuScene.count, MuPhysics.count);
-    logInfo("engine: shutting down");
-    // Teardown mirrors init in reverse: physics and scripts first, then
-    // render resources and vertex layouts while bgfx is still alive (their
-    // destroys route into bgfx destroy calls), then the device itself via
-    // the renderer's shutdown hook, then the platform layer.
-    stop(&MuPhysics);
-    scriptShutdown();
-    println("[mu] engine: script host released");
-    demoShutdown();
-    cameraShutdown();
-    vertexLayoutShutdown();
-    renderResourcesShutdown();
-    MuRenderer.shutdown(MuRenderer.ctx);
-    platformShutdown();
-    logInfo("engine stopped");
+    engineInitScript();
+    engineInitPhysics();
+    engineInitRenderer();
+    bool demoStarted = engineInitDemo();
+    engineRunLoop(demoStarted);
+    engineTeardown();
     return 0;
 }

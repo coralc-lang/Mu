@@ -36,6 +36,7 @@ pub struct Entity
     EntityId id;
     bool alive;
     EntityId parent;
+    u32 worldEpoch;      // compose epoch this entity's world was built in
     Transform local;
     Transform world;
 }
@@ -43,13 +44,30 @@ pub struct Entity
 pub struct Scene
 {
     Entity* entities;    // caller-provided storage, indexed by id
+    EntityId* aliveIds;  // dense list of live ids (swap-remove on destroy)
+    u32* alivePos;       // entity id -> slot in aliveIds
     u32 capacity;
     u32 count;           // bump cursor: ids 0..count-1 have been created
+    u32 aliveCount;      // live entities; aliveIds[0..aliveCount)
+    u32 composeEpoch;    // bumped once per update; memoizes world compose
 
-    Scene new(Entity* storage, u32 capacity)
+    Scene new(Entity* storage, EntityId* aliveIds, u32* alivePos, u32 capacity)
     {
         println("[mu] scene: created capacity={}", capacity);
-        return Scene { .entities = storage, .capacity = capacity, .count = 0 };
+        return Scene {
+            .entities = storage, .aliveIds = aliveIds, .alivePos = alivePos,
+            .capacity = capacity, .count = 0, .aliveCount = 0,
+            .composeEpoch = 0
+        };
+    }
+
+    void _aliveRemove(EntityId id)
+    {
+        u32 slot = self.alivePos[id];
+        u32 last = self.aliveIds[self.aliveCount - 1];
+        self.aliveIds[slot] = last;
+        self.alivePos[last] = slot;
+        self.aliveCount = self.aliveCount - 1;
     }
 
     // Walk up from candidate to root; true if `child` is on that chain.
@@ -69,6 +87,10 @@ pub struct Scene
     void _composeWorld(EntityId id)
     {
         Entity* e = &self.entities[id];
+        // Each entity composes at most once per update epoch; ancestors
+        // shared by many descendants are not recomposed per child.
+        if (e->worldEpoch == self.composeEpoch) return;
+        e->worldEpoch = self.composeEpoch;
         if (e->parent == NIL)
         {
             e->world = e->local;
@@ -99,6 +121,10 @@ pub struct Scene
         e->parent = NIL;
         e->local = Transform::zero();
         e->world = Transform::zero();
+        e->worldEpoch = 0;
+        self.alivePos[id] = self.aliveCount;
+        self.aliveIds[self.aliveCount] = id;
+        self.aliveCount = self.aliveCount + 1;
         return Option<EntityId>::Some { .value = id };
     }
 
@@ -111,16 +137,19 @@ pub struct Scene
         return true;
     }
 
-    // Mark dead and detach children (they become roots). Ids are not recycled.
+    // Mark dead, drop from the alive list, and detach children (they
+    // become roots). Ids are not recycled.
     void destroy(EntityId id)
     {
         if (id >= self.count) return;
         if (!self.entities[id].alive) return;
         self.entities[id].alive = false;
-        for (u32 i = 0; i < self.count; i++)
+        self._aliveRemove(id);
+        for (u32 i = 0; i < self.aliveCount; i++)
         {
-            if (self.entities[i].alive && self.entities[i].parent == id)
-                self.entities[i].parent = NIL;
+            EntityId child = self.aliveIds[i];
+            if (self.entities[child].parent == id)
+                self.entities[child].parent = NIL;
         }
     }
 
@@ -168,12 +197,13 @@ pub struct Scene
 
     // The system the loop runs each frame: compose every alive entity's
     // world transform (parents compose first; acyclic by setParent).
+    // Iterates the dense alive list, not the id space.
     void update(f32 dt)
     {
-        for (u32 i = 0; i < self.count; i++)
+        self.composeEpoch = self.composeEpoch + 1;
+        for (u32 i = 0; i < self.aliveCount; i++)
         {
-            if (self.entities[i].alive)
-                self._composeWorld(i);
+            self._composeWorld(self.aliveIds[i]);
         }
     }
 }

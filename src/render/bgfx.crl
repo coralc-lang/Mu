@@ -53,8 +53,8 @@ bgfx_uniform_handle_t MuUniformBaseColor = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformLightDir = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformLightColor = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformViewPos = BGFX_INVALID_HANDLE;
-bgfx_uniform_handle_t[4] MuUniformPointPos = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
-bgfx_uniform_handle_t[4] MuUniformPointColor = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
+bgfx_uniform_handle_t MuUniformPointPos = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t MuUniformPointColor = BGFX_INVALID_HANDLE;
 bool MuDrawUniformsReady = false;
 
 void _bgfxDrawUniformsInit()
@@ -69,30 +69,18 @@ void _bgfxDrawUniformsInit()
         C"uLightColor", BGFX_UNIFORM_TYPE_VEC4, 1);
     MuUniformViewPos = bgfx_create_uniform(
         C"uViewPos", BGFX_UNIFORM_TYPE_VEC4, 1);
-    // Point lights are individual vec4 uniforms (uPointPos0..3 /
-    // uPointColor0..3): the packaged bgfx build crashes on array uniforms.
-    MuUniformPointPos[0] = bgfx_create_uniform(C"uPointPos0", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointPos[1] = bgfx_create_uniform(C"uPointPos1", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointPos[2] = bgfx_create_uniform(C"uPointPos2", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointPos[3] = bgfx_create_uniform(C"uPointPos3", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointColor[0] = bgfx_create_uniform(C"uPointColor0", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointColor[1] = bgfx_create_uniform(C"uPointColor1", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointColor[2] = bgfx_create_uniform(C"uPointColor2", BGFX_UNIFORM_TYPE_VEC4, 1);
-    MuUniformPointColor[3] = bgfx_create_uniform(C"uPointColor3", BGFX_UNIFORM_TYPE_VEC4, 1);
+    MuUniformPointPos = bgfx_create_uniform(
+        C"uPointPos", BGFX_UNIFORM_TYPE_VEC4, 4);
+    MuUniformPointColor = bgfx_create_uniform(
+        C"uPointColor", BGFX_UNIFORM_TYPE_VEC4, 4);
     MuDrawUniformsReady = true;
     if (MuUniformModel == BGFX_INVALID_HANDLE
         || MuUniformBaseColor == BGFX_INVALID_HANDLE
         || MuUniformLightDir == BGFX_INVALID_HANDLE
         || MuUniformLightColor == BGFX_INVALID_HANDLE
         || MuUniformViewPos == BGFX_INVALID_HANDLE
-        || MuUniformPointPos[0] == BGFX_INVALID_HANDLE
-        || MuUniformPointPos[1] == BGFX_INVALID_HANDLE
-        || MuUniformPointPos[2] == BGFX_INVALID_HANDLE
-        || MuUniformPointPos[3] == BGFX_INVALID_HANDLE
-        || MuUniformPointColor[0] == BGFX_INVALID_HANDLE
-        || MuUniformPointColor[1] == BGFX_INVALID_HANDLE
-        || MuUniformPointColor[2] == BGFX_INVALID_HANDLE
-        || MuUniformPointColor[3] == BGFX_INVALID_HANDLE)
+        || MuUniformPointPos == BGFX_INVALID_HANDLE
+        || MuUniformPointColor == BGFX_INVALID_HANDLE)
         println("[mu:error] renderer: draw uniform creation failed");
 }
 
@@ -258,13 +246,8 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
             bgfx_set_uniform(MuUniformLightDir, (rawptr)&MuLightDir, 1);
             bgfx_set_uniform(MuUniformLightColor, (rawptr)&MuLightColor, 1);
             bgfx_set_uniform(MuUniformViewPos, (rawptr)&MuViewPos, 1);
-            for (u32 i = 0; i < 4; i++)
-            {
-                bgfx_set_uniform(MuUniformPointPos[i],
-                    (rawptr)&MuPointPos[i], 1);
-                bgfx_set_uniform(MuUniformPointColor[i],
-                    (rawptr)&MuPointColor[i], 1);
-            }
+            bgfx_set_uniform(MuUniformPointPos, (rawptr)&MuPointPos[0], 4);
+            bgfx_set_uniform(MuUniformPointColor, (rawptr)&MuPointColor[0], 4);
             for (u32 i = 0; i < list->count; i++)
             {
                 DrawItem* item = list->at(i);
@@ -327,15 +310,12 @@ void _bgfxRendererShutdown(rawptr ctx)
             bgfx_destroy_uniform(MuUniformLightColor);
         if (MuUniformViewPos != BGFX_INVALID_HANDLE)
             bgfx_destroy_uniform(MuUniformViewPos);
-        for (u32 i = 0; i < 4; i++)
-        {
-            if (MuUniformPointPos[i] != BGFX_INVALID_HANDLE)
-                bgfx_destroy_uniform(MuUniformPointPos[i]);
-            if (MuUniformPointColor[i] != BGFX_INVALID_HANDLE)
-                bgfx_destroy_uniform(MuUniformPointColor[i]);
-            MuUniformPointPos[i] = BGFX_INVALID_HANDLE;
-            MuUniformPointColor[i] = BGFX_INVALID_HANDLE;
-        }
+        if (MuUniformPointPos != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(MuUniformPointPos);
+        if (MuUniformPointColor != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(MuUniformPointColor);
+        MuUniformPointPos = BGFX_INVALID_HANDLE;
+        MuUniformPointColor = BGFX_INVALID_HANDLE;
         MuUniformModel = BGFX_INVALID_HANDLE;
         MuUniformBaseColor = BGFX_INVALID_HANDLE;
         MuUniformLightDir = BGFX_INVALID_HANDLE;
