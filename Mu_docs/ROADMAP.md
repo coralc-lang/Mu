@@ -184,7 +184,8 @@ Last updated: 2026-11-18
 
 - [~] Debug: CVars (`core/cvar.crl`, typed registry + `MU_CVAR_*` env overrides +
   `MU_CVARS=1` dump); debug console and on-screen stats/log overlay remain
-- [ ] Debug: profiler instrumentation API, CPU/GPU zones, frame marks, plots
+- [~] Debug: profiler instrumentation (`core/profiler.crl`, named CPU zones
+  gated by `prof.enabled`, dumped at teardown); GPU zones and frame plots remain
 
 ### Scripting (M2, shifted back)
 

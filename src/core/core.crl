@@ -10,6 +10,7 @@ use platform::platform {
 };
 import std::time { nowMonotonic, timespecToF64 };
 import std::ios { println };
+use core::profiler { profBegin, profEnd };
 
 /// Simulation step used by the fixed-timestep loop.
 pub const f32 FIXED_DT = 1.0f / 60.0f;
@@ -110,7 +111,9 @@ pub struct Loop
 
     void _beginFrame()
     {
+        profBegin("platform.pump");
         platformPump();
+        profEnd();
         i32 resizeWidth = 0;
         i32 resizeHeight = 0;
         if (platformConsumeResize(&resizeWidth, &resizeHeight))
@@ -121,17 +124,29 @@ pub struct Loop
     void _simulate(f32 dt)
     {
         self.simTicks = self.simTicks + 1;
+        profBegin("physics.step");
         self.physicsUpdate(self.physicsCtx, dt);
+        profEnd();
+        profBegin("scene.update");
         self.scene->update(dt);
+        profEnd();
+        profBegin("script.update");
         self.scriptUpdate(self.scriptCtx, dt);
+        profEnd();
     }
 
     void _present()
     {
+        profBegin("demo.prepare");
         self.presentUpdate(self.presentCtx, self.dt);
+        profEnd();
+        profBegin("render.extract");
         extractScene(self.scene, &self.drawList);
+        profEnd();
+        profBegin("render.draw");
         self.renderer->draw(
             self.renderer->ctx, (rawptr)&self.drawList, self.ui);
+        profEnd();
         self.frameCount++;
         self._logStats();
     }

@@ -1,3 +1,4 @@
 pub mod core = import core;
 pub mod hash = use hash;
 pub mod cvar = use cvar;
+pub mod profiler = use profiler;

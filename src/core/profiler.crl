@@ -1,0 +1,105 @@
+/* Lightweight CPU zone profiler: named begin/end timers accumulated into a
+   fixed table, dumped on demand. Gated by the `prof.enabled` cvar so the
+   hot path costs one lookup when off. Timing uses the same monotonic clock
+   as the frame loop. Zones may nest; unmatched ends are ignored. */
+
+use std::time { nowMonotonic, timespecToF64 };
+use std::ios { println };
+use core::cvar { cvarGetBool };
+
+pub const u32 PROF_ZONE_MAX = 32;
+pub const u32 PROF_STACK_MAX = 16;
+
+/// Accumulated stats for one named zone.
+pub struct ProfZoneStat
+{
+    str name;
+    f64 totalMs;
+    f64 maxMs;
+    u64 calls;
+}
+
+/// One in-flight zone on the begin/end stack.
+struct ProfFrame
+{
+    str name;
+    f64 start;
+}
+
+ProfZoneStat[PROF_ZONE_MAX] MuProfZones;
+u32 MuProfZoneCount = 0;
+ProfFrame[PROF_STACK_MAX] MuProfStack;
+u32 MuProfDepth = 0;
+
+i32 _zoneIndex(str name)
+{
+    for (u32 i = 0; i < MuProfZoneCount; i++)
+    {
+        if (MuProfZones[i].name.ptr == name.ptr &&
+            MuProfZones[i].name.len == name.len)
+            return (i32)i;
+    }
+    if (MuProfZoneCount >= PROF_ZONE_MAX) return -1;
+    MuProfZones[MuProfZoneCount].name = name;
+    MuProfZones[MuProfZoneCount].totalMs = 0.0;
+    MuProfZones[MuProfZoneCount].maxMs = 0.0;
+    MuProfZones[MuProfZoneCount].calls = 0;
+    MuProfZoneCount = MuProfZoneCount + 1;
+    return (i32)(MuProfZoneCount - 1);
+}
+
+bool _enabled()
+{
+    return cvarGetBool("prof.enabled");
+}
+
+/// Starts timing `name`; pairs with profEnd. No-op while disabled or when
+/// the stack is full.
+pub void profBegin(str name)
+{
+    if (!_enabled()) return;
+    if (MuProfDepth >= PROF_STACK_MAX) return;
+    MuProfStack[MuProfDepth].name = name;
+    MuProfStack[MuProfDepth].start = timespecToF64(nowMonotonic());
+    MuProfDepth = MuProfDepth + 1;
+}
+
+/// Stops the most recent profBegin and accumulates into the zone table.
+pub void profEnd()
+{
+    if (!_enabled() || MuProfDepth == 0) return;
+    MuProfDepth = MuProfDepth - 1;
+    ProfFrame* f = &MuProfStack[MuProfDepth];
+    f64 ms = (timespecToF64(nowMonotonic()) - f->start) * 1000.0;
+    i32 z = _zoneIndex(f->name);
+    if (z < 0) return;
+    ProfZoneStat* s = &MuProfZones[z];
+    s->totalMs = s->totalMs + ms;
+    if (ms > s->maxMs) s->maxMs = ms;
+    s->calls = s->calls + 1;
+}
+
+/// Clears all accumulated stats (zones stay registered).
+pub void profReset()
+{
+    for (u32 i = 0; i < MuProfZoneCount; i++)
+    {
+        MuProfZones[i].totalMs = 0.0;
+        MuProfZones[i].maxMs = 0.0;
+        MuProfZones[i].calls = 0;
+    }
+    MuProfDepth = 0;
+}
+
+/// Prints the zone table, sorted-ish by total time descending is overkill;
+/// insertion order keeps output stable for log scraping.
+pub void profDump()
+{
+    println("[mu] profiler: {} zones", MuProfZoneCount);
+    for (u32 i = 0; i < MuProfZoneCount; i++)
+    {
+        ProfZoneStat* s = &MuProfZones[i];
+        println("[mu]   {} calls={} total_ms={} max_ms={}",
+            s->name, s->calls, s->totalMs, s->maxMs);
+    }
+}
