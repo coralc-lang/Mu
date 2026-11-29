@@ -33,6 +33,11 @@ them literally; they exist because parallel work has collided before.
 Two agents in the same directory = conflict. If your task crosses lanes,
 say so before starting.
 
+Each lane's ordered backlog lives in `Mu_docs/ROADMAP.md` under the
+matching `## Lane: <name>` section — work it top-to-bottom, in series.
+Cross-lane milestones are under `## Programs` and unlock only when their
+dependency lanes are far enough along.
+
 ## The increment protocol
 
 Every unit of work is one commit, and every commit must:

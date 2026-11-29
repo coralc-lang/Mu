@@ -5,6 +5,22 @@ this file is the source of truth for order and scope.
 
 Last updated: 2026-11-18
 
+## How to use this file
+
+Work is grouped into **lanes** — one lane per module area, matching the
+ownership table in `Mu_docs/AGENTS.md`. Each lane is an ordered backlog:
+items are listed top-to-bottom in dependency order, so an agent (or human)
+assigned a lane works the list in series, commits each increment per the
+AGENTS.md protocol, and moves down.
+
+Lanes marked `foundation` are mostly complete and change rarely; `active`
+lanes are where the current engineering effort goes. `programs` at the
+bottom are cross-cutting milestones that span several lanes — they unlock
+only after their dependency lanes are far enough along.
+
+Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
+`[ ]` not started.
+
 ## Ground Rules
 
 - 3D is the primary target; 2D is a bonus shipped last.
@@ -14,262 +30,204 @@ Last updated: 2026-11-18
 - M0/M1 are complete. bgfx presents on Wayland and X11; the SDL3 presenter
   remains available as a fallback.
 
-## Roadmap
+---
 
-### M3 - Window and bgfx
+## Lane: math — `src/math/` (foundation)
 
-- [x] M3 renderer: fix bgfx swapchain/presentation so the window maps and animates every frame
-- [x] M3 renderer: Linux platform-data matrix (Wayland/X11), renderer type + fallback selection
-  - Done: bgfx is the default renderer; `MU_SDL_RENDERER` forces SDL fallback.
-  - Done: `MU_BGFX_RENDERER` selects auto/noop/vulkan/opengl/gles/d3d11/d3d12/metal/webgpu;
-    `MU_BGFX_FALLBACK=0|false|off` makes the request strict.
-  - Done: SDL backend name (`wayland`/`x11`/`win32`/`cocoa`/`android`/`uikit`) is logged with
-    the bgfx native type; all six SDL native-handle properties are resolved.
-  - Verified: Wayland presents (`wl_surface.attach`/`commit`) and maps; X11 maps.
-  - Verified Linux: strict Vulkan initializes on Wayland and X11; a strict D3D11 request fails
-    over to the SDL presenter; unknown renderer names fall back to auto.
-  - Verified Linux pacing: X11 bgfx held ~60 fps; Wayland bgfx and SDL both showed ~30 fps
-    during an unfocused run, pointing at compositor/window-focus pacing rather than the backend.
-  - Done: resize/reset handling via `Renderer.resize`, platform size polling, and
-    `bgfx_reset` with an updated swap chain.
-- [ ] M3 renderer: verify platform-data matrix on Win32, Cocoa, Android, UIKit
-- [ ] Build: per-platform coral.crlb targets, link blocks, packaged archive selection; remove Linux-only hardcoded paths
-- [x] Core loop: fixed-timestep accumulator, dt clamp, vsync/frame pacing, deterministic headless stepping
-  - Done: accumulator in `Loop.frame`, 0.25 s frame-time clamp, and `Loop.run` stepping exact `FIXED_DT` frames.
-  - Verified: bgfx Vulkan and `MU_SDL_RENDERER=1` both report ~60 fps on Wayland;
-    X11 can still drop to ~30 fps intermittently.
-- [x] Core loop: remove the `_nullPhysicsUpdate` placeholder and require a real physics slot; `Loop::new` should not silently run with no simulation
-  - Done: `Loop.new` now takes a physics context and update callback; `engine/main` passes `physicsSystem` directly.
-  - Done: removed the physics probe path from `engine/main`.
-- [x] Core diagnostics: bgfx debug callback, SDL error reporting, startup/frame telemetry
-  - Done: bgfx C callback wired for fatal/trace; profiler/cache/capture slots are stubs.
-  - Done: SDL window-size and renderer-vsync failures now report `SDL_GetError`.
-  - Done: frame stats include sim ticks, average ms, and worst ms; run summary includes ticks.
-- [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11; capture focus/visibility and present timing
+- [x] Vec2/Vec3/Vec4/Quat (axis-angle, slerp, matrix conversion, inverse)
+- [x] Mat4, perspective, ortho, lookAt, TRS, normal matrix, frustum planes
 
-### Math and scene
+## Lane: core / debug — `src/core/` + console/overlay (foundation+)
 
-- [x] Math: complete Vec2/Vec3/Vec4/Quat (axis-angle, slerp, matrix conversion, inverse)
-  - Done: vector neg/xyz helpers; Quat axis-angle, inverse, normalize, dot, slerp,
-    Mat3 conversion, and Mat3 inverse/transpose.
-  - Verified with a temporary probe: rotation, inverse, shortest-path slerp,
-    axis-angle round trip, and matrix round trip.
-- [x] Math: Mat4, perspective, ortho, lookAt, TRS, normal matrix, frustum planes
-  - Done: column-major Mat4 with mul/transform/project/transpose, perspective and
-    perspectiveGL, ortho and orthoGL, lookAt, trs, normalMatrix, and Frustum planes.
-- [x] Scene: engine component types (Camera, MeshRenderer, Light, RigidBody, Collider, Character) registered in ComponentRegistry
-  - Done: `scene/components.crl` defines the six component types, per-type stores,
-    type constants, and `componentsInit` registration.
-- [x] Render extraction: scene entities resolve to render handles/draw list; ECS stays renderer-agnostic
-  - Done: `render/extract.crl` turns live MeshRenderer entities into typed mesh/material
-    handles plus world transforms in a caller-owned DrawList.
-  - Done: the loop rebuilds the draw list before every present and passes it through
-    `Renderer.draw`; scene and component code remain renderer-agnostic.
-  - Verified with a temporary probe: live/dead filtering, missing-component filtering,
-    handle and transform extraction, and draw-list capacity clamping.
+- [~] CVars (`core/cvar.crl`): typed registry, `MU_CVAR_*` env overrides,
+  `MU_CVARS=1` dump. Remaining: console command binding (`cvar set` from the
+  debug console once it exists), per-frame change callbacks
+- [~] Profiler (`core/profiler.crl`): named CPU zones gated by
+  `prof.enabled`, teardown dump. Remaining: GPU zones, frame-time plot data,
+  per-zone call graphs
+- [ ] Debug console: text input, command history, cvar/exec integration
+- [ ] On-screen stats/log overlay (fps, frame ms, entity count, cvar echo)
 
-### Renderer and materials
+## Lane: platform — `src/platform/` + window/present (active)
 
-- [x] Render resources: mesh/material/texture/shader handles with explicit ownership and release
-  - Done: `render/resources.crl` provides a single source of truth for `MeshHandle`, `MaterialHandle`,
-    `TextureHandle`, `ShaderHandle`, and `ProgramHandle` with upper-16-bit generation tracking.
-  - Done: caller-provided and default static table storage with slot reuse and dangling-handle protection.
-  - Done: resource release routes to bgfx destroy calls when bgfx is ready, and safely no-ops headless/null.
-  - Done: `extract.crl` references handles from `render::resources`; default tables wired into engine lifecycle.
-  - Verified with `MU_RENDER_PROBE=1`: handle allocation, generation bumping, dangling checks,
-    slot recycling, and clean release.
-- [x] Render pipeline: vertex layouts, vertex/index buffers, transient buffers
-  - Done: `render/vertex_layout.crl` owns a handle-tracked layout table (generation
-    bumping, slot reuse, dead-handle safety) on bgfx's C99 layout API; storage from
-    the game allocator; layouts begin with the active renderer type (NOOP while headless).
-  - Done: `render/mesh_buffers.crl` attaches static vertex/index buffers to mesh records
-    via bgfx memory refs (caller-owned data, size derived from the layout stride) and
-    allocates per-frame transient buffers from bgfx's ring.
-  - Done: wired into the engine lifecycle (init after render resources, shutdown at exit).
-  - Verified with `MU_RENDER_PROBE=1`: layout create/add/end/stride, generation bumping,
-    invalid-input rejection, static attach + replace, transient alloc/stride/index16
-    checks, all against a NOOP bgfx device, with clean teardown.
-- [x] Render pipeline: shader/program path (cooked/embedded bgfx binaries)
-  - Done: `render/shader.crl` registers cooked shaderc binaries as staged
-    ShaderHandles (caller-owned bytes; bgfx keeps the ref) and links
-    vertex+fragment pairs and compute shaders into programs, enforcing stage
-    pairing at the API level.
-  - Done: programs do not own their shaders (destroyShaders=0); destroy order
-    is program first, then shaders; everything routes through the resource
-    manager's bgfx-routed destroys.
-  - Verified with `MU_RENDER_PROBE=1` section 10 against a NOOP bgfx device:
-    stage/null/empty rejection, junk-binary graceful handling, dead-handle
-    link rejection, destroy + dangling checks.
-  - Note: `tools/cook_shaders.sh` + `tools/cook_shaders.cpp` cook GLSL to
-    bgfx `.sc` binaries via system `shaderc_shared` (external cook; no
-    vendored shaderc in-repo).
-- [x] Render pipeline: GLSL -> shaderc cook step (vendored toolchain or external cook)
-  - Done: `tools/cook_shaders.sh` recooks every `assets/shaders/**/*.{vert,frag,comp}`
-    to `<name>.sc` next to the source; `assets/shaders/lighting/lit_cube.*.sc`
-    are the current cooked outputs.
-- [x] Materials: base color, metallic/roughness, normal maps, alpha modes, culling, depth state
-  - Done: `render/material.crl` owns the semantic model on MaterialRecord:
-    base color factor, clamped metallic/roughness, three texture slots
-    (base color / normal / metallic-roughness) with live-handle validation
-    and INVALID_TEXTURE clearing, glTF-style alpha modes (opaque/mask/blend
-    with cutoff), face culling, and depth test/write state bits.
-  - Done: MaterialRecord gained alphaMode/alphaCutoff; fresh materials get
-    engine defaults (opaque, back-face cull, depth test+write).
-  - Note: the state bits are engine semantics; translating them into bgfx
-    render state lands with the draw path (camera pass).
-  - Verified with `MU_RENDER_PROBE=1` section 11: defaults, factor clamping,
-    slot binding/validation/clearing, alpha-mode validation, cull/depth bit
-    manipulation, destroy + dead-handle rejection.
-- [x] Camera pass: view/projection uniforms, clear, depth, multiple views, resize handling
-  - Done: `render/camera.crl` owns per-view camera state on a module default table
-    (`cameraInitDefault`/`cameraShutdown`) with view/projection matrices, clear, depth,
-    multiple views, and resize handling; `engine/main` wires the default camera.
-  - Verified with `MU_RENDER_PROBE=1` section 12: default camera creation, apply,
-    matrix math, frustum, bgfx view transform, clean teardown.
-- [x] Primitive meshes: cube, sphere, plane, capsule; mesh component wiring
-  - Done: `render/primitives.crl` owns primitive generators (cube 24v/36i, plane 4v/6i,
-    sphere 84v/144i, capsule 228v/384i) behind a shared `_primUpload` mesh helper that
-    builds POSITION/NORMAL/TEXCOORD0 layouts and attaches static buffers.
-  - Verified with `MU_RENDER_PROBE=1` section 14: cube upload/attach/destroy through
-    camera apply + bgfx NOOP draw submission; clean teardown.
-  - Done: `MeshRenderer.prim` (PRIM_CUBE/PLANE/SPHERE/CAPSULE) resolves lazily
-    through `primMesh()` in `render/primitives.crl`; `extractDrawList` prefers
-    `prim` over the raw `mesh` handle, so scene data selects primitives
-    without engine code. Mu-side `lib/scene.mu` mirrors the field + constants.
-    Demo entities now declare `PRIM_CUBE` instead of raw handles.
-- [~] Lighting: directional + point lights, normals/tangents, physically based shading baseline
-  - Done: `render/lights.crl` extracts scene `Light` components + world
-    transforms into the frame uniform block (first directional wins, up to
-    four point slots; local +Z = toward the light). `lit_cube` shader gained
-    `uLightColor`/`uViewPos`/`v_world` and unrolled `uPointPos0..3`/
-    `uPointColor0..3` uniforms (12 vec4s total); `bgfx.crl` owns all light
-    uniforms. Demo spawns a directional sun + point light as scene entities.
-  - Verified: full 12-uniform point-light shader runs stable on Vulkan
-    (10/10 clean runs) after bgfx was rebuilt from `bgfx.cmake` master —
-    `packaged/linux-x86_64/lib/{libbgfx,libbimg,libbx}.a` are fresh builds
-    (originals kept as `*.orig`); `bgfx_init_t` binding updated for the
-    current layout (backendType/diagnostics). `tools/cook_shaders.cpp`
-    emits bin-v14 metadata (`num` as u16). Remaining: tangents,
-    physically based shading baseline.
-- [~] Debug draw: transient line-list renderer (`render/debug_draw.crl`) with
-  `debugLine`/`debugBox`/`debugAxes`/`debugGrid`; collider/query visualizers remain
+- [~] Input (`platform/input.crl`): keyboard/mouse state, just-pressed/
+  released, wheel, focus loss, synthetic injection + `inputFrameBoundary`.
+  Remaining: gamepad, mouse capture/clip, IME/text input
+- [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11;
+  capture focus/visibility and present timing
+- [ ] Platform: Windows/macOS/Android build, packaging, CI matrix —
+  includes rebuilding `packaged/<platform>/lib/libbgfx*.a` from
+  `bgfx.cmake` master per platform (linux-x86_64 already rebuilt; the stale
+  snapshot caused the Vulkan uniform crash)
+- [ ] Platform: Web/Emscripten main-callback loop, threads on/off split,
+  GLES3 feature floor
+- [ ] Platform: verify bgfx platform-data matrix on Win32, Cocoa, Android,
+  UIKit (native handles, `MU_BGFX_RENDERER` selection, fallback)
+- [ ] Build: per-platform coral.crlb targets, link blocks, packaged archive
+  selection; remove Linux-only hardcoded paths
 
-### First playable loop
+## Lane: scene — `src/scene/` (active)
 
-- [ ] 3D demo: lit cube on the Jolt ground with a movable camera; validate physics<->render sync
-- [~] Input: keyboard/mouse state, just-pressed/released, wheel, focus loss (`platform/input.crl`);
-  gamepad and mouse capture remain
-- [x] Input: named rebindable action map (`platform/actions.crl`), runtime
-  rebinding, synthetic events (`inputInjectKey`/`inputInjectMouse`)
-- [~] Gameplay: fly/FPS/orbit camera modes (`engine/flycam.crl`,
-  RMB-look + action-map movement + wheel; `camera.controller` cvar);
-  third-person follow and editor camera remain
-- [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms
-- [~] Physics: contact events via Jolt ContactListener -> entity-pair queue
-  (`physics/contacts.crl`, drained by `contactDrain`); triggers via
-  `addTriggerBox`/`addTriggerSphere` + `contactEventIsTrigger`; joints,
-  ragdolls remain
-
-### Scene data
-
-- [~] Scene format: text grammar + runtime loader (`engine/sceneload.crl`,
-  `MU_SCENE=` env); versioned header, named parents, typed component blocks.
-  Writer/prefab-instance overrides remain
-- [ ] Scene identity: entity id recycling with generations, dangling-handle safety
+- [~] Scene format (`engine/sceneload.crl`): text grammar + runtime loader,
+  versioned header, named parents, typed component blocks — verified by
+  `sceneload_test`. Remaining: scene **writer** (serialize live scene back
+  to text), prefab-instance overrides
+- [ ] Scene identity: entity id recycling with generations, dangling-handle
+  safety (ids are currently bump-allocated and never reused)
+- [ ] Scene names: store display names on `Entity` (today they live only in
+  the loader's side table and are lost after load)
 - [ ] Scene storage: revisit archetypes vs per-type arrays at first perf need
+  (ComponentStore is sparse per-entity-id today; `aliveIds`/`alivePos` dense
+  list + `composeEpoch` memoization already landed)
 
-### Assets (M5)
+## Lane: physics — `src/physics/` (active)
 
-- [~] Assets: registry (`assets/registry.crl`) — path/alias lookup, FNV GUIDs,
-  refcounted acquire/release, loader data slots. GUID sidecars, dependency
-  graph, and real unload remain
-- [ ] Assets: loaders for stb images, cgltf glTF, tinyexr HDR, drlibs/stb_vorbis audio, stb_truetype fonts, FastNoiseLite, MikkTSpace
+- [~] Contact events (`physics/contacts.crl`): Jolt ContactListener →
+  mutex-guarded entity-pair ring, `contactDrain`. Triggers via
+  `addTriggerBox`/`addTriggerSphere` + `contactEventIsTrigger`.
+  Remaining: overflow/drop policy + counters, per-body event filtering,
+  contact-point data (normal/impulse) if gameplay needs it
+- [ ] Physics: joints (fixed/hinge/spherical/slider), ragdolls
+- [ ] Gameplay: Jolt character controller — movement, jump, stairs/slopes,
+  moving platforms (the `Character` component exists but is inert)
+- [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
+  mutex → per-frame drain into scene arrays under heavy collision
+
+## Lane: render — `src/render/` (active)
+
+- [~] Lighting (`render/lights.crl` + `lit_cube`): directional + 4 point
+  lights extracted from scene `Light` components; Blinn-Phong.
+  Remaining: tangents, physically based shading baseline (metallic/
+  roughness already modeled on `MaterialRecord`, not yet consumed by shader)
+- [~] Debug draw (`render/debug_draw.crl`): `debugLine`/`debugBox`/
+  `debugAxes`/`debugGrid` via transient buffers + own cooked shader.
+  Remaining: collider/query visualizers driven from physics contacts
+- [ ] Render: frustum culling in `extractDrawList` (sphere-vs-frustum reject
+  before submit — biggest available render win)
+- [ ] Render: directional shadow maps with PCF, then cascaded shadows
+- [ ] Render: skybox, fog, HDR, tonemap, bloom, FXAA/MSAA, post-processing
+- [ ] Render: instancing/batching, LOD, occlusion culling (forward+/
+  clustered lighting, decals, lightmaps/GI are later still)
+- [ ] Render: shader/material graph
+- [ ] Materials → draw path: translate `MaterialRecord` alpha/cull/depth bits
+  into bgfx render state (modeled, not yet consumed)
+
+## Lane: engine — `src/engine/` (active)
+
+- [ ] 3D demo: lit cube on the Jolt ground with movable camera — validate
+  physics↔render sync end-to-end (demo exists; needs the playable loop
+  below to be real)
+- [~] Gameplay cameras (`engine/flycam.crl`): fly + FPS modes + orbit +
+  third-person follow (`flyCamFollow`), `camera.controller` cvar.
+  Remaining: editor camera, camera shake/spring arm polish
+- [ ] Engine loop: deterministic headless frame-step API for replays/tests
+  (fixed-timestep accumulator exists; needs a step-N-frames entry point)
+- [ ] Engine: scene writer round-trip integration (depends on scene lane)
+
+## Lane: assets — `src/assets/` (active, M5)
+
+- [~] Registry (`assets/registry.crl`): path/alias lookup, FNV GUIDs,
+  refcounted acquire/release, loader data slots. Remaining: GUID sidecars,
+  dependency graph, real unload/eviction
+- [ ] Assets: loaders — stb images, cgltf glTF, tinyexr HDR,
+  drlibs/stb_vorbis audio, stb_truetype fonts, FastNoiseLite, MikkTSpace
 - [ ] Assets: async/background loading, hot-reload watcher, import metadata
-- [ ] Assets: cooked packs with miniz/zstd, container format, shipping build path
+- [ ] Assets: cooked packs (miniz/zstd), container format, shipping path
 
-### Debug and profiling
-
-- [~] Debug: CVars (`core/cvar.crl`, typed registry + `MU_CVAR_*` env overrides +
-  `MU_CVARS=1` dump); debug console and on-screen stats/log overlay remain
-- [~] Debug: profiler instrumentation (`core/profiler.crl`, named CPU zones
-  gated by `prof.enabled`, dumped at teardown); GPU zones and frame plots remain
-
-### Scripting (M2, shifted back)
+## Lane: script — `src/script/` + `mulang/` (queued, after assets)
 
 - [ ] Script: muc WallVM IR ingestion and execution; main.mu runs in the loop
-- [ ] Script: lifecycle hooks onLoad/onUpdate/onEvent/onUnload and per-entity instances via ScriptBindings
-- [ ] Script: expand Mu:: natives across log, timing, scene, render, physics, input, audio
+- [ ] Script: lifecycle hooks onLoad/onUpdate/onEvent/onUnload and
+  per-entity instances via ScriptBindings
+- [ ] Script: expand Mu:: natives across log, timing, scene, render,
+  physics, input, audio (scene natives `__mu_scene_*`/`__mu_comp_*` exist)
 - [ ] Script: @component auto-registration and component get/set natives
 - [ ] Script: signals/events registry with queued deterministic dispatch
 - [ ] Script: game allocator integration, @drop handling, script hot reload
+- [ ] Script: unblocked by compiler work — muvm aggregate-value bugs
+  (struct payloads, backward-branch loops) live in the coral tree, not here
 
-### Renderer depth
+## Lane: tests — `src/tests/` (active)
 
-- [ ] Render: directional shadow maps with PCF, then cascaded shadows
-- [ ] Render: skybox, fog, HDR, tonemap, bloom, FXAA/MSAA, post-processing stack
-- [ ] Render: frustum culling, instancing/batching, LOD, occlusion culling
-- [ ] Render: forward+/clustered lighting, decals, lightmaps/GI
-- [ ] Render: shader/material graph
+- [~] Test module: 9 suites / 189 checks headless via `MU_TEST=1`
+  (see `Mu_docs/TESTING.md`). Remaining: coverage gaps per lane — each new
+  subsystem lands with a suite per the AGENTS.md protocol
+- [ ] Testing: CI wiring — run `MU_TEST=1` in `build-bgfx.yml` (or a new
+  workflow) on every push
+- [ ] Testing: replay/frame-step debugging hooks (depends on engine lane
+  deterministic step API)
+
+## Lane: thirdparty — `src/thirdparty/` + `packaged/` (support)
+
+- [ ] Rebuild `packaged/{windows,macos,arm64}/lib/libbgfx*.a` from
+  `bgfx.cmake` master via CI dispatch (linux-x86_64 done locally)
+- [ ] Audit vendored binding drift vs upstream headers after each bgfx bump
+  (`bgfx_init_t` already drifted once — check struct layouts, not just enums)
+
+---
+
+## Programs (cross-lane, unlock in order)
+
+These span multiple lanes; start one only when its dependencies are far
+enough along. Each program gets its own ordered sub-list when activated.
 
 ### Animation, navigation, jobs, networking
 
-- [ ] Animation: skeletal meshes, state machines, blend trees, IK, retargeting
-- [ ] Navigation: navmesh generation, path queries, steering/agents
-- [ ] Jobs: task system, parallel system scheduling, async asset work
-- [ ] Networking: if multiplayer becomes a goal, replication/prediction/RPC layer
+- [ ] Animation: skeletal meshes, state machines, blend trees, IK, retargeting (needs render lane: skinning path)
+- [ ] Navigation: navmesh generation, path queries, steering/agents (needs physics lane: character controller)
+- [ ] Jobs: task system, parallel system scheduling, async asset work (needs assets lane: async loading)
+- [ ] Networking: if multiplayer becomes a goal — replication/prediction/RPC layer
 
 ### Audio (M6)
 
-- [ ] Audio: SDL3 streams, stb_vorbis/drlibs decode, master/music/sfx/ui bus mixer, voice handles
-- [ ] Audio: 3D spatialization and bus effects
+- [ ] Audio: SDL3 streams, stb_vorbis/drlibs decode, master/music/sfx/ui
+  bus mixer, voice handles (needs assets lane: audio loaders)
+- [ ] Audio: 3D spatialization and bus effects (needs render lane: listener pose)
 
 ### UI (M6)
 
-- [ ] UI: immediate-mode core, layout/containers/widgets, theme tokens, focus states
+- [ ] UI: immediate-mode core, layout/containers/widgets, theme tokens,
+  focus states (needs platform lane: text input; core lane: cvar console hooks)
 - [ ] UI: SDF fonts, nine-patch, localization, accessibility, game HUD/menus
+  (needs assets lane: font/texture loaders)
 
 ### Editor (M7+)
 
-- [ ] Editor: plan, scene viewport, hierarchy, inspector, asset browser, console, profiler, gizmos
-- [ ] Editor: in-engine Mu script editor (syntax highlighting, diagnostics, live reload), integrated terminal
-- [ ] Editor: play mode, prefab editing, export/cook workflow
+- [ ] Editor: plan, scene viewport, hierarchy, inspector, asset browser,
+  console, profiler, gizmos (needs render lane: debug draw + culling;
+  scene lane: writer; core lane: console)
+- [ ] Editor: in-engine Mu script editor (syntax highlighting, diagnostics,
+  live reload), integrated terminal (needs script lane)
+- [ ] Editor: play mode, prefab editing, export/cook workflow (needs
+  assets lane: cooked packs)
 
-### Platforms and testing
+### Platforms & packaging
 
-- [ ] Platform: Web/Emscripten main-callback loop, threads on/off split, GLES3 feature floor
-- [ ] Platform: Windows/macOS/Android build, packaging, CI matrix
-- [~] Testing: `src/tests/` module — 9 suites, 189 checks, headless via `MU_TEST=1` (see Mu_docs/TESTING.md). Remaining: CI wiring, replay/frame-step debugging
+- [ ] Platform: per-platform build/packaging/CI matrix (tracked in platform
+  lane; this program owns release packaging + game project template)
+- [ ] Shipping: export/cook pipeline, per-platform packaging, game project
+  template (needs assets cooked packs + editor export workflow)
 
-### 2D bonus
+### 2D bonus (last)
 
 - [ ] 2D bonus: sprites, tilemaps, 2D lights/particles, 2D physics path
 - [ ] 2D bonus: 2D tooling/import and UI integration
 
-### Shipping
-
-- [ ] Shipping: export/cook pipeline, per-platform packaging, game project template
+---
 
 ## Immediate Next Step
 
-bgfx presentation root cause was a struct-layout mismatch: the packaged
-`libbgfx.a` uses an older `bgfx_init_t` layout than upstream master.
-`platformData` is at offset 24 and `swapChain` at 48. The previous binding put
-them at 40/64, so `nwh` landed in `width`, bgfx saw a null window handle, and
-created a headless Vulkan device.
+Per-lane starting points (any lane can be picked up independently; tests
+lane should ride along with every other lane per AGENTS.md):
 
-Done:
-
-1. GLSL -> shaderc cook step — `tools/cook_shaders.sh` (external cook via
-   system shaderc) covers every shader source; `.sc` outputs live beside them.
-2. Primitive meshes — `MeshRenderer.prim` kind ids resolve through `primMesh()`
-   at extraction; demo scene data drives cube rendering end-to-end.
-
-Next:
-
-1. Keep `MU_SDL_RENDERER=1` as the temporary SDL presenter fallback.
-2. Diagnose intermittent ~30 fps presentation on Wayland/X11; capture
-   focus/visibility and present timing.
-3. Lighting: directional + 4 point lights done (bgfx rebuilt from master
-   cleared the Vulkan uniform crash). Remaining: tangents + PBR baseline.
-4. Debug draw: lines, grid, axes, collider wireframes, physics/query
-   visualizers.
+1. **scene**: entity id recycling with generations (unblocks dense
+   iteration, destroy/respawn churn, dangling-handle safety everywhere).
+2. **render**: frustum culling in `extractDrawList` — cheap, measurable,
+   self-contained.
+3. **physics**: contact overflow policy + contact-point data — finishes the
+   contact-events increment started this session.
+4. **engine**: deterministic headless frame-step API — unblocks replay
+   tests and the 3D demo validation loop.
+5. **tests**: wire `MU_TEST=1` into CI.
+6. **assets**: first real loader (stb image → texture handle) — proves the
+   registry end-to-end.
