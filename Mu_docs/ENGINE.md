@@ -455,3 +455,51 @@ Deferred features, kept here so they are not forgotten:
 - **Editor:** not scaffolded until a plan section exists (M7+).
 - **Web constraints:** threads-on/off build split, GLES3 feature floor
   (bgfx's OpenGLES backend) — revisit at M3.
+
+## 18. Implementation log
+
+- **bgfx vendored rebuild** — packaged `libbgfx/libbimg/libbx` were a stale
+  snapshot that misread `.sc` uniform metadata past ~64B of fragment
+  uniforms (Vulkan/radv crash in `vkCreateGraphicsPipelines`; GL unaffected).
+  Rebuilt from `bgfx.cmake` master; `bgfx_init_t` updated for the new ABI;
+  `tools/cook_shaders.cpp` emits u16 `num` for bin v14. Full 12-uniform
+  point-light shader stable 10/10 on Vulkan. Other platforms still need the
+  CI rebuild (`build-bgfx.yml`, per-platform `workflow_dispatch`).
+- **Scene iteration optimization** — dense alive-id list + compose-epoch
+  memoization; extract/lights iterate `aliveEntities`, not the id space.
+  Setup logic streamed out of `main.crl` into `engine/{bootstrap,state}.crl`.
+- **`.muext` extension manifest** — Godot `.gdextension`-style INI declaring
+  per-platform script libs (`os.arch` keys, `os.*`/`*` fallbacks). Selection:
+  `MU_EXTENSION` → `./mu.muext` → `MU_SCRIPT`. Script singletons/binding
+  table/env resolution live in `script/bootstrap.crl`.
+- **Debug draw** — `render/debug_draw.crl`: transient line-list renderer
+  (`debugLine/Box/Axes/Grid`), own cooked `debug/line` shader, flushed in
+  `_bgfxDraw`. Demo draws grid + axes + point-light marker.
+- **Camera controllers** — `engine/flycam.crl`: yaw/pitch controller bound to
+  a `Camera` slot; RMB-look, action-map movement, wheel speed multiplier.
+  Modes: free-fly and FPS (ground-plane move, full view pitch, no vertical —
+  jump reserved for the character controller). `camera.controller` cvar.
+- **Input action map** — `platform/actions.crl`: 64 named actions × 8
+  key/mouse bindings, runtime rebinding, down/pressed/released queries.
+  `inputInjectKey`/`inputInjectMouse` provide synthetic events for tests.
+- **CVars** — `core/cvar.crl`: typed registry (bool/int/float/str),
+  case-insensitive lookup, `MU_CVAR_<NAME>` env overrides, `MU_CVARS=1` dump.
+  Live: `debug.showGrid`, `debug.showAxes`, `flycam.speed`, `prof.enabled`,
+  `camera.controller`, `engine.maxEntities`.
+- **Profiler** — `core/profiler.crl`: `profBegin/profEnd` CPU zones (depth
+  16, 32-zone table) around every loop stage; gated by `prof.enabled`,
+  dumped at teardown.
+- **Physics events + triggers** — `physics/contacts.crl`: Jolt
+  `ContactListener` → mutex-guarded entity-pair ring drained by
+  `contactDrain`; `addTriggerBox/Sphere` sensors +
+  `contactEntityIsSensor`/`contactEventIsTrigger`.
+- **MeshRenderer.prim** — entities declare `PRIM_CUBE/PLANE/SPHERE/CAPSULE`;
+  `primMesh()` lazily caches primitive meshes at extract time.
+- **Lighting** — `render/lights.crl` extracts scene `Light` components into
+  the frame uniform block; `lit_cube` does directional + 4-point Blinn-Phong
+  (unrolled uniforms; array uniforms work on rebuilt bgfx).
+- **C API dump** — `tools/dump_api.py` parses `__mu_*` exports + signatures
+  from `src/script/*.crl` → `api/muengine_api.{h,json}`.
+- **Coral `mu` lib split** (coral repo): `lib/mu/runtime.crl` →
+  `alloc/text/log/cont/scene/types` domain modules with typed wrappers over
+  the `__mu_*` boundary.
