@@ -23,10 +23,11 @@ pub const f32 FLYCAM_MAX_SPEED = 60.0f;
 /// Pitch clamp keeps lookAt well-defined (no straight-up/down flip).
 const f32 FLYCAM_PITCH_LIMIT = 1.55f;
 
-/// Controller modes: free flight, or first-person where movement stays on
-/// the ground plane while the view keeps full pitch.
+/// Controller modes: free flight, first-person ground-plane movement, or
+/// orbit around a fixed target (drag rotates, wheel zooms, WASD pans).
 pub const u8 FLYCAM_MODE_FLY = 0;
 pub const u8 FLYCAM_MODE_FPS = 1;
+pub const u8 FLYCAM_MODE_ORBIT = 2;
 
 /// Per-camera controller state. yaw/pitch are derived from the camera's
 /// position->target direction on attach, then owned by the controller.
@@ -37,6 +38,8 @@ pub struct FlyCam
     f32 pitch;
     f32 speed;
     f32 speedMul;
+    f32 orbitDist;
+    Vec3 orbitTarget;
     u8 mode;
     bool enabled;
 }
@@ -72,6 +75,8 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
     MuFlyCam.speed = FLYCAM_BASE_SPEED;
     MuFlyCam.speedMul = 1.0f;
+    MuFlyCam.orbitDist = 5.0f;
+    MuFlyCam.orbitTarget = Vec3::zero();
     MuFlyCam.mode = FLYCAM_MODE_FLY;
     MuFlyCam.enabled = true;
     MuFlyCamReady = true;
@@ -86,10 +91,19 @@ pub void flyCamDetach()
     MuFlyCamReady = false;
 }
 
-/// Switches between free-fly and first-person ground-plane movement.
+/// Switches controller mode. Entering orbit mode seeds the target and
+/// distance from the camera's current view.
 pub void flyCamSetMode(u8 mode)
 {
-    if (mode == FLYCAM_MODE_FPS) MuFlyCam.mode = FLYCAM_MODE_FPS;
+    if (mode == FLYCAM_MODE_ORBIT && MuFlyCam.mode != FLYCAM_MODE_ORBIT &&
+        MuFlyCam.cam != null)
+    {
+        MuFlyCam.orbitTarget = MuFlyCam.cam->target;
+        Vec3 d = MuFlyCam.cam->position.sub(MuFlyCam.orbitTarget);
+        MuFlyCam.orbitDist = d.length();
+        if (MuFlyCam.orbitDist < 0.1f) MuFlyCam.orbitDist = 0.1f;
+    }
+    if (mode <= FLYCAM_MODE_ORBIT) MuFlyCam.mode = mode;
     else MuFlyCam.mode = FLYCAM_MODE_FLY;
 }
 
@@ -112,6 +126,45 @@ Vec3 _flyCamForward()
         cp * F32::sin(MuFlyCam.yaw),
         F32::sin(MuFlyCam.pitch),
         cp * F32::cos(MuFlyCam.yaw));
+}
+
+/// Orbit mode: wheel zooms, move.* pans the target on all three axes.
+/// The camera is placed at target - forward * orbitDist each frame.
+void _flyCamOrbitUpdate(InputState* input, Camera* cam, Vec3 forward,
+    Vec3 worldUp, f32 dt)
+{
+    if (input->wheelY != 0.0f)
+    {
+        MuFlyCam.orbitDist = F32::clamp(
+            MuFlyCam.orbitDist * (1.0f - input->wheelY * 0.12f),
+            0.5f, 200.0f);
+    }
+
+    Vec3 moveFwd = Vec3::new(forward.x, 0.0f, forward.z);
+    if (moveFwd.lengthSq() < 1e-8f)
+        moveFwd = Vec3::new(0.0f, 0.0f, 1.0f);
+    else
+        moveFwd = moveFwd.normalize();
+    Vec3 right = moveFwd.cross(worldUp);
+    if (right.lengthSq() < 1e-8f)
+        right = Vec3::new(1.0f, 0.0f, 0.0f);
+    else
+        right = right.normalize();
+
+    f32 base = cvarGetFloat("flycam.speed");
+    if (base <= 0.0f) base = FLYCAM_BASE_SPEED;
+    f32 move = base * MuFlyCam.speedMul * dt;
+    Vec3 delta = Vec3::zero();
+    if (actionDown("move.forward", input)) delta = delta.add(moveFwd.scale(move));
+    if (actionDown("move.back", input)) delta = delta.sub(moveFwd.scale(move));
+    if (actionDown("move.right", input)) delta = delta.add(right.scale(move));
+    if (actionDown("move.left", input)) delta = delta.sub(right.scale(move));
+    if (actionDown("move.up", input)) delta = delta.add(worldUp.scale(move));
+    if (actionDown("move.down", input)) delta = delta.sub(worldUp.scale(move));
+    if (delta.lengthSq() > 0.0f) MuFlyCam.orbitTarget = MuFlyCam.orbitTarget.add(delta);
+
+    cam->target = MuFlyCam.orbitTarget;
+    cam->position = MuFlyCam.orbitTarget.sub(forward.scale(MuFlyCam.orbitDist));
 }
 
 /// Advances the bound camera by one frame of input. Safe headless and when
@@ -151,6 +204,13 @@ pub void flyCamUpdate(InputState* input, f32 dt)
 
     Vec3 forward = _flyCamForward();
     Vec3 worldUp = Vec3::new(0.0f, 1.0f, 0.0f);
+
+    if (MuFlyCam.mode == FLYCAM_MODE_ORBIT)
+    {
+        _flyCamOrbitUpdate(input, cam, forward, worldUp, dt);
+        return;
+    }
+
     // FPS mode moves along the horizontal projection of the view direction
     // but still pitches the camera itself.
     Vec3 moveFwd = forward;

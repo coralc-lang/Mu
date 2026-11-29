@@ -40,6 +40,8 @@ use render::bgfx {
 };
 use render::bgfx_device { bgfxIsReady };
 use engine::demo { demoStart, demoUpdate, demoShutdown };
+use engine::sceneload { sceneLoadText };
+use std::fs { readFileToString, IoError };
 use render::debug_draw { debugDrawInit, debugDrawShutdown };
 use engine::state {
     MuScene, MuRenderer, MuLoop, MuPhysics,
@@ -69,6 +71,7 @@ pub void engineInitCore()
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
     cameraInitDefault();
+    engineLoadSceneFile();
 
     // Console variables: defaults here, MU_CVAR_<NAME> env overrides win.
     // MU_CVARS=1 dumps the table once at startup.
@@ -210,7 +213,31 @@ pub bool engineInitDemo()
     bool demoStarted = demoStart(&MuScene, platformWidth(), platformHeight());
     if (demoStarted) logInfo("demo: lit cube scene started");
     else logError("demo: scene start failed");
+
     return demoStarted;
+}
+
+/// Optional text scene layered into MuScene: MU_SCENE=path/to/file.scene.
+/// Renderer-agnostic, so it runs in engineInitCore even headless.
+pub void engineLoadSceneFile()
+{
+    Option<String> sceneEnv = get("MU_SCENE");
+    if (!sceneEnv.isSome()) return;
+    String sp = sceneEnv.unwrap();
+    Result<String, IoError> text = readFileToString(
+        str::fromParts(sp.ptr, sp.len));
+    if (!text.isOk())
+    {
+        logError("scene: file read failed");
+        return;
+    }
+    String body = text.unwrap();
+    Result<u32, str> loaded = sceneLoadText(&MuScene,
+        str::fromParts(body.ptr, body.len));
+    if (loaded.isOk())
+        println("[mu] scene: loaded {} entities from file", loaded.unwrap());
+    else
+        logError("scene: parse failed");
 }
 
 /// Wires the loop: the renderer's draw hook fires per frame (extract

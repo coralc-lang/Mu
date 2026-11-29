@@ -12,7 +12,7 @@ use scene::components {
 use platform::platform { platformWidth, platformHeight, platformInput };
 use engine::flycam {
     flyCamAttach, flyCamUpdate, flyCamDetach, flyCamSetMode,
-    FLYCAM_MODE_FPS
+    FLYCAM_MODE_FPS, FLYCAM_MODE_ORBIT
 };
 use core::cvar { cvarGetBool, cvarGetStr };
 use render::resources {
@@ -210,9 +210,12 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     DemoCamera->position = Vec3::new(0.0f, 3.2f, 7.0f);
     DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
     flyCamAttach(DemoCamera);
-    // camera.controller = "fps" selects first-person ground-plane movement.
-    if (equalsIgnoreCase(cvarGetStr("camera.controller"), "fps"))
+    // camera.controller = "fps"|"orbit" selects the controller mode.
+    str camMode = cvarGetStr("camera.controller");
+    if (equalsIgnoreCase(camMode, "fps"))
         flyCamSetMode(FLYCAM_MODE_FPS);
+    else if (equalsIgnoreCase(camMode, "orbit"))
+        flyCamSetMode(FLYCAM_MODE_ORBIT);
     scene->update(0.0f);
 
     DemoReady = true;

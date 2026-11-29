@@ -2,4 +2,5 @@ pub mod state = use state;
 pub mod bootstrap = use bootstrap;
 pub mod demo = use demo;
 pub mod flycam = use flycam;
+pub mod sceneload = use sceneload;
 pub mod main = use main;

@@ -161,9 +161,9 @@ Last updated: 2026-11-18
   gamepad and mouse capture remain
 - [x] Input: named rebindable action map (`platform/actions.crl`), runtime
   rebinding, synthetic events (`inputInjectKey`/`inputInjectMouse`)
-- [~] Gameplay: fly + first-person camera modes (`engine/flycam.crl`,
-  RMB-look + action-map movement + wheel speed; `camera.controller` cvar
-  selects); orbit/third-person and editor camera remain
+- [~] Gameplay: fly/FPS/orbit camera modes (`engine/flycam.crl`,
+  RMB-look + action-map movement + wheel; `camera.controller` cvar);
+  third-person follow and editor camera remain
 - [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms
 - [~] Physics: contact events via Jolt ContactListener -> entity-pair queue
   (`physics/contacts.crl`, drained by `contactDrain`); triggers via
@@ -172,7 +172,9 @@ Last updated: 2026-11-18
 
 ### Scene data
 
-- [ ] Scene format: text diffable scene/prefab grammar, versioned header, runtime loader
+- [~] Scene format: text grammar + runtime loader (`engine/sceneload.crl`,
+  `MU_SCENE=` env); versioned header, named parents, typed component blocks.
+  Writer/prefab-instance overrides remain
 - [ ] Scene identity: entity id recycling with generations, dangling-handle safety
 - [ ] Scene storage: revisit archetypes vs per-type arrays at first perf need
 

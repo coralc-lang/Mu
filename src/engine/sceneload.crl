@@ -1,0 +1,570 @@
+/* Text scene loader (ENGINE.md §15): one file = one scene/prefab, versioned
+   header, entity blocks with named parents and typed component blocks.
+   Grammar v1:
+
+     scene "Name" version=1
+     entity "Sun" parent="Root" {    # parent optional, by name, pre-brace
+         transform { position = 1 2 3
+                     rotation = 0 0 0 1
+                     scale = 1 1 1 }
+         light { kind = directional|point  color = r g b  intensity = 1 }
+         mesh_renderer { prim = cube|plane|sphere|capsule
+                         mesh = 0  material = 0 }
+         camera { fov = 60  near = 0.1  far = 100  aspect = 1.78 }
+         rigid_body { motion = static|dynamic|kinematic
+                      mass = 1  velocity = 0 0 0 }
+         collider { shape = box|sphere|capsule
+                    half_extent = x y z  radius = r }
+     }
+
+   `#` starts a comment. Files never contain runtime ids; parents resolve
+   by entity name within the file. Unknown component blocks are skipped
+   with their contents consumed, so newer files still parse. */
+
+use math::math { Vec3, Quat };
+use scene::scene { Scene, EntityId, Transform, ComponentStore, NIL };
+use scene::components {
+    Camera, MeshRenderer, Light, RigidBody, Collider,
+    cameraStore, meshRendererStore, lightStore,
+    rigidBodyStore, colliderStore,
+    LIGHT_DIRECTIONAL, LIGHT_POINT,
+    BODY_STATIC, BODY_DYNAMIC, BODY_KINEMATIC,
+    COLLIDER_BOX, COLLIDER_SPHERE, COLLIDER_CAPSULE
+};
+use render::primitives { PRIM_CUBE, PRIM_PLANE, PRIM_SPHERE, PRIM_CAPSULE };
+use std::result { Result };
+use std::strutil { trim };
+import std::ios { println };
+
+// --- tokenizer ---
+
+const u8 TK_EOF = 0;
+const u8 TK_IDENT = 1;
+const u8 TK_STRING = 2;
+const u8 TK_NUMBER = 3;
+const u8 TK_LBRACE = 4;
+const u8 TK_RBRACE = 5;
+const u8 TK_EQUALS = 6;
+
+struct Tok
+{
+    u8 kind;
+    str text;
+    f32 num;
+}
+
+struct Lexer
+{
+    str src;
+    usize pos;
+}
+
+usize _skipWs(Lexer* lx)
+{
+    while (lx->pos < lx->src.len)
+    {
+        u8 c = lx->src.ptr[lx->pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { lx->pos++; continue; }
+        if (c == '#')
+        {
+            while (lx->pos < lx->src.len && lx->src.ptr[lx->pos] != '\n') lx->pos++;
+            continue;
+        }
+        if (c == '/' && lx->pos + 1 < lx->src.len && lx->src.ptr[lx->pos + 1] == '/')
+        {
+            while (lx->pos < lx->src.len && lx->src.ptr[lx->pos] != '\n') lx->pos++;
+            continue;
+        }
+        break;
+    }
+    return lx->pos;
+}
+
+f32 _parseF32(str t)
+{
+    usize i = 0;
+    bool neg = false;
+    if (i < t.len && (t.ptr[i] == '-' || t.ptr[i] == '+'))
+    {
+        neg = t.ptr[i] == '-';
+        i++;
+    }
+    f64 r = 0.0;
+    while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+    {
+        r = r * 10.0 + (f64)(t.ptr[i] - '0');
+        i++;
+    }
+    if (i < t.len && t.ptr[i] == '.')
+    {
+        i++;
+        f64 place = 0.1;
+        while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+        {
+            r = r + (f64)(t.ptr[i] - '0') * place;
+            place = place * 0.1;
+            i++;
+        }
+    }
+    if (i < t.len && (t.ptr[i] == 'e' || t.ptr[i] == 'E'))
+    {
+        i++;
+        bool eneg = false;
+        if (i < t.len && (t.ptr[i] == '-' || t.ptr[i] == '+'))
+        {
+            eneg = t.ptr[i] == '-';
+            i++;
+        }
+        i32 e = 0;
+        while (i < t.len && t.ptr[i] >= '0' && t.ptr[i] <= '9')
+        {
+            e = e * 10 + (i32)(t.ptr[i] - '0');
+            i++;
+        }
+        f64 m = 1.0;
+        for (i32 k = 0; k < e; k++) m = m * (eneg ? 0.1 : 10.0);
+        r = r * m;
+    }
+    return (f32)(neg ? -r : r);
+}
+
+Tok _nextTok(Lexer* lx)
+{
+    _skipWs(lx);
+    Tok t = Tok { .kind = TK_EOF, .text = str::fromParts(lx->src.ptr + lx->pos, 0), .num = 0.0f };
+    if (lx->pos >= lx->src.len) return t;
+
+    u8 c = lx->src.ptr[lx->pos];
+    if (c == '{') { lx->pos++; t.kind = TK_LBRACE; return t; }
+    if (c == '}') { lx->pos++; t.kind = TK_RBRACE; return t; }
+    if (c == '=') { lx->pos++; t.kind = TK_EQUALS; return t; }
+    if (c == '"')
+    {
+        lx->pos++;
+        usize start = lx->pos;
+        while (lx->pos < lx->src.len && lx->src.ptr[lx->pos] != '"') lx->pos++;
+        t.kind = TK_STRING;
+        t.text = str::fromParts(lx->src.ptr + start, lx->pos - start);
+        if (lx->pos < lx->src.len) lx->pos++;
+        return t;
+    }
+
+    bool isNum = (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.';
+    if (isNum)
+    {
+        usize start = lx->pos;
+        lx->pos++;
+        while (lx->pos < lx->src.len)
+        {
+            u8 d = lx->src.ptr[lx->pos];
+            if ((d >= '0' && d <= '9') || d == '.' || d == '-' || d == '+' ||
+                d == 'e' || d == 'E') { lx->pos++; continue; }
+            break;
+        }
+        t.kind = TK_NUMBER;
+        t.text = str::fromParts(lx->src.ptr + start, lx->pos - start);
+        t.num = _parseF32(t.text);
+        return t;
+    }
+
+    usize start = lx->pos;
+    while (lx->pos < lx->src.len)
+    {
+        u8 d = lx->src.ptr[lx->pos];
+        if ((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') ||
+            (d >= '0' && d <= '9') || d == '_' || d == '.') { lx->pos++; continue; }
+        break;
+    }
+    t.kind = TK_IDENT;
+    t.text = str::fromParts(lx->src.ptr + start, lx->pos - start);
+    return t;
+}
+
+// --- parser state ---
+
+Lexer MuSceneLexer;
+Tok MuSceneTok;
+bool MuSceneHasTok = false;
+str[256] MuSceneNames;
+EntityId[256] MuSceneIds;
+u32 MuSceneNameCount = 0;
+
+Tok _peekTok()
+{
+    if (!MuSceneHasTok)
+    {
+        MuSceneTok = _nextTok(&MuSceneLexer);
+        MuSceneHasTok = true;
+    }
+    return MuSceneTok;
+}
+
+Tok _takeTok()
+{
+    Tok t = _peekTok();
+    MuSceneHasTok = false;
+    return t;
+}
+
+bool _accept(u8 kind)
+{
+    if (_peekTok().kind != kind) return false;
+    _takeTok();
+    return true;
+}
+
+f32 _numAfterEquals()
+{
+    // caller already consumed `key =`; reads one number token
+    Tok t = _takeTok();
+    return t.num;
+}
+
+Vec3 _vec3AfterEquals()
+{
+    return Vec3::new(_numAfterEquals(), _numAfterEquals(), _numAfterEquals());
+}
+
+// Reads `key = v1 v2 v3` style values until the next ident/}/EOF at depth 0.
+// Component bodies are flat `key = values` lines; values are numbers or
+// idents/strings consumed by the per-component readers below.
+
+void _skipValue()
+{
+    // consume tokens until } or a token that starts the next key.
+    // Keys are IDENT followed by '='; values never contain '='.
+    while (true)
+    {
+        Tok t = _peekTok();
+        if (t.kind == TK_RBRACE || t.kind == TK_EOF) return;
+        // lookahead: IDENT '=' means next key
+        if (t.kind == TK_IDENT)
+        {
+            Lexer save = MuSceneLexer;
+            Tok saveTok = MuSceneTok;
+            bool saveHas = MuSceneHasTok;
+            _takeTok();
+            if (_peekTok().kind == TK_EQUALS)
+            {
+                MuSceneLexer = save;
+                MuSceneTok = saveTok;
+                MuSceneHasTok = saveHas;
+                return;
+            }
+            MuSceneLexer = save;
+            MuSceneTok = saveTok;
+            MuSceneHasTok = saveHas;
+        }
+        _takeTok();
+    }
+}
+
+// --- component block readers ---
+// Each reads `key = values` pairs until '}' and writes into the store slot.
+
+void _readTransform(EntityId id, Scene* scene)
+{
+    Transform t = Transform::zero();
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        if (key.text.ptr[0] == 'p') // position
+            t.position = _vec3AfterEquals();
+        else if (key.text.ptr[0] == 'r') // rotation quat
+        {
+            f32 x = _numAfterEquals(); f32 y = _numAfterEquals();
+            f32 z = _numAfterEquals(); f32 w = _numAfterEquals();
+            t.rotation = Quat::new(x, y, z, w);
+        }
+        else if (key.text.ptr[0] == 's') // scale
+            t.scale = _vec3AfterEquals();
+        else
+            _skipValue();
+    }
+    _accept(TK_RBRACE);
+    scene->setLocal(id, t);
+}
+
+void _readLight(EntityId id)
+{
+    ComponentStore* store = lightStore();
+    store->add(id);
+    Light* L = (Light*)store->get(id).unwrap();
+    L->kind = LIGHT_DIRECTIONAL;
+    L->color = Vec3::new(1.0f, 1.0f, 1.0f);
+    L->intensity = 1.0f;
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        Tok v = _takeTok();
+        if (key.text.len >= 4 && key.text.ptr[0] == 'k')
+        {
+            L->kind = (v.text.len >= 5 && v.text.ptr[0] == 'p')
+                ? LIGHT_POINT : LIGHT_DIRECTIONAL;
+        }
+        else if (key.text.len >= 5 && key.text.ptr[0] == 'c')
+        {
+            // color = r g b (first token already taken)
+            f32 r = v.num;
+            f32 g = _numAfterEquals();
+            f32 b = _numAfterEquals();
+            L->color = Vec3::new(r, g, b);
+        }
+        else if (key.text.len >= 1 && key.text.ptr[0] == 'i')
+        {
+            L->intensity = v.num;
+        }
+        else
+        {
+            // already consumed one value token; skip the rest of the value
+            _skipValue();
+        }
+    }
+    _accept(TK_RBRACE);
+}
+
+void _readMeshRenderer(EntityId id)
+{
+    ComponentStore* store = meshRendererStore();
+    store->add(id);
+    MeshRenderer* m = (MeshRenderer*)store->get(id).unwrap();
+    m->mesh = 0; m->material = 0; m->prim = 0;
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        Tok v = _takeTok();
+        if (key.text.len >= 4 && key.text.ptr[0] == 'p')
+        {
+            if (v.text.len >= 5 && v.text.ptr[0] == 'p') m->prim = PRIM_PLANE;
+            else if (v.text.len >= 6 && v.text.ptr[0] == 's') m->prim = PRIM_SPHERE;
+            else if (v.text.len >= 7 && v.text.ptr[0] == 'c') m->prim = PRIM_CAPSULE;
+            else m->prim = PRIM_CUBE;
+        }
+        else if (key.text.len >= 1 && key.text.ptr[0] == 'm' &&
+                 key.text.len > 1 && key.text.ptr[1] == 'e')
+            m->mesh = (u32)v.num;
+        else if (key.text.len >= 1 && key.text.ptr[0] == 'm')
+            m->material = (u32)v.num;
+        else
+            _skipValue();
+    }
+    _accept(TK_RBRACE);
+}
+
+void _readCamera(EntityId id)
+{
+    ComponentStore* store = cameraStore();
+    store->add(id);
+    Camera* c = (Camera*)store->get(id).unwrap();
+    c->fovYRadians = 1.0471976f;
+    c->aspect = 1.7778f;
+    c->near = 0.1f;
+    c->far = 100.0f;
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        Tok v = _takeTok();
+        if (key.text.len >= 3 && key.text.ptr[0] == 'f' && key.text.ptr[1] == 'o')
+            c->fovYRadians = v.num * 0.0174533f;
+        else if (key.text.len >= 3 && key.text.ptr[0] == 'f' && key.text.ptr[1] == 'a')
+            c->far = v.num;
+        else if (key.text.len >= 4 && key.text.ptr[0] == 'n')
+            c->near = v.num;
+        else if (key.text.len >= 6 && key.text.ptr[0] == 'a')
+            c->aspect = v.num;
+        else
+            _skipValue();
+    }
+    _accept(TK_RBRACE);
+}
+
+void _readRigidBody(EntityId id)
+{
+    ComponentStore* store = rigidBodyStore();
+    store->add(id);
+    RigidBody* b = (RigidBody*)store->get(id).unwrap();
+    b->motionType = BODY_STATIC;
+    b->mass = 1.0f;
+    b->linearVelocity = Vec3::zero();
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        Tok v = _takeTok();
+        if (key.text.len >= 6 && key.text.ptr[0] == 'm')
+        {
+            if (v.text.len >= 7 && v.text.ptr[0] == 'd') b->motionType = BODY_DYNAMIC;
+            else if (v.text.len >= 10 && v.text.ptr[0] == 'k') b->motionType = BODY_KINEMATIC;
+            else b->motionType = BODY_STATIC;
+        }
+        else if (key.text.len >= 4 && key.text.ptr[0] == 'm')
+            b->mass = v.num;
+        else if (key.text.len >= 8 && key.text.ptr[0] == 'v')
+            b->linearVelocity = Vec3::new(v.num, _numAfterEquals(), _numAfterEquals());
+        else
+            _skipValue();
+    }
+    _accept(TK_RBRACE);
+}
+
+void _readCollider(EntityId id)
+{
+    ComponentStore* store = colliderStore();
+    store->add(id);
+    Collider* c = (Collider*)store->get(id).unwrap();
+    c->shape = COLLIDER_BOX;
+    c->halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
+    c->radius = 0.5f;
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) break;
+        if (!_accept(TK_EQUALS)) break;
+        Tok v = _takeTok();
+        if (key.text.len >= 5 && key.text.ptr[0] == 's')
+        {
+            if (v.text.len >= 6 && v.text.ptr[0] == 's') c->shape = COLLIDER_SPHERE;
+            else if (v.text.len >= 7 && v.text.ptr[0] == 'c') c->shape = COLLIDER_CAPSULE;
+            else c->shape = COLLIDER_BOX;
+        }
+        else if (key.text.len >= 11 && key.text.ptr[0] == 'h')
+            c->halfExtent = Vec3::new(v.num, _numAfterEquals(), _numAfterEquals());
+        else if (key.text.len >= 6 && key.text.ptr[0] == 'r')
+            c->radius = v.num;
+        else
+            _skipValue();
+    }
+    _accept(TK_RBRACE);
+}
+
+// --- entity + document ---
+
+void _registerName(str name, EntityId id)
+{
+    if (MuSceneNameCount >= 256) return;
+    MuSceneNames[MuSceneNameCount] = name;
+    MuSceneIds[MuSceneNameCount] = id;
+    MuSceneNameCount = MuSceneNameCount + 1;
+}
+
+EntityId _findName(str name)
+{
+    for (u32 i = 0; i < MuSceneNameCount; i++)
+    {
+        str n = MuSceneNames[i];
+        if (n.len == name.len)
+        {
+            bool same = true;
+            for (usize k = 0; k < n.len; k++)
+                if (n.ptr[k] != name.ptr[k]) { same = false; break; }
+            if (same) return MuSceneIds[i];
+        }
+    }
+    return NIL;
+}
+
+void _readEntity(Scene* scene)
+{
+    // `entity "Name" { ... }` — name token already known to be 'entity'
+    Tok nameTok = _takeTok();
+    str name = nameTok.text;
+
+    Option<EntityId> created = scene->create();
+    if (!created.isSome()) return;
+    EntityId id = created.unwrap();
+    _registerName(name, id);
+
+    // optional leading `parent = "Name"` or bare keys until first '{'
+    EntityId parent = NIL;
+    while (_peekTok().kind != TK_LBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok key = _takeTok();
+        if (key.kind != TK_IDENT) continue;
+        if (!_accept(TK_EQUALS)) continue;
+        Tok v = _takeTok();
+        if (v.kind == TK_STRING)
+        {
+            parent = _findName(v.text);
+            if (parent == NIL)
+            {
+                // forward reference: parents must precede children in v1
+                println("[mu:error] scene: unknown parent");
+            }
+        }
+        else
+        {
+            _skipValue();
+        }
+    }
+    if (parent != NIL) scene->setParent(id, parent);
+
+    _accept(TK_LBRACE);
+    // component blocks until matching '}'
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok block = _takeTok();
+        if (block.kind != TK_IDENT) break;
+        _accept(TK_LBRACE);
+        str bn = block.text;
+        if (bn.len >= 2 && bn.ptr[0] == 't' && bn.ptr[1] == 'r') _readTransform(id, scene);
+        else if (bn.len >= 2 && bn.ptr[0] == 'l' && bn.ptr[1] == 'i') _readLight(id);
+        else if (bn.len >= 2 && bn.ptr[0] == 'm' && bn.ptr[1] == 'e') _readMeshRenderer(id);
+        else if (bn.len >= 2 && bn.ptr[0] == 'c' && bn.ptr[1] == 'a') _readCamera(id);
+        else if (bn.len >= 2 && bn.ptr[0] == 'r' && bn.ptr[1] == 'i') _readRigidBody(id);
+        else if (bn.len >= 2 && bn.ptr[0] == 'c' && bn.ptr[1] == 'o') _readCollider(id);
+        else
+        {
+            // unknown block: consume to its '}'
+            u32 depth = 1;
+            while (depth > 0)
+            {
+                Tok t = _takeTok();
+                if (t.kind == TK_LBRACE) depth++;
+                else if (t.kind == TK_RBRACE) depth--;
+                else if (t.kind == TK_EOF) break;
+            }
+        }
+    }
+    _accept(TK_RBRACE);
+}
+
+/// Parses scene text into `scene`. Returns the number of entities created,
+/// or Err with a static reason on malformed input.
+pub Result<u32, str> sceneLoadText(Scene* scene, str text)
+{
+    if (scene == null) return Result<u32, str>::Err { .error = "scene: null scene" };
+    MuSceneLexer = Lexer { .src = text, .pos = 0 };
+    MuSceneHasTok = false;
+    MuSceneNameCount = 0;
+
+    // header: `scene "Name" version=N` — header keys are optional
+    Tok first = _takeTok();
+    if (first.kind != TK_IDENT || first.text.len < 5 || first.text.ptr[0] != 's')
+        return Result<u32, str>::Err { .error = "scene: missing 'scene' header" };
+
+    u32 before = scene->count;
+    while (_peekTok().kind != TK_EOF)
+    {
+        Tok t = _peekTok();
+        if (t.kind == TK_IDENT && t.text.len >= 6 && t.text.ptr[0] == 'e')
+        {
+            _takeTok();
+            _readEntity(scene);
+        }
+        else
+        {
+            // header fields / stray tokens: consume one token
+            _takeTok();
+        }
+    }
+    return Result<u32, str>::Ok { .value = scene->count - before };
+}
