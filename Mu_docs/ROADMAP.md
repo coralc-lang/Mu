@@ -161,8 +161,9 @@ Last updated: 2026-11-18
   gamepad and mouse capture remain
 - [x] Input: named rebindable action map (`platform/actions.crl`), runtime
   rebinding, synthetic events (`inputInjectKey`/`inputInjectMouse`)
-- [~] Gameplay: fly camera controller (`engine/flycam.crl`, RMB-look + WASD + wheel speed);
-  orbit/first-person/third-person and editor camera remain
+- [~] Gameplay: fly + first-person camera modes (`engine/flycam.crl`,
+  RMB-look + action-map movement + wheel speed; `camera.controller` cvar
+  selects); orbit/third-person and editor camera remain
 - [ ] Gameplay: Jolt character controller movement, jump, stairs/slopes, moving platforms
 - [~] Physics: contact events via Jolt ContactListener -> entity-pair queue
   (`physics/contacts.crl`, drained by `contactDrain`); triggers/sensors, joints, ragdolls remain

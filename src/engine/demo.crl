@@ -10,8 +10,11 @@ use scene::components {
     LIGHT_DIRECTIONAL, LIGHT_POINT
 };
 use platform::platform { platformWidth, platformHeight, platformInput };
-use engine::flycam { flyCamAttach, flyCamUpdate, flyCamDetach };
-use core::cvar { cvarGetBool };
+use engine::flycam {
+    flyCamAttach, flyCamUpdate, flyCamDetach, flyCamSetMode,
+    FLYCAM_MODE_FPS
+};
+use core::cvar { cvarGetBool, cvarGetStr };
 use render::resources {
     MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
     INVALID_MESH, INVALID_MATERIAL, INVALID_PROGRAM, INVALID_SHADER,
@@ -37,6 +40,7 @@ import std::fs { IoError };
 import std::result { Result };
 import core::cchar { cchar };
 import std::ios { println };
+use std::strutil { equalsIgnoreCase };
 
 u8[4096] DemoVertBlob;
 u8[4096] DemoFragBlob;
@@ -206,6 +210,9 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     DemoCamera->position = Vec3::new(0.0f, 3.2f, 7.0f);
     DemoCamera->target = Vec3::new(0.0f, 0.8f, 0.0f);
     flyCamAttach(DemoCamera);
+    // camera.controller = "fps" selects first-person ground-plane movement.
+    if (equalsIgnoreCase(cvarGetStr("camera.controller"), "fps"))
+        flyCamSetMode(FLYCAM_MODE_FPS);
     scene->update(0.0f);
 
     DemoReady = true;

@@ -23,6 +23,11 @@ pub const f32 FLYCAM_MAX_SPEED = 60.0f;
 /// Pitch clamp keeps lookAt well-defined (no straight-up/down flip).
 const f32 FLYCAM_PITCH_LIMIT = 1.55f;
 
+/// Controller modes: free flight, or first-person where movement stays on
+/// the ground plane while the view keeps full pitch.
+pub const u8 FLYCAM_MODE_FLY = 0;
+pub const u8 FLYCAM_MODE_FPS = 1;
+
 /// Per-camera controller state. yaw/pitch are derived from the camera's
 /// position->target direction on attach, then owned by the controller.
 pub struct FlyCam
@@ -32,6 +37,7 @@ pub struct FlyCam
     f32 pitch;
     f32 speed;
     f32 speedMul;
+    u8 mode;
     bool enabled;
 }
 
@@ -66,6 +72,7 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
     MuFlyCam.speed = FLYCAM_BASE_SPEED;
     MuFlyCam.speedMul = 1.0f;
+    MuFlyCam.mode = FLYCAM_MODE_FLY;
     MuFlyCam.enabled = true;
     MuFlyCamReady = true;
     return true;
@@ -77,6 +84,13 @@ pub void flyCamDetach()
     MuFlyCam.cam = null;
     MuFlyCam.enabled = false;
     MuFlyCamReady = false;
+}
+
+/// Switches between free-fly and first-person ground-plane movement.
+pub void flyCamSetMode(u8 mode)
+{
+    if (mode == FLYCAM_MODE_FPS) MuFlyCam.mode = FLYCAM_MODE_FPS;
+    else MuFlyCam.mode = FLYCAM_MODE_FLY;
 }
 
 /// Re-seeds yaw/pitch from the camera's current direction (e.g. after
@@ -137,7 +151,18 @@ pub void flyCamUpdate(InputState* input, f32 dt)
 
     Vec3 forward = _flyCamForward();
     Vec3 worldUp = Vec3::new(0.0f, 1.0f, 0.0f);
-    Vec3 right = forward.cross(worldUp);
+    // FPS mode moves along the horizontal projection of the view direction
+    // but still pitches the camera itself.
+    Vec3 moveFwd = forward;
+    if (MuFlyCam.mode == FLYCAM_MODE_FPS)
+    {
+        moveFwd = Vec3::new(forward.x, 0.0f, forward.z);
+        if (moveFwd.lengthSq() < 1e-8f)
+            moveFwd = Vec3::new(0.0f, 0.0f, 1.0f);
+        else
+            moveFwd = moveFwd.normalize();
+    }
+    Vec3 right = moveFwd.cross(worldUp);
     if (right.lengthSq() < 1e-8f)
         right = Vec3::new(1.0f, 0.0f, 0.0f);
     else
@@ -145,12 +170,18 @@ pub void flyCamUpdate(InputState* input, f32 dt)
 
     f32 move = MuFlyCam.speed * dt;
     Vec3 delta = Vec3::zero();
-    if (actionDown("move.forward", input)) delta = delta.add(forward.scale(move));
-    if (actionDown("move.back", input)) delta = delta.sub(forward.scale(move));
+    if (actionDown("move.forward", input)) delta = delta.add(moveFwd.scale(move));
+    if (actionDown("move.back", input)) delta = delta.sub(moveFwd.scale(move));
     if (actionDown("move.right", input)) delta = delta.add(right.scale(move));
     if (actionDown("move.left", input)) delta = delta.sub(right.scale(move));
-    if (actionDown("move.up", input)) delta = delta.add(worldUp.scale(move));
-    if (actionDown("move.down", input)) delta = delta.sub(worldUp.scale(move));
+    // Vertical move is fly-mode only; in FPS mode jump belongs to the
+    // character controller, not the camera.
+    if (MuFlyCam.mode == FLYCAM_MODE_FLY &&
+        actionDown("move.up", input))
+        delta = delta.add(worldUp.scale(move));
+    if (MuFlyCam.mode == FLYCAM_MODE_FLY &&
+        actionDown("move.down", input))
+        delta = delta.sub(worldUp.scale(move));
 
     if (delta.lengthSq() > 0.0f)
     {

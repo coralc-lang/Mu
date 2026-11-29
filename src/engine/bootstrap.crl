@@ -15,7 +15,8 @@
 
 use core::core { Loop, logInfo, logError };
 use core::cvar {
-    cvarAddBool, cvarAddInt, cvarAddFloat, cvarDump, cvarCount, cvarGetBool
+    cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr, cvarDump, cvarCount,
+    cvarGetBool
 };
 use core::profiler { profDump };
 use math::math { Vec3 };
@@ -75,6 +76,7 @@ pub void engineInitCore()
     cvarAddBool("debug.showAxes", true);
     cvarAddFloat("flycam.speed", 6.0f);
     cvarAddBool("prof.enabled", false);
+    cvarAddStr("camera.controller", "fly");
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
