@@ -40,6 +40,10 @@ use physics::body {
 use physics::queries {
     raycast, sphereCast, overlapSphere, RayHit, ShapeCastHit, OverlapHit
 };
+use physics::vehicle {
+    VehicleDesc, vehicleCreate, vehicleDrive, vehicleThrottle,
+    vehicleDestroy, vehicleWheelCount, defaultVehicleDesc
+};
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
     contactEventIsTrigger, contactEntityIsSensor,
@@ -806,6 +810,32 @@ pub void runPhysics()
     for (u32 i = 0; i < ovn && i < 8; i++)
         if (ov[i].entity == capE) foundCap = true;
     check(ovn >= 1 && foundCap, "overlap sphere finds resting capsule");
+
+    // vehicle: chassis spawns, 4 wheels attach, throttle moves it
+    // forward (+Z) while staying on the slab
+    Option<EntityId> vo = scene.create();
+    check(vo.isSome(), "vehicle entity");
+    EntityId ve = vo.unwrap();
+    scene.entities[entityIndex(ve)].local.position =
+        Vec3::new(-15.0f, 3.0f, 15.0f);
+    VehicleDesc vdesc = defaultVehicleDesc();
+    check(vehicleCreate(&world, ve, &vdesc), "vehicle created");
+    check(vehicleWheelCount(&world, ve) == 4, "vehicle has 4 wheels");
+    check(vehicleDrive(&world, ve, 1.0f, 0.0f, 0.0f, 0.0f),
+        "vehicle drive input accepted");
+    f32 vz0 = scene.entities[entityIndex(ve)].local.position.z;
+    for (i32 i = 0; i < 240; i++)
+    {
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    Vec3 vpos = scene.entities[entityIndex(ve)].local.position;
+    check(vpos.z - vz0 > 0.5f, "vehicle drove forward");
+    check(vpos.y > 0.2f && vpos.y < 2.0f, "vehicle stayed on ground");
+    check(vehicleDestroy(&world, ve), "vehicle detached");
+    check(vehicleWheelCount(&world, ve) == 0, "vehicle gone after destroy");
+    check(vehicleThrottle(&world, ve, 1.0f) == false,
+        "drive on missing vehicle rejected");
 
     // contact-point snapshots: the box landing on the ground produced
     // added-phase manifolds; at least one event pairs be/ge with a

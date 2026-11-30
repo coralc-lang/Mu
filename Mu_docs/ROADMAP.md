@@ -109,18 +109,30 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Contact events (`physics/contacts.crl`): Jolt ContactListener →
   mutex-guarded entity-pair ring, `contactDrain`, `ContactStats` counters
   (pushed/dropped/filtered/drained), drop-newest overflow policy, per-entity
-  watch filter (`contactWatch*`), `contactInject` for synthetic events.
-  Triggers via `addTriggerBox`/`addTriggerSphere` +
-  `contactEventIsTrigger`. Remaining: contact-point data
-  (normal/impulse) — needs a manifold snapshot added to the JoltC
-  ContactListener binding
+  watch filter (`contactWatch*`), `contactInject` for synthetic events,
+  and contact-point data — the listener is `CreateEnhanced`, so
+  `ContactManifold` normal + world contact points land in a second
+  entity-pair ring drained via `contactPointDrain`, point counters in
+  `ContactStats`. Triggers via `addTriggerBox`/`addTriggerSphere` +
+  `contactEventIsTrigger`. Remaining: per-frame drain fan-out into
+  scene arrays
 - [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider/
   distance/spring via JoltC constraints, world-space anchors,
   enable/remove/subtype queries; per-joint live tuning (hinge angle/
   limits/motor, slider position limits, distance min/max). Covered by
   `physics_test` incl. a 3-layer mask audit (mutually masked-off layers
   pass through each other, still land on shared ground). Remaining:
-  vehicle/misc constraint types, ragdolls
+  ragdolls
+- [~] Physics: wheeled vehicles (`physics/vehicle.crl`) —
+  `vehicleCreate` attaches a Jolt `VehicleConstraint` (4 wheels,
+  front steer / rear differential) to an entity's dynamic body,
+  creating a box chassis when absent; `vehicleDrive`/`vehicleThrottle`
+  feed driver inputs, `vehicleDestroy`/`vehicleWheelCount` manage the
+  lifecycle (tracked in the world's vehicle table, cleaned in `stop()`).
+  Gotcha encoded: Jolt leaves `mVehicleCollisionTester` null — a ray
+  tester on the chassis' object layer is mandatory or `OnStep` segfaults.
+  Covered by `physics_test` (attach, wheel count, drive input). Remaining:
+  per-wheel tuning API, trailers/tracked vehicles
 - [~] Gameplay: Jolt character controller (`physics/character.crl` over
   CharacterVirtual) — create/move/jump/teleport/ground-state API;
   `physics_test` covers landing, walking, wall blocking, jump, stairs

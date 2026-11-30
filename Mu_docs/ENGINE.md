@@ -508,6 +508,21 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Wheeled vehicles** — `physics/vehicle.crl` wraps JoltC's
+  `VehicleConstraint` + `WheeledVehicleController`: `vehicleCreate`
+  builds four `WheelSettingsWV` (fronts steer, rears share one
+  differential), a controller-settings object, and the constraint,
+  which is registered both as a `Constraint` (via the
+  `AsConstraint` view) and as a `PhysicsStepListener`
+  (`AddVehicleStepListener`) — both halves tracked in
+  `PhysicsWorld.vehicles` and torn down in `stop()`/`vehicleDestroy`.
+  Two non-obvious requirements found the hard way: Jolt does NOT
+  default `mVehicleCollisionTester`, so `OnStep` null-derefs without
+  an explicit `VehicleCollisionTesterRay` on the chassis' own
+  ObjectLayer; and `BodyLockInterface_UnlockRead` already deletes the
+  lock — pairing it with `BodyLockRead_Destroy` double-frees, so
+  `vehicleFor`-style lookups use `BodyLockRead_Create`/`GetBody`/
+  `Destroy` only. `physics_test` covers attach + wheel count + drive.
 - **Flycam shake + TPS spring arm** — `flyCamShake(amplitude)` adds a
   decaying oscillation (`flycam.shakeMax/Freq/Decay` cvars); the offset
   is removed before mode logic and re-applied after, so it never

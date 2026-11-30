@@ -6,3 +6,4 @@ pub mod layers = use layers;
 pub mod probe = use probe;
 pub mod queries = use queries;
 pub mod world = use world;
+pub mod vehicle = use vehicle;

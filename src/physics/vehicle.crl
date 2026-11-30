@@ -1,0 +1,311 @@
+/* Wheeled vehicles: JoltC VehicleConstraint + WheeledVehicleController
+   wrapped per entity. `vehicleCreate` attaches a 4-wheel constraint to
+   the entity's dynamic body (creating a box chassis when none exists);
+   `vehicleDrive` feeds driver inputs through the controller. The
+   constraint is both a Jolt Constraint (added via the constraint view)
+   and a PhysicsStepListener (registered separately) — both halves are
+   tracked in the world's vehicle table for stop() cleanup. */
+
+import std::ios { println };
+use math::math { Vec3 };
+use scene::scene { EntityId, entityIndex };
+use thirdparty::jolt {
+    VehicleConstraint, Constraint, Body,
+    WheelSettings, WheelSettingsWV, VehicleController,
+    WheeledVehicleController, WheeledVehicleControllerSettings,
+    VehicleConstraintSettings, VehicleDifferentialSettings, SpringSettings,
+    BodyLockInterface, BodyLockRead, VehicleCollisionTester,
+    SPRING_MODE_FREQUENCY_AND_DAMPING,
+    JoltC_VehicleConstraintSettings_Init,
+    JoltC_WheelSettingsWV_Create, JoltC_WheelSettings_Destroy,
+    JoltC_WheelSettings_SetPosition,
+    JoltC_WheelSettings_SetSuspensionDirection,
+    JoltC_WheelSettings_SetSteeringAxis,
+    JoltC_WheelSettings_SetWheelUp,
+    JoltC_WheelSettings_SetWheelForward,
+    JoltC_WheelSettings_SetSuspensionMinLength,
+    JoltC_WheelSettings_SetSuspensionMaxLength,
+    JoltC_WheelSettings_SetSuspensionPreloadLength,
+    JoltC_WheelSettings_SetSuspensionSpring,
+    JoltC_WheelSettings_SetRadius,
+    JoltC_WheelSettings_SetWidth,
+    JoltC_WheelSettingsWV_SetMaxSteerAngle,
+    JoltC_WheelSettingsWV_SetMaxBrakeTorque,
+    JoltC_WheelSettingsWV_SetMaxHandBrakeTorque,
+    JoltC_WheeledVehicleControllerSettings_Create,
+    JoltC_VehicleControllerSettings_Destroy,
+    JoltC_WheeledVehicleControllerSettings_SetDifferentials,
+    JoltC_VehicleConstraint_Create, JoltC_VehicleConstraint_AsConstraint,
+    JoltC_VehicleConstraint_Destroy,
+    JoltC_VehicleConstraint_GetWheelsCount,
+    JoltC_VehicleConstraint_GetController,
+    JoltC_PhysicsSystem_AddVehicleStepListener,
+    JoltC_PhysicsSystem_RemoveVehicleStepListener,
+    JoltC_VehicleConstraint_SetVehicleCollisionTester,
+    JoltC_VehicleCollisionTesterRay_Create,
+    JoltC_VehicleCollisionTester_Destroy,
+    JoltC_WheeledVehicleController_SetDriverInput,
+    JoltC_Constraint_Destroy,
+    JoltC_PhysicsSystem_GetBodyLockInterface,
+    JoltC_BodyLockRead_Create, JoltC_BodyLockRead_GetBody,
+    JoltC_BodyLockRead_Destroy,
+    JoltC_Body_IsDynamic,
+    JoltC_PhysicsSystem_AddConstraint, JoltC_PhysicsSystem_RemoveConstraint
+};
+use physics::world {
+    PhysicsWorld, WorldVehicle, worldVehicleTrack, worldVehicleFind,
+    worldVehicleUntrack
+};
+use physics::body { addBox, bodyExists };
+use physics::layers { objectLayerFor };
+
+/// Vehicle shape and tuning. Wheel layout is fixed: four wheels at the
+/// chassis corners, fronts (local +Z) steer, rears (local -Z) drive
+/// through one differential.
+pub struct VehicleDesc
+{
+    Vec3 halfExtent;      // chassis box; also used when creating the body
+    Vec3 up;              // vehicle up axis in body space
+    Vec3 forward;         // vehicle forward axis in body space
+    f32 wheelRadius;
+    f32 wheelWidth;
+    f32 suspensionMin;    // metres of suspension travel each way
+    f32 suspensionMax;
+    f32 suspensionPreload;
+    f32 springFrequency;  // Hz
+    f32 springDamping;
+    f32 maxSteerAngle;    // radians, front wheels only
+    f32 engineTorqueScale;// multiplies the 500 Nm default
+}
+
+/// Stock car-ish preset: 2x1x4 m chassis, 0.35 m wheels.
+pub VehicleDesc defaultVehicleDesc()
+{
+    return VehicleDesc {
+        .halfExtent = Vec3::new(1.0f, 0.6f, 2.0f),
+        .up = Vec3::new(0.0f, 1.0f, 0.0f),
+        .forward = Vec3::new(0.0f, 0.0f, 1.0f),
+        .wheelRadius = 0.35f,
+        .wheelWidth = 0.25f,
+        .suspensionMin = 0.1f,
+        .suspensionMax = 0.4f,
+        .suspensionPreload = 0.05f,
+        .springFrequency = 5.0f,
+        .springDamping = 0.3f,
+        .maxSteerAngle = 0.5f,
+        .engineTorqueScale = 1.0f
+    };
+}
+
+Body _bodyFor(PhysicsWorld* world, EntityId entity)
+{
+    BodyLockInterface locks = JoltC_PhysicsSystem_GetBodyLockInterface(world->system);
+    if (locks == null) return null;
+    for (u32 i = 0; i < world->count; i++)
+    {
+        if (world->records[i].entity != entity) continue;
+        BodyLockRead lock = JoltC_BodyLockRead_Create(
+            locks, world->records[i].body);
+        if (lock == null) return null;
+        Body body = JoltC_BodyLockRead_GetBody(lock);
+        JoltC_BodyLockRead_Destroy(lock);
+        return body;
+    }
+    return null;
+}
+
+u32 _layerFor(PhysicsWorld* world, EntityId entity)
+{
+    for (u32 i = 0; i < world->count; i++)
+        if (world->records[i].entity == entity)
+            return world->records[i].layer;
+    return 0;
+}
+
+WheelSettings _makeWheel(VehicleDesc* d, Vec3 pos, bool steers, f32 brakeTorque)
+{
+    WheelSettingsWV w = JoltC_WheelSettingsWV_Create();
+    if (w == null) return null;
+    JoltC_WheelSettings_SetPosition(w, pos);
+    JoltC_WheelSettings_SetSuspensionDirection(w, d->up.scale(-1.0f));
+    JoltC_WheelSettings_SetSteeringAxis(w, d->up);
+    JoltC_WheelSettings_SetWheelUp(w, d->up);
+    JoltC_WheelSettings_SetWheelForward(w, d->forward);
+    JoltC_WheelSettings_SetSuspensionMinLength(w, d->suspensionMin);
+    JoltC_WheelSettings_SetSuspensionMaxLength(w, d->suspensionMax);
+    JoltC_WheelSettings_SetSuspensionPreloadLength(w, d->suspensionPreload);
+    SpringSettings spring = SpringSettings {
+        .mode = SPRING_MODE_FREQUENCY_AND_DAMPING,
+        .frequencyOrStiffness = d->springFrequency,
+        .damping = d->springDamping
+    };
+    JoltC_WheelSettings_SetSuspensionSpring(w, spring);
+    JoltC_WheelSettings_SetRadius(w, d->wheelRadius);
+    JoltC_WheelSettings_SetWidth(w, d->wheelWidth);
+    JoltC_WheelSettingsWV_SetMaxSteerAngle(w, steers ? d->maxSteerAngle : 0.0f);
+    JoltC_WheelSettingsWV_SetMaxBrakeTorque(w, brakeTorque);
+    JoltC_WheelSettingsWV_SetMaxHandBrakeTorque(w, brakeTorque);
+    return w;
+}
+
+/// Attaches a 4-wheel vehicle to `entity`. Creates a dynamic box chassis
+/// when the entity has no body; an existing body must be dynamic. Wheels
+/// sit at the chassis corners: local +forward wheels steer, -forward
+/// wheels drive through one differential. Returns false on any JoltC
+/// failure (partial allocations are released).
+pub bool vehicleCreate(PhysicsWorld* world, EntityId entity, VehicleDesc* desc)
+{
+    if (world == null || desc == null || !world->started) return false;
+    if (worldVehicleFind(world, entity) != null) return false;
+
+    if (!bodyExists(world, entity))
+    {
+        if (addBox(world, entity, desc->halfExtent, true).isErr())
+            return false;
+    }
+
+    Body body = _bodyFor(world, entity);
+    if (body == null) return false;
+    if (JoltC_Body_IsDynamic(body) == 0)
+    {
+        println("[mu] physics: vehicle body must be dynamic");
+        return false;
+    }
+
+    // wheel attach points: chassis corners, biased outward so the
+    // suspension ray starts inside the wheel radius of the corner
+    f32 hx = desc->halfExtent.x * 0.8f;
+    f32 hy = -desc->halfExtent.y * 0.9f;
+    f32 hz = desc->halfExtent.z * 0.8f;
+    WheelSettings[4] wptrs;
+    // order: front-left, front-right, rear-left, rear-right (+forward = front)
+    wptrs[0] = _makeWheel(desc, Vec3::new(-hx, hy, hz), true, 2000.0f);
+    wptrs[1] = _makeWheel(desc, Vec3::new(hx, hy, hz), true, 2000.0f);
+    wptrs[2] = _makeWheel(desc, Vec3::new(-hx, hy, -hz), false, 2000.0f);
+    wptrs[3] = _makeWheel(desc, Vec3::new(hx, hy, -hz), false, 2000.0f);
+    for (u32 i = 0; i < 4; i++)
+        if (wptrs[i] == null)
+        {
+            for (u32 j = 0; j < i; j++)
+                JoltC_WheelSettings_Destroy(wptrs[j]);
+            println("[mu] physics: vehicle wheel creation failed");
+            return false;
+        }
+
+    WheeledVehicleControllerSettings ctrl =
+        JoltC_WheeledVehicleControllerSettings_Create();
+    if (ctrl == null)
+    {
+        for (u32 i = 0; i < 4; i++) JoltC_WheelSettings_Destroy(wptrs[i]);
+        return false;
+    }
+    // rear axle (wheels 2,3) through one open differential
+    VehicleDifferentialSettings diff = VehicleDifferentialSettings {
+        .leftWheel = 2,
+        .rightWheel = 3,
+        .differentialRatio = 4.0f,
+        .leftRightSplit = 0.5f,
+        .limitedSlipRatio = 1.4f,
+        .engineTorqueRatio = 1.0f
+    };
+    JoltC_WheeledVehicleControllerSettings_SetDifferentials(
+        ctrl, &diff, 1);
+
+    VehicleConstraintSettings settings;
+    JoltC_VehicleConstraintSettings_Init(&settings);
+    settings.up = desc->up;
+    settings.forward = desc->forward;
+    settings.maxPitchRollAngle = 3.14159265f;
+    settings.wheelsCount = 4;
+    settings.wheels = (rawptr)&wptrs[0];
+    settings.antiRollBarsCount = 0;
+    settings.antiRollBars = null;
+    settings.controller = (rawptr)ctrl;
+
+    VehicleConstraint vc = JoltC_VehicleConstraint_Create(body, &settings);
+
+    // creation refs are ours to release: the constraint refcounted copies
+    for (u32 i = 0; i < 4; i++) JoltC_WheelSettings_Destroy(wptrs[i]);
+    JoltC_VehicleControllerSettings_Destroy(ctrl);
+
+    if (vc == null)
+    {
+        println("[mu] physics: vehicle constraint creation failed");
+        return false;
+    }
+
+    // Jolt leaves mVehicleCollisionTester null by default — OnStep
+    // dereferences it, so a ray tester on the chassis' own object layer
+    // (wheels ignore the body they hang off) is mandatory.
+    VehicleCollisionTester tester = JoltC_VehicleCollisionTesterRay_Create(
+        objectLayerFor(&world->layers, _layerFor(world, entity)),
+        Vec3::new(0.0f, 1.0f, 0.0f), 1.3962634f);
+    if (tester == null)
+    {
+        JoltC_VehicleConstraint_Destroy(vc);
+        return false;
+    }
+    JoltC_VehicleConstraint_SetVehicleCollisionTester(vc, tester);
+    JoltC_VehicleCollisionTester_Destroy(tester);
+
+    Constraint view = JoltC_VehicleConstraint_AsConstraint(vc);
+    if (view == null)
+    {
+        JoltC_VehicleConstraint_Destroy(vc);
+        return false;
+    }
+    JoltC_PhysicsSystem_AddConstraint(world->system, view);
+    JoltC_PhysicsSystem_AddVehicleStepListener(world->system, vc);
+    if (!worldVehicleTrack(world, entity, vc, view))
+    {
+        JoltC_PhysicsSystem_RemoveVehicleStepListener(world->system, vc);
+        JoltC_PhysicsSystem_RemoveConstraint(world->system, view);
+        JoltC_Constraint_Destroy(view);
+        JoltC_VehicleConstraint_Destroy(vc);
+        return false;
+    }
+    println("[mu] physics: vehicle attached to slot {}",
+        entityIndex(entity));
+    return true;
+}
+
+/// Feeds driver inputs: forward -1..1 (auto) or 0..1 throttle,
+/// right -1..1 steering, brake/handBrake 0..1.
+pub bool vehicleDrive(PhysicsWorld* world, EntityId entity,
+    f32 forward, f32 right, f32 brake, f32 handBrake)
+{
+    WorldVehicle* v = worldVehicleFind(world, entity);
+    if (v == null) return false;
+    VehicleController ctrl = JoltC_VehicleConstraint_GetController(v->vc);
+    if (ctrl == null) return false;
+    JoltC_WheeledVehicleController_SetDriverInput(
+        ctrl, forward, right, brake, handBrake);
+    return true;
+}
+
+/// Throttle-only convenience (steer/brake zeroed).
+pub bool vehicleThrottle(PhysicsWorld* world, EntityId entity, f32 forward)
+{
+    return vehicleDrive(world, entity, forward, 0.0f, 0.0f, 0.0f);
+}
+
+/// Detaches the vehicle: removes the step listener and constraint, then
+/// destroys the constraint object. The chassis body is left alone.
+pub bool vehicleDestroy(PhysicsWorld* world, EntityId entity)
+{
+    WorldVehicle* v = worldVehicleFind(world, entity);
+    if (v == null || world->system == null) return false;
+    JoltC_PhysicsSystem_RemoveVehicleStepListener(world->system, v->vc);
+    JoltC_PhysicsSystem_RemoveConstraint(world->system, v->view);
+    JoltC_Constraint_Destroy(v->view);
+    JoltC_VehicleConstraint_Destroy(v->vc);
+    return worldVehicleUntrack(world, entity);
+}
+
+/// Number of wheels on the entity's vehicle (0 when absent).
+pub u32 vehicleWheelCount(PhysicsWorld* world, EntityId entity)
+{
+    WorldVehicle* v = worldVehicleFind(world, entity);
+    if (v == null) return 0;
+    return JoltC_VehicleConstraint_GetWheelsCount(v->vc);
+}

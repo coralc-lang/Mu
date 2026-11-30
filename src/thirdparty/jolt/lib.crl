@@ -395,3 +395,83 @@ pub extern Constraint JoltC_DistanceConstraint_Create(PhysicsSystem system, Body
 pub extern void JoltC_DistanceConstraint_SetDistance(Constraint constraint, f32 minDist, f32 maxDist);
 pub extern f32 JoltC_DistanceConstraint_GetMinDistance(const Constraint constraint);
 pub extern f32 JoltC_DistanceConstraint_GetMaxDistance(const Constraint constraint);
+
+// --- vehicle constraint (JoltC vehicle.h) ---
+
+pub typedef WheelSettings = rawptr;
+pub typedef WheelSettingsWV = rawptr;
+pub typedef VehicleConstraint = rawptr;
+pub typedef VehicleController = rawptr;
+pub typedef WheeledVehicleController = rawptr;
+pub typedef VehicleControllerSettings = rawptr;
+pub typedef WheeledVehicleControllerSettings = rawptr;
+pub typedef VehicleCollisionTester = rawptr;
+pub typedef BodyLockInterface = rawptr;
+pub typedef BodyLockRead = rawptr;
+
+pub struct VehicleDifferentialSettings {
+    i32 leftWheel;
+    i32 rightWheel;
+    f32 differentialRatio;
+    f32 leftRightSplit;
+    f32 limitedSlipRatio;
+    f32 engineTorqueRatio;
+}
+
+// wheels/antiRollBars are pointer-to-pointer arrays consumed synchronously
+// by JoltC_VehicleConstraint_Create (the constraint copies them into
+// refcounted settings), so rawptr fields are layout-correct.
+pub struct VehicleConstraintSettings {
+    Vec3 up;
+    Vec3 forward;
+    f32 maxPitchRollAngle;
+    u32 wheelsCount;
+    rawptr wheels;
+    u32 antiRollBarsCount;
+    rawptr antiRollBars;
+    rawptr controller;
+}
+
+pub extern WheelSettingsWV JoltC_WheelSettingsWV_Create();
+pub extern void JoltC_WheelSettings_Destroy(WheelSettings settings);
+pub extern void JoltC_WheelSettings_SetPosition(WheelSettings settings, Vec3 value);
+pub extern void JoltC_WheelSettings_SetSuspensionDirection(WheelSettings settings, Vec3 value);
+pub extern void JoltC_WheelSettings_SetSteeringAxis(WheelSettings settings, Vec3 value);
+pub extern void JoltC_WheelSettings_SetWheelUp(WheelSettings settings, Vec3 value);
+pub extern void JoltC_WheelSettings_SetWheelForward(WheelSettings settings, Vec3 value);
+pub extern void JoltC_WheelSettings_SetSuspensionMinLength(WheelSettings settings, f32 value);
+pub extern void JoltC_WheelSettings_SetSuspensionMaxLength(WheelSettings settings, f32 value);
+pub extern void JoltC_WheelSettings_SetSuspensionPreloadLength(WheelSettings settings, f32 value);
+pub extern void JoltC_WheelSettings_SetSuspensionSpring(WheelSettings settings, SpringSettings value);
+pub extern void JoltC_WheelSettings_SetRadius(WheelSettings settings, f32 value);
+pub extern void JoltC_WheelSettings_SetWidth(WheelSettings settings, f32 value);
+pub extern void JoltC_WheelSettingsWV_SetMaxSteerAngle(WheelSettingsWV settings, f32 value);
+pub extern void JoltC_WheelSettingsWV_SetMaxBrakeTorque(WheelSettingsWV settings, f32 value);
+pub extern void JoltC_WheelSettingsWV_SetMaxHandBrakeTorque(WheelSettingsWV settings, f32 value);
+
+pub extern void JoltC_VehicleConstraintSettings_Init(VehicleConstraintSettings* settings);
+pub extern WheeledVehicleControllerSettings JoltC_WheeledVehicleControllerSettings_Create();
+pub extern void JoltC_VehicleControllerSettings_Destroy(VehicleControllerSettings settings);
+pub extern void JoltC_WheeledVehicleControllerSettings_SetDifferentials(WheeledVehicleControllerSettings settings, VehicleDifferentialSettings* values, u32 count);
+
+pub extern VehicleConstraint JoltC_VehicleConstraint_Create(Body body, const VehicleConstraintSettings* settings);
+pub extern Constraint JoltC_VehicleConstraint_AsConstraint(VehicleConstraint vc);
+pub extern void JoltC_VehicleConstraint_Destroy(VehicleConstraint vc);
+pub extern u32 JoltC_VehicleConstraint_GetWheelsCount(VehicleConstraint vc);
+pub extern VehicleController JoltC_VehicleConstraint_GetController(VehicleConstraint vc);
+pub extern void JoltC_PhysicsSystem_AddVehicleStepListener(PhysicsSystem system, VehicleConstraint vc);
+pub extern void JoltC_PhysicsSystem_RemoveVehicleStepListener(PhysicsSystem system, VehicleConstraint vc);
+pub extern void JoltC_VehicleConstraint_SetVehicleCollisionTester(VehicleConstraint vc, const VehicleCollisionTester tester);
+pub extern VehicleCollisionTester JoltC_VehicleCollisionTesterRay_Create(ObjectLayer layer, Vec3 up, f32 maxSlopeAngle);
+pub extern void JoltC_VehicleCollisionTester_Destroy(VehicleCollisionTester tester);
+
+pub extern void JoltC_WheeledVehicleController_SetDriverInput(WheeledVehicleController controller, f32 forward, f32 right, f32 brake, f32 handBrake);
+pub extern void JoltC_WheeledVehicleController_SetForwardInput(WheeledVehicleController controller, f32 value);
+
+pub extern BodyLockInterface JoltC_PhysicsSystem_GetBodyLockInterface(const PhysicsSystem system);
+pub extern BodyLockRead JoltC_BodyLockRead_Create(const BodyLockInterface lockInterface, BodyID bodyID);
+pub extern BodyLockRead JoltC_BodyLockInterface_LockRead(const BodyLockInterface lockInterface, BodyID bodyID);
+pub extern Body JoltC_BodyLockRead_GetBody(const BodyLockRead lock);
+pub extern void JoltC_BodyLockInterface_UnlockRead(const BodyLockInterface lockInterface, BodyLockRead lock);
+pub extern void JoltC_BodyLockRead_Destroy(BodyLockRead lock);
+pub extern i32 JoltC_Body_IsDynamic(const Body body);

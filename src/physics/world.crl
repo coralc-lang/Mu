@@ -28,7 +28,10 @@ use thirdparty::jolt {
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_GetPosition,
     JoltC_BodyInterface_GetRotation,
-    JoltC_Constraint_Destroy, JoltC_CharacterVirtual_Destroy
+    JoltC_Constraint_Destroy, JoltC_CharacterVirtual_Destroy,
+    VehicleConstraint, JoltC_VehicleConstraint_Destroy,
+    JoltC_VehicleConstraint_AsConstraint,
+    JoltC_PhysicsSystem_RemoveVehicleStepListener
 };
 
 /// Default number of bodies a world can track.
@@ -165,6 +168,64 @@ pub bool worldJointUntrack(PhysicsWorld* world, Constraint constraint)
         {
             MuWorldJoints[i] = MuWorldJoints[MuWorldJointCount - 1];
             MuWorldJointCount--;
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Live vehicle constraints keyed by entity (see vehicle.crl). `view` is
+/// the Constraint wrapper used for Add/RemoveConstraint; `vc` drives the
+/// step-listener and controller APIs.
+pub const u32 WORLD_VEHICLE_CAP = 16;
+
+pub struct WorldVehicle
+{
+    PhysicsWorld* world;
+    EntityId entity;
+    VehicleConstraint vc;
+    Constraint view;
+}
+
+WorldVehicle[WORLD_VEHICLE_CAP] MuWorldVehicles;
+u32 MuWorldVehicleCount = 0;
+
+/// Registers a live vehicle for cleanup on `stop`. False when full.
+pub bool worldVehicleTrack(PhysicsWorld* world, EntityId entity,
+    VehicleConstraint vc, Constraint view)
+{
+    if (world == null || vc == null || view == null) return false;
+    if (MuWorldVehicleCount >= WORLD_VEHICLE_CAP) return false;
+    MuWorldVehicles[MuWorldVehicleCount].world = world;
+    MuWorldVehicles[MuWorldVehicleCount].entity = entity;
+    MuWorldVehicles[MuWorldVehicleCount].vc = vc;
+    MuWorldVehicles[MuWorldVehicleCount].view = view;
+    MuWorldVehicleCount++;
+    return true;
+}
+
+/// Finds the tracked vehicle for an entity, or null.
+pub WorldVehicle* worldVehicleFind(PhysicsWorld* world, EntityId entity)
+{
+    for (u32 i = 0; i < MuWorldVehicleCount; i++)
+    {
+        if (MuWorldVehicles[i].world == world &&
+            MuWorldVehicles[i].entity == entity)
+            return &MuWorldVehicles[i];
+    }
+    return null;
+}
+
+/// Drops a vehicle from the tracking table (already removed from Jolt).
+pub bool worldVehicleUntrack(PhysicsWorld* world, EntityId entity)
+{
+    for (u32 i = 0; i < MuWorldVehicleCount; i++)
+    {
+        if (MuWorldVehicles[i].world == world &&
+            MuWorldVehicles[i].entity == entity)
+        {
+            MuWorldVehicles[i] = MuWorldVehicles[MuWorldVehicleCount - 1];
+            MuWorldVehicleCount--;
             return true;
         }
     }
@@ -318,6 +379,19 @@ pub void stop(PhysicsWorld* world)
             JoltC_Constraint_Destroy(MuWorldJoints[i].constraint);
             MuWorldJoints[i] = MuWorldJoints[MuWorldJointCount - 1];
             MuWorldJointCount--;
+            i--;
+        }
+        for (u32 i = 0; i < MuWorldVehicleCount; i++)
+        {
+            if (MuWorldVehicles[i].world != world) continue;
+            JoltC_PhysicsSystem_RemoveVehicleStepListener(world->system,
+                MuWorldVehicles[i].vc);
+            JoltC_PhysicsSystem_RemoveConstraint(world->system,
+                MuWorldVehicles[i].view);
+            JoltC_Constraint_Destroy(MuWorldVehicles[i].view);
+            JoltC_VehicleConstraint_Destroy(MuWorldVehicles[i].vc);
+            MuWorldVehicles[i] = MuWorldVehicles[MuWorldVehicleCount - 1];
+            MuWorldVehicleCount--;
             i--;
         }
         for (u32 i = 0; i < world->charCount; i++)
