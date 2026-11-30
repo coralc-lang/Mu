@@ -46,8 +46,9 @@ Remaining joint types (distance/spring/vehicle) stay on the roadmap.
 Current picked task by agent 3: **physics lane — six-task batch**:
 character controller (done, `85c3631`/`95a92fb`), distance+spring
 joints, hinge/slider live tuning, moving-platform carry, layer-mask
-audit, physics perf item. Also fixed a committed `render_test` mask bug
-(`MU_CULL_NONE & MASK` OR'd instead of clearing cull bits).
+audit, sleeping-body controls (`bodyIsAwake`/`bodyWake`/`*NoSleep`).
+Also fixed a committed `render_test` mask bug (`MU_CULL_NONE & MASK`
+OR'd instead of clearing cull bits).
 
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.

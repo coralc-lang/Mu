@@ -116,7 +116,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   queries, and moving-platform carry (ground velocity blended into
   `characterMove`); engine `physicslink` wires the `Character` component.
   Remaining: slope-angle tuning
-- [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
+- [~] Physics perf: sleeping bodies done — `addBoxNoSleep`/`addSphereNoSleep`
+  opt out at creation, `bodyIsAwake`/`bodyWake` query/force the active set
+  (JoltC `IsActive`/`ActivateBody`/`ResetSleepTimer`/`AllowSleeping`);
+  broadphase layer audit covered in `physics_test`. Remaining: contact
   mutex → per-frame drain into scene arrays under heavy collision
 
 ## Lane: render — `src/render/` (active)

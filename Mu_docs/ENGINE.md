@@ -458,6 +458,13 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Sleeping-body controls** — `bodyIsAwake` (JoltC `IsActive`) lets
+  callers skip work on solver-slept bodies; `bodyWake` forces
+  `ActivateBody` + `ResetSleepTimer`; `addBoxNoSleep`/`addSphereNoSleep`
+  set `AllowSleeping=false` at creation for bodies that must never
+  sleep. `physics_test` verifies a settled box sleeps while its NoSleep
+  twin stays active, and that `bodyWake` reactivates. Contact-queue
+  drain into scene arrays remains open.
 - **Profiler frame-time history** — `profFramePush`/`profFrameCount`/
   `profFrameAt`/`profFrameStats` keep a 240-sample ring of
   present-to-present frame times in ms (oldest-first reads, min/max/avg

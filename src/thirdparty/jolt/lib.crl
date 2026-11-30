@@ -179,6 +179,10 @@ pub extern void JoltC_BodyInterface_AddLinearVelocity(BodyInterface iface, BodyI
 pub extern void JoltC_BodyInterface_AddForce(BodyInterface iface, BodyID bodyID, Vec3 force);
 pub extern void JoltC_BodyInterface_AddForceAtPosition(BodyInterface iface, BodyID bodyID, Vec3 force, RVec3 point);
 pub extern void JoltC_BodyInterface_ActivateBody(BodyInterface iface, BodyID bodyID);
+pub extern CBool JoltC_BodyInterface_IsActive(const BodyInterface iface, BodyID bodyID);
+pub extern void JoltC_BodyInterface_ResetSleepTimer(BodyInterface iface, BodyID bodyID);
+pub extern CBool JoltC_BodyCreationSettings_GetAllowSleeping(const BodyCreationSettings s);
+pub extern void JoltC_BodyCreationSettings_SetAllowSleeping(BodyCreationSettings settings, CBool value);
 
 // --- shapes ---
 

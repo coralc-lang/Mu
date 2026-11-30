@@ -30,8 +30,8 @@ use physics::world {
 };
 use physics::layers { setLayerMask };
 use physics::body {
-    addBox, addBoxOnLayer, addTriggerSphere, addKinematicBox,
-    setLinearVelocity
+    addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
+    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -589,6 +589,31 @@ pub void runPhysics()
     check(sdist < 2.2f, "spring pulls anchors together");
     check(sdist > 0.2f, "spring does not collapse");
     check(jointRemove(&world, spj), "spring joint remove");
+
+    // sleeping: a settled dynamic box sleeps; a NoSleep twin stays active
+    Option<EntityId> sl1 = scene.create();
+    Option<EntityId> sl2 = scene.create();
+    check(sl1.isSome() && sl2.isSome(), "sleep entities");
+    EntityId sl1e = sl1.unwrap();
+    EntityId sl2e = sl2.unwrap();
+    scene.entities[entityIndex(sl1e)].local.position = Vec3::new(-1.5f, 3.0f, 1.0f);
+    scene.entities[entityIndex(sl2e)].local.position = Vec3::new(1.5f, 3.0f, 1.0f);
+    check(addBox(&world, sl1e, Vec3::new(0.4f, 0.4f, 0.4f), true).isOk(),
+        "sleepable box body");
+    check(addBoxNoSleep(&world, sl2e, Vec3::new(0.4f, 0.4f, 0.4f), true).isOk(),
+        "nosleep box body");
+    for (i32 i = 0; i < 300; i++)
+    {
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    check(!bodyIsAwake(&world, sl1e), "settled box falls asleep");
+    check(bodyIsAwake(&world, sl2e), "nosleep box stays awake");
+    f32 sly = scene.entities[entityIndex(sl1e)].local.position.y;
+    println("DBG sly={}", sly);
+    check(sly > 0.3f && sly < 0.6f, "sleeping box rests on ground");
+    check(bodyWake(&world, sl1e) && bodyIsAwake(&world, sl1e),
+        "bodyWake reactivates");
 
     contactListenerRemove(world.system);
     stop(&world);

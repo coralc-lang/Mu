@@ -17,11 +17,15 @@ use thirdparty::jolt {
     JoltC_BodyInterface_CreateAndAddBody,
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_SetLinearVelocity,
+    JoltC_BodyInterface_ActivateBody,
+    JoltC_BodyInterface_IsActive,
+    JoltC_BodyInterface_ResetSleepTimer,
+    JoltC_BodyCreationSettings_SetAllowSleeping,
     JoltC_BoxShape_Create, JoltC_SphereShape_Create,
     JoltC_Shape_Release
 };
 
-Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i32 motion, u32 layer, bool sensor)
+Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i32 motion, u32 layer, bool sensor, bool allowSleep)
 {
     if (world == null || !world->started)
         return Result<u32, str>::Err { .error = "physics: world not started" };
@@ -59,7 +63,8 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i3
     JoltC_BodyCreationSettings_SetFriction(settings, 0.5f);
     JoltC_BodyCreationSettings_SetRestitution(settings, 0.0f);
     if (sensor) JoltC_BodyCreationSettings_SetIsSensor(settings, 1);
-    
+    if (!allowSleep) JoltC_BodyCreationSettings_SetAllowSleeping(settings, 0);
+
     BodyID body = JoltC_BodyInterface_CreateAndAddBody(world->bodies, settings, ACTIVATE);
     
     JoltC_BodyCreationSettings_Destroy(settings);
@@ -88,7 +93,7 @@ pub Result<u32, str> addBoxOnLayer(PhysicsWorld* world, EntityId entity, Vec3 ha
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, motion, layer, false);
+    return _addShape(world, entity, shape, motion, layer, false, true);
 }
 
 /// Creates a kinematic box: moved only by setLinearVelocity, never by
@@ -96,7 +101,7 @@ pub Result<u32, str> addBoxOnLayer(PhysicsWorld* world, EntityId entity, Vec3 ha
 pub Result<u32, str> addKinematicBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent)
 {
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, MOTION_KINEMATIC, 0, false);
+    return _addShape(world, entity, shape, MOTION_KINEMATIC, 0, false, true);
 }
 
 /// Creates a sphere body on layer 0.
@@ -111,7 +116,7 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, motion, layer, false);
+    return _addShape(world, entity, shape, motion, layer, false, true);
 }
 
 /// Creates a static box trigger: it reports contacts but never collides.
@@ -120,14 +125,14 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
 pub Result<u32, str> addTriggerBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, u32 layer)
 {
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, MOTION_STATIC, layer, true);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true);
 }
 
 /// Creates a static sphere trigger (see addTriggerBox).
 pub Result<u32, str> addTriggerSphere(PhysicsWorld* world, EntityId entity, f32 radius, u32 layer)
 {
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, MOTION_STATIC, layer, true);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true);
 }
 
 i32 _find(PhysicsWorld* world, EntityId entity)
@@ -161,5 +166,45 @@ pub bool setLinearVelocity(PhysicsWorld* world, EntityId entity, Vec3 velocity)
     i32 index = _find(world, entity);
     if (index < 0) return false;
     JoltC_BodyInterface_SetLinearVelocity(world->bodies, world->records[index].body, velocity);
+    return true;
+}
+
+/// Box body that never sleeps — for objects that must stay simulated
+/// (or stay queryable via bodyIsAwake) regardless of rest state.
+pub Result<u32, str> addBoxNoSleep(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, bool dynamic)
+{
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
+    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
+    return _addShape(world, entity, shape, motion, 0, false, false);
+}
+
+/// Sphere variant of addBoxNoSleep.
+pub Result<u32, str> addSphereNoSleep(PhysicsWorld* world, EntityId entity, f32 radius, bool dynamic)
+{
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
+    Shape shape = JoltC_SphereShape_Create(radius);
+    return _addShape(world, entity, shape, motion, 0, false, false);
+}
+
+/// True while Jolt is actively simulating the body. Sleeping bodies are
+/// skipped by the solver — cheap to poll, useful for LOD/culling logic.
+pub bool bodyIsAwake(PhysicsWorld* world, EntityId entity)
+{
+    i32 index = _find(world, entity);
+    if (index < 0) return false;
+    return JoltC_BodyInterface_IsActive(world->bodies,
+        world->records[index].body) != 0;
+}
+
+/// Forces a sleeping (or slow) body back into the active set and resets
+/// its sleep timer.
+pub bool bodyWake(PhysicsWorld* world, EntityId entity)
+{
+    i32 index = _find(world, entity);
+    if (index < 0) return false;
+    JoltC_BodyInterface_ActivateBody(world->bodies, world->records[index].body);
+    JoltC_BodyInterface_ResetSleepTimer(world->bodies, world->records[index].body);
     return true;
 }
