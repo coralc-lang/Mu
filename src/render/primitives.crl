@@ -5,9 +5,9 @@
 
    Stream layout: position (3 f32) + normal (3 f32) + uv (2 f32) = 8 floats
    per vertex. Cube: 6 quads (24 verts, 36 indices). Plane: 1 quad (4
-   verts, 6 indices). Sphere: lat/long grid rows 0..6 x cols 0..11 (84 verts,
-   144 indices). Capsule: cylinder (5 rings x 12) + sphere caps at +/-1
-   (228 verts, 384 indices). */
+   verts, 6 indices). Sphere: lat/long grid 12x24 (312 verts, 1728
+   indices). Capsule: cylinder (7 rings x 16) + hemisphere caps (400
+   verts, 2112 indices). */
 
 use math::math { Vec2, Vec3, F32 };
 use bgfx::types {
@@ -27,9 +27,9 @@ use render::resources {
 };
 import std::ios { println };
 
-// Worst case is the capsule: 228 verts x 8 floats, 1152 indices.
-f32[2048] PrimV;
-u16[2048] PrimI;
+// Worst case is the capsule: 400 verts x 8 floats, 2112 indices.
+f32[4096] PrimV;
+u16[4096] PrimI;
 u32 PrimVCnt;
 u32 PrimICnt;
 
