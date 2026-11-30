@@ -458,6 +458,12 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Character controller coverage** — `physics/character.crl` (CharacterVirtual
+  capsule) gained `characterGroundVelocity` / `characterGroundBody` for
+  moving-platform queries, and `physics_test` now exercises the full loop:
+  capsule lands and reports on-ground state, walks horizontally, is blocked
+  by a wall, jumps and lands, and destroy/recreate works. Stairs/slope
+  tuning and moving-platform carry remain open on the roadmap.
 - **Mouse capture** — `platformSetMouseCapture`/`platformMouseCaptured`
   wrap `SDL_SetWindowRelativeMouseMode` (SDL 3.2+): cursor hidden, clipped
   to the window, motion arrives as raw deltas. `flyCamUpdate` engages it

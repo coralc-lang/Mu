@@ -220,6 +220,8 @@ pub extern CBool JoltC_CharacterVirtual_IsSupported(const CharacterVirtual chara
 pub extern i32 JoltC_CharacterVirtual_GetGroundState(const CharacterVirtual character);
 pub extern RVec3 JoltC_CharacterVirtual_GetGroundPosition(const CharacterVirtual character);
 pub extern Vec3 JoltC_CharacterVirtual_GetGroundNormal(const CharacterVirtual character);
+pub extern Vec3 JoltC_CharacterVirtual_GetGroundVelocity(const CharacterVirtual character);
+pub extern BodyID JoltC_CharacterVirtual_GetGroundBodyID(const CharacterVirtual character);
 pub typedef ContactListener = rawptr;
 pub extern ContactListener JoltC_ContactListener_Create(i32(rawptr, BodyID, BodyID) onValidate, void(rawptr, BodyID, BodyID) onAdded, void(rawptr, BodyID, BodyID) onPersisted, void(rawptr, BodyID, BodyID) onRemoved, rawptr userData);
 pub extern void JoltC_ContactListener_Destroy(ContactListener listener);

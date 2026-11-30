@@ -8,6 +8,12 @@ use physics::joints {
     jointAddPoint, jointAddFixed, jointAddHinge, jointAddSlider,
     jointRemove, jointSetEnabled, jointSubType, jointIsEnabled
 };
+use physics::character {
+    Character, CharacterConfig, characterConfig, characterCreate,
+    characterMove, characterJump, characterDestroy,
+    characterGrounded, characterGroundState, characterPosition,
+    characterGroundBody, characterGroundVelocity
+};
 use thirdparty::jolt {
     Constraint,
     CONSTRAINT_SUB_TYPE_POINT, CONSTRAINT_SUB_TYPE_FIXED,
@@ -251,6 +257,87 @@ pub void runPhysics()
     check(!jointRemove(&world, pj), "joint double-remove fails");
     check(!jointRemove(&world, null), "null joint remove fails");
     check(jointSubType(fj) == CONSTRAINT_SUB_TYPE_FIXED, "subtype stable");
+
+    // character controller: capsule falls, lands, walks, jumps, wall-blocks
+    Option<EntityId> ce = scene.create();
+    Option<EntityId> cwall = scene.create();
+    check(ce.isSome() && cwall.isSome(), "character entities created");
+    EntityId cee = ce.unwrap();
+    EntityId cwe = cwall.unwrap();
+
+    scene.entities[entityIndex(cee)].local.position = Vec3::new(0.0f, 4.0f, -6.0f);
+    scene.entities[entityIndex(cwe)].local.position = Vec3::new(6.0f, 1.0f, -6.0f);
+    check(addBox(&world, cwe, Vec3::new(0.5f, 1.0f, 2.0f), false).isOk(),
+        "character wall body");
+
+    Result<Character, str> chR = characterCreate(&world, cee, characterConfig());
+    check(chR.isOk(), "character create ok");
+    if (chR.isErr())
+    {
+        contactListenerRemove(world.system);
+        stop(&world);
+        return;
+    }
+    Character ch = chR.unwrap();
+
+    // settle: capsule drops ~3m and comes to rest on the ground slab
+    for (i32 i = 0; i < 120; i++)
+    {
+        characterMove(&world, &ch, Vec3::zero(), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    check(characterGrounded(&ch), "character grounded after landing");
+    check(characterGroundState(&ch) == 0, "character ground state on-ground");
+    Vec3 cpos = characterPosition(&ch);
+    check(cpos.y > 0.6f && cpos.y < 1.2f, "character rests at capsule height");
+    check(characterGroundBody(&ch) != 0xFFFFFFFF, "character reports ground body");
+    check(F32::abs(characterGroundVelocity(&ch).x) < 0.01f, "static ground no velocity");
+
+    // walk +x for a second, then keep walking into the wall at x=5.5
+    for (i32 i = 0; i < 60; i++)
+    {
+        characterMove(&world, &ch, Vec3::new(2.0f, 0.0f, 0.0f), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    check(characterPosition(&ch).x > 1.0f, "character walks horizontally");
+
+    f32 lastX = characterPosition(&ch).x;
+    bool stuck = false;
+    for (i32 i = 0; i < 300 && !stuck; i++)
+    {
+        characterMove(&world, &ch, Vec3::new(2.0f, 0.0f, 0.0f), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+        f32 x = characterPosition(&ch).x;
+        if (F32::abs(x - lastX) < 0.001f) stuck = true;
+        lastX = x;
+    }
+    check(stuck, "character blocked by wall");
+    check(lastX < 5.4f && lastX > 3.5f, "character stops at wall face");
+
+    // jump: leaves ground, comes back down
+    check(characterJump(&ch, 5.0f), "character jump accepted");
+    bool sawAir = false;
+    for (i32 i = 0; i < 150; i++)
+    {
+        characterMove(&world, &ch, Vec3::zero(), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+        if (!characterGrounded(&ch)) sawAir = true;
+    }
+    check(sawAir, "character leaves ground on jump");
+    check(characterGrounded(&ch), "character lands after jump");
+
+    characterDestroy(&ch);
+    Result<Character, str> ch2R = characterCreate(&world, cee, characterConfig());
+    check(ch2R.isOk(), "character recreate after destroy");
+    if (ch2R.isOk())
+    {
+        Character ch2 = ch2R.unwrap();
+        characterDestroy(&ch2);
+    }
 
     contactListenerRemove(world.system);
     stop(&world);

@@ -99,8 +99,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   via JoltC constraints, world-space anchors, enable/remove/subtype
   queries; covered by `physics_test`. Remaining: distance/spring/
   vehicle/misc constraint types, ragdolls, per-joint settings tuning
-- [ ] Gameplay: Jolt character controller — movement, jump, stairs/slopes,
-  moving platforms (the `Character` component exists but is inert)
+- [~] Gameplay: Jolt character controller (`physics/character.crl` over
+  CharacterVirtual) — create/move/jump/teleport/ground-state API;
+  `physics_test` covers landing, walking, wall blocking, jump, and
+  ground-body/velocity queries; engine `physicslink` wires the `Character`
+  component. Remaining: stairs/slopes tuning, moving-platform carry
 - [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
   mutex → per-frame drain into scene arrays under heavy collision
 

@@ -15,7 +15,8 @@ use thirdparty::jolt {
     JoltC_CharacterVirtual_Create, JoltC_CharacterVirtual_Destroy, JoltC_CharacterVirtual_GetLinearVelocity,
     JoltC_CharacterVirtual_SetLinearVelocity, JoltC_CharacterVirtual_GetPosition, JoltC_CharacterVirtual_SetPosition,
     JoltC_CharacterVirtual_GetRotation, JoltC_CharacterVirtual_ExtendedUpdate_WithFilters,
-    JoltC_CharacterVirtual_IsSupported, JoltC_CharacterVirtual_GetGroundState, JoltC_CharacterVirtual_GetGroundNormal
+    JoltC_CharacterVirtual_IsSupported, JoltC_CharacterVirtual_GetGroundState, JoltC_CharacterVirtual_GetGroundNormal,
+    JoltC_CharacterVirtual_GetGroundVelocity, JoltC_CharacterVirtual_GetGroundBodyID, BODY_ID_INVALID
 };
 
 /// Capsule size and movement tuning passed to `characterCreate`.
@@ -227,6 +228,20 @@ pub i32 characterGroundState(const Character* character)
 pub bool characterGrounded(const Character* character)
 {
     return character != null && character->handle != null && character->grounded;
+}
+
+/// Velocity of the surface the character stands on (moving platforms).
+pub Vec3 characterGroundVelocity(const Character* character)
+{
+    if (character == null || character->handle == null) return Vec3::zero();
+    return JoltC_CharacterVirtual_GetGroundVelocity(character->handle);
+}
+
+/// BodyID of the ground surface, or BODY_ID_INVALID when airborne.
+pub u32 characterGroundBody(const Character* character)
+{
+    if (character == null || character->handle == null) return BODY_ID_INVALID;
+    return JoltC_CharacterVirtual_GetGroundBodyID(character->handle);
 }
 
 /// Collision layer this character queries against.
