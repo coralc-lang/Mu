@@ -557,6 +557,13 @@ debug draw → GUID/deps → coverage → character registry)
   (KEYMAP_CHANGED) instead of 0x303, so real committed text never
   reached `InputState.text` — synthetic injection masked it.
   Covered by `input_test`.
+- **bgfx binding audit + ABI fixes** — full `src/thirdparty/bgfx/` audit
+  vs upstream `include/bgfx/c99/bgfx.h`@master
+  (`Mu_docs/BGFX_BINDING_AUDIT.md`). Fixed `bgfx_set_view_rect`: upstream
+  gained `i16 x/y` + `minDepth/maxDepth` floats — the stale 5-arg binding
+  left the view depth range as garbage on every call. Also corrected
+  `bgfx_callback_vtbl_t.cacheRead` bool→u8. Encoder family is bound but
+  `bgfx_encoder_begin` isn't — dead until multithreaded submit.
 - **Gamepad input** — `SDL_INIT_GAMEPAD` in `platformInit`;
   `src/thirdparty/sdl/gamepad.crl` binds the SDL3 gamepad API
   (enumerate/open/close/axis/button) and `events.crl` gained the

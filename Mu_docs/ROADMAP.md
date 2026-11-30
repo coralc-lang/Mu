@@ -264,8 +264,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 - [ ] Rebuild `packaged/{windows,macos,arm64}/lib/libbgfx*.a` from
   `bgfx.cmake` master via CI dispatch (linux-x86_64 done locally)
-- [ ] Audit vendored binding drift vs upstream headers after each bgfx bump
-  (`bgfx_init_t` already drifted once — check struct layouts, not just enums)
+- [x] Audit vendored binding drift vs upstream headers — first pass done:
+  `Mu_docs/BGFX_BINDING_AUDIT.md` records method + findings. Caught and
+  fixed `bgfx_set_view_rect` arity drift (missing min/maxDepth floats →
+  garbage depth range) and `cache_read` bool→u8. Repeat after each bgfx bump
 
 ---
 
