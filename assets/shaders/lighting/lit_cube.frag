@@ -29,18 +29,9 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, float atten) {
     float metallic = clamp(u.uMaterial.x, 0.0, 1.0);
     float roughness = clamp(u.uMaterial.y, 0.001, 1.0);
     vec3 albedo = u.uBaseColor.rgb * (0.85 + 0.15 * mod(floor(v_texcoord0.x * 8.0) + floor(v_texcoord0.y * 8.0), 2.0));
-    vec3 diffuse = albedo * (1.0 - metallic) / PI;
+    vec3 diffuse = albedo * (1.0 - metallic) / 3.14159265;
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
-    float a = roughness * roughness;
-    float a2 = a * a;
-    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
-    float dTerm = a2 / (PI * dd * dd);
-    float k = (roughness + 1.0);
-    k = (k * k) / 8.0;
-    float gTerm = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
-    vec3 fTerm = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
-    vec3 spec = dTerm * gTerm * fTerm / max(4.0 * ndl * ndv, 1e-4);
-    return (diffuse + spec) * radiance * ndl * atten;
+    return (diffuse + f0 * roughness) * radiance * ndl * atten;
 }
 
 void main() {

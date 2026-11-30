@@ -62,8 +62,8 @@ ProgramRecord[8] ProbePrograms;
 f32[15] ProbeMeshVertices;   // 3 vertices: position(3f) + uv(2f)
 u16[3] ProbeMeshIndices;
 u8[64] ProbeShaderJunk;      // never a valid bgfx shader binary
-u8[4096] ProbeVertBlob;       // cooked lit_cube.vert SPIR-V
-u8[4096] ProbeFragBlob;       // cooked lit_cube.frag SPIR-V
+u8[16384] ProbeVertBlob;       // cooked lit_cube.vert SPIR-V
+u8[16384] ProbeFragBlob;       // cooked lit_cube.frag SPIR-V
 Camera[8] ProbeCameras;
 
 pub bool runRenderResourceProbe()
@@ -415,8 +415,8 @@ pub bool runRenderResourceProbe()
     // Cooked shader binaries (GLSL -> shaderc SPIR-V -> bgfx CSO): load from the
     // file and register through the real path. bgfx validates binary content;
     // a valid handle means the cooked blob was accepted.
-    u8[4096] ProbeVertBlob;
-    u8[4096] ProbeFragBlob;
+    u8[16384] ProbeVertBlob;
+    u8[16384] ProbeFragBlob;
     Result<FileHandle, IoError> vOpen = fileOpen("assets/shaders/lighting/lit_cube.vert.sc", "rb");
     if (vOpen.isErr())
     {
@@ -424,7 +424,7 @@ pub bool runRenderResourceProbe()
         return false;
     }
     FileHandle vFh = vOpen.unwrap();
-    Result<usize, IoError> vReadR = fileRead(vFh, ProbeVertBlob, 4096);
+    Result<usize, IoError> vReadR = fileRead(vFh, ProbeVertBlob, 16384);
     if (vReadR.isErr())
     {
         fileClose(vFh);
@@ -452,7 +452,7 @@ pub bool runRenderResourceProbe()
         return false;
     }
     FileHandle fFh = fOpen.unwrap();
-    Result<usize, IoError> fReadR = fileRead(fFh, ProbeFragBlob, 4096);
+    Result<usize, IoError> fReadR = fileRead(fFh, ProbeFragBlob, 16384);
     if (fReadR.isErr())
     {
         fileClose(fFh);

@@ -46,8 +46,8 @@ import core::cchar { cchar };
 import std::ios { println };
 use std::strutil { equalsIgnoreCase };
 
-u8[4096] DemoVertBlob;
-u8[4096] DemoFragBlob;
+u8[16384] DemoVertBlob;
+u8[16384] DemoFragBlob;
 Camera* DemoCamera;
 bgfx_uniform_handle_t DemoUProj = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t DemoUView = BGFX_INVALID_HANDLE;
@@ -64,7 +64,12 @@ u32 _demoLoad(str path, u8* out, u32 capacity)
     Result<usize, IoError> read = fileRead(fh, out, (usize)capacity);
     fileClose(fh);
     if (read.isErr()) return 0;
-    return (u32)read.unwrap();
+    usize n = read.unwrap();
+    if (n == (usize)capacity)
+    {
+        println("[mu:warn] demo: shader blob may be truncated (capacity hit)");
+    }
+    return (u32)n;
 }
 
 EntityId _demoSpawn(Scene* scene, MeshHandle mesh, u32 prim, MaterialHandle material,
@@ -119,9 +124,9 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     if (scene == null || width <= 0 || height <= 0) return false;
 
     u32 vertSize = _demoLoad(
-        "assets/shaders/lighting/lit_cube.vert.sc", DemoVertBlob, 4096);
+        "assets/shaders/lighting/lit_cube.vert.sc", DemoVertBlob, 16384);
     u32 fragSize = _demoLoad(
-        "assets/shaders/lighting/lit_cube.frag.sc", DemoFragBlob, 4096);
+        "assets/shaders/lighting/lit_cube.frag.sc", DemoFragBlob, 16384);
     if (vertSize == 0 || fragSize == 0)
     {
         println("[mu:error] demo: cooked shader load failed");

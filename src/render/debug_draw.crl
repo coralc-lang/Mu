@@ -51,8 +51,8 @@ struct DebugVert
     u8 a;
 }
 
-u8[4096] DebugVertBlob;
-u8[4096] DebugFragBlob;
+u8[16384] DebugVertBlob;
+u8[16384] DebugFragBlob;
 DebugVert[DEBUG_MAX_VERTS] DebugVerts;
 u32 DebugVertCount = 0;
 ProgramHandle DebugProgram = INVALID_PROGRAM;
@@ -70,7 +70,12 @@ u32 _debugLoad(str path, u8* out, u32 capacity)
     Result<usize, IoError> read = fileRead(fh, out, (usize)capacity);
     fileClose(fh);
     if (read.isErr()) return 0;
-    return (u32)read.unwrap();
+    usize n = read.unwrap();
+    if (n == (usize)capacity)
+    {
+        println("[mu:warn] debug draw: shader blob may be truncated (capacity hit)");
+    }
+    return (u32)n;
 }
 
 u8 _debugChannel(f32 v)
@@ -88,9 +93,9 @@ pub bool debugDrawInit()
     if (!bgfxIsReady()) return false;
 
     u32 vertSize = _debugLoad(
-        "assets/shaders/debug/line.vert.sc", DebugVertBlob, 4096);
+        "assets/shaders/debug/line.vert.sc", DebugVertBlob, 16384);
     u32 fragSize = _debugLoad(
-        "assets/shaders/debug/line.frag.sc", DebugFragBlob, 4096);
+        "assets/shaders/debug/line.frag.sc", DebugFragBlob, 16384);
     if (vertSize == 0 || fragSize == 0)
     {
         println("[mu:error] debug draw: cooked shader load failed");

@@ -20,24 +20,30 @@ Format per entry:
 
 ---
 
-## Mesa RADV segfault on PBR lit_cube shader — thirdparty (system driver)
+## Cooked shader blobs silently truncated at 4096 bytes — engine (fixed)
 
-- **Where:** windowed Vulkan runs of the lit-cube demo crash inside
-  `libvulkan_radeon.so` during `vkCreateGraphicsPipelines` — never in
-  engine code. Headless/`MU_TEST` unaffected (no pipelines built).
-- **Gap:** Mesa 26.2.5 RADV (gfx902 / Radeon Vega 3) SIGSEGVs in ACO while
-  compiling the `lit_cube` fragment shader's SPIR-V. ~500 ops, vanilla
-  `GLSL.std.450`; valid per `spirv-val`, fine via OpenGL/SPIRV-Cross.
-  Crash flips chaotically with trivial GLSL edits — classic compiler
-  bug, not bad shader code.
-- **Status:** open — upstream Mesa bug; repro SPIR-V + draft report in
-  `~/lit_cube_pbr_perf.spv`, `~/lit_cube_pbr.spv`,
-  `~/lit_cube_radv_bugreport.md` (outside repo).
-- **Notes:** workaround — `MU_BGFX_RENDERER=opengl` runs clean
-  indefinitely on this iGPU. Vulkan+RADV on GFX9/older iGPUs should be
-  considered suspect for any non-trivial fragment shader until fixed
-  upstream. `tools/cook_shaders.cpp` and shader source are not at fault;
-  do not "fix" the shader to appease the driver without noting it here.
+- **Where:** `demo.crl`/`debug_draw.crl`/`probe.crl` loaded `.sc` files
+  into fixed `u8[4096]` buffers; `lit_cube.frag.sc` grew to 6272 bytes
+  with the PBR shader, so `fileRead` truncated it silently.
+- **Symptom:** bgfx then copied `shaderSize` (6068) SPIR-V bytes from a
+  4096-byte buffer — the tail was adjacent static data (uniform
+  records), producing invalid SPIR-V. Mesa RADV's `spirv_to_nir`
+  returned NULL and dereferenced it inside `vkCreateGraphicsPipelines`
+  (`or %r14b,0x40(%rax)`, rax=0) — looked like a driver/compiler bug,
+  survived ~30 shader bisect cycles and a standalone Vulkan repro that
+  passed because it fed the *uncorrupted* SPIR-V.
+- **Diagnosis trail:** `MESA_SPIRV_FAIL_DUMP_PATH=` dumps the offending
+  module (named `0xfail.frag`); dumping `VkShaderModuleCreateInfo.pCode`
+  at the bgfx `vkCreateShaderModule` call site showed bytes diverging
+  from the `.sc` exactly at offset 3896 = 4096−200 (buffer end minus
+  SPIR-V start).
+- **Fix:** buffers raised to `u8[16384]` + loaders warn when the read
+  hits capacity. Any future `.sc` over ~16 KB needs the same treatment
+  or a sized read (`fileReadAll`-style).
+- **Residual driver note:** Mesa/RADV still NULL-derefs on SPIR-V that
+  fails `spirv_to_nir` instead of returning `VK_ERROR_INVALID_SHADER_NV`
+  — a real upstream robustness bug, but only reachable via malformed
+  input like this one.
 
 ## Call arguments evaluate right-to-left — language
 

@@ -1027,3 +1027,9 @@ debug draw → GUID/deps → coverage → character registry)
 - **Coral `mu` lib split** (coral repo): `lib/mu/runtime.crl` →
   `alloc/text/log/cont/scene/types` domain modules with typed wrappers over
   the `__mu_*` boundary.
+- **Shader blob truncation fix** — cooked `.sc` loaders used fixed
+  `u8[4096]` buffers; `lit_cube.frag.sc` (6272 B) silently truncated,
+  so bgfx built the VkShaderModule from 6068 "SPIR-V" bytes whose tail
+  was out-of-bounds static data → invalid SPIR-V → Mesa RADV NULL-deref
+  in `vkCreateGraphicsPipelines`. Buffers now `u8[16384]` and both
+  loaders warn when a read hits capacity (GAPS.md has the full trail).
