@@ -42,12 +42,29 @@ pub struct BodyRecord
     u32 layer;
 }
 
-/// One live CharacterVirtual owned by a world, keyed by entity so
-/// repeated spawns (sceneApplyPhysics, scripts) can dedupe.
-pub struct CharacterBinding
+/// Capsule size and movement tuning passed to `characterCreate`.
+pub struct CharacterConfig
 {
-    EntityId entity;
+    f32 radius;
+    f32 halfHeight;
+    f32 maxSlopeAngle;
+    f32 mass;
+    f32 maxStrength;
+    u32 layer;
+}
+
+/// A live character handle plus the cached state gameplay reads each
+/// frame. Canonical instances live in `PhysicsWorld.characters`; use
+/// `characterFor` to get a drivable pointer instead of a detached copy.
+pub struct Character
+{
     CharacterVirtual handle;
+    EntityId entity;
+    u32 layer;
+    f32 radius;
+    f32 halfHeight;
+    Vec3 velocity;
+    bool grounded;
 }
 
 /// Max characters tracked per world.
@@ -68,7 +85,7 @@ pub struct PhysicsWorld
     BodyRecord* records;
     u32 capacity;
     u32 count;
-    CharacterBinding[WORLD_CHAR_CAP] charBindings;
+    Character[WORLD_CHAR_CAP] characters;
     u32 charCount;
     Vec3 gravity;
     bool joltReady;
@@ -267,8 +284,8 @@ pub void stop(PhysicsWorld* world)
             i--;
         }
         for (u32 i = 0; i < world->charCount; i++)
-            if (world->charBindings[i].handle != null)
-                JoltC_CharacterVirtual_Destroy(world->charBindings[i].handle);
+            if (world->characters[i].handle != null)
+                JoltC_CharacterVirtual_Destroy(world->characters[i].handle);
         world->charCount = 0;
         if (world->bodies != null)
         {

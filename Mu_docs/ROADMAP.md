@@ -119,8 +119,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   queries, and moving-platform carry (ground velocity blended into
   `characterMove`); engine `physicslink` wires the `Character` component
   and dedupes repeat `sceneApplyPhysics` calls via `bodyExists`/
-  `characterExists` (world now tracks CharacterVirtual bindings).
-  Remaining: slope-angle tuning
+  `characterExists`; `characterFor(world, entity)` returns the canonical
+  drivable `Character` for bridge-spawned entities. Remaining:
+  slope-angle tuning
 - [~] Physics perf: sleeping bodies done — `addBoxNoSleep`/`addSphereNoSleep`
   opt out at creation, `bodyIsAwake`/`bodyWake` query/force the active set
   (JoltC `IsActive`/`ActivateBody`/`ResetSleepTimer`/`AllowSleeping`);

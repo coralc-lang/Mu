@@ -4,7 +4,7 @@
 
 use math::math { Vec3, Quat, RVec3 };
 use scene::scene { Entity, EntityId, NIL, entityIndex };
-use physics::world { PhysicsWorld, CharacterBinding, WORLD_CHAR_CAP };
+use physics::world { PhysicsWorld, Character, CharacterConfig, WORLD_CHAR_CAP };
 use physics::layers {
     hasLayer, objectLayerFor, LayerFilters,
     layerFilters, layerFiltersReady, destroyLayerFilters
@@ -19,17 +19,6 @@ use thirdparty::jolt {
     JoltC_CharacterVirtual_GetGroundVelocity, JoltC_CharacterVirtual_GetGroundBodyID, BODY_ID_INVALID
 };
 
-/// Capsule size and movement tuning passed to `characterCreate`.
-pub struct CharacterConfig
-{
-    f32 radius;
-    f32 halfHeight;
-    f32 maxSlopeAngle;
-    f32 mass;
-    f32 maxStrength;
-    u32 layer;
-}
-
 /// Sensible human-scale defaults (about 1.8 m tall, 70 kg).
 pub CharacterConfig characterConfig()
 {
@@ -41,18 +30,6 @@ pub CharacterConfig characterConfig()
         .maxStrength = 100.0f,
         .layer = 0
     };
-}
-
-/// A live character handle plus the cached state gameplay reads each frame.
-pub struct Character
-{
-    CharacterVirtual handle;
-    EntityId entity;
-    u32 layer;
-    f32 radius;
-    f32 halfHeight;
-    Vec3 velocity;
-    bool grounded;
 }
 
 // Vec3 and RVec3 share a layout; this keeps the conversion explicit at the
@@ -128,26 +105,38 @@ pub Result<Character, str> characterCreate(PhysicsWorld* world, EntityId entity,
     if (handle == null)
         return Result<Character, str>::Err { .error = "character: create failed" };
 
-    if (world->charCount >= WORLD_CHAR_CAP)
+    // slots are tombstoned on destroy (handle = null) so pointers handed
+    // out by characterFor stay valid until their own slot is reused
+    u32 slot = WORLD_CHAR_CAP;
+    for (u32 i = 0; i < world->charCount; i++)
     {
-        JoltC_CharacterVirtual_Destroy(handle);
-        return Result<Character, str>::Err { .error = "character: world character table full" };
-    }
-    world->charBindings[world->charCount].entity = entity;
-    world->charBindings[world->charCount].handle = handle;
-    world->charCount = world->charCount + 1;
-
-    return Result<Character, str>::Ok {
-        .value = Character {
-            .handle = handle,
-            .entity = entity,
-            .layer = config.layer,
-            .radius = config.radius,
-            .halfHeight = config.halfHeight,
-            .velocity = Vec3::zero(),
-            .grounded = false
+        if (world->characters[i].handle == null)
+        {
+            slot = i;
+            break;
         }
+    }
+    if (slot == WORLD_CHAR_CAP)
+    {
+        if (world->charCount >= WORLD_CHAR_CAP)
+        {
+            JoltC_CharacterVirtual_Destroy(handle);
+            return Result<Character, str>::Err { .error = "character: world character table full" };
+        }
+        slot = world->charCount;
+        world->charCount = world->charCount + 1;
+    }
+    world->characters[slot] = Character {
+        .handle = handle,
+        .entity = entity,
+        .layer = config.layer,
+        .radius = config.radius,
+        .halfHeight = config.halfHeight,
+        .velocity = Vec3::zero(),
+        .grounded = false
     };
+
+    return Result<Character, str>::Ok { .value = world->characters[slot] };
 }
 
 /// Moves with the given horizontal velocity while keeping vertical motion
@@ -272,11 +261,21 @@ pub u32 characterLayer(const Character* character)
 pub bool characterExists(PhysicsWorld* world, EntityId entity)
 {
     if (world == null) return false;
+    Character* c = characterFor(world, entity);
+    return c != null;
+}
+
+/// Canonical drivable character for `entity`, or null. Prefer this over
+/// the struct returned by characterCreate when the character must be
+/// driven across frames — the table slot is the single source of truth.
+pub Character* characterFor(PhysicsWorld* world, EntityId entity)
+{
+    if (world == null) return null;
     for (u32 i = 0; i < world->charCount; i++)
-        if (world->charBindings[i].entity == entity &&
-            world->charBindings[i].handle != null)
-            return true;
-    return false;
+        if (world->characters[i].entity == entity &&
+            world->characters[i].handle != null)
+            return &world->characters[i];
+    return null;
 }
 
 /// Destroys the Jolt character, unregisters the world binding, and
@@ -290,10 +289,10 @@ pub void characterDestroy(PhysicsWorld* world, Character* character)
         {
             for (u32 i = 0; i < world->charCount; i++)
             {
-                if (world->charBindings[i].handle == character->handle)
+                if (world->characters[i].handle == character->handle)
                 {
-                    world->charBindings[i] = world->charBindings[world->charCount - 1];
-                    world->charCount = world->charCount - 1;
+                    world->characters[i].handle = null;
+                    world->characters[i].entity = NIL;
                     break;
                 }
             }

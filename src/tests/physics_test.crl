@@ -15,7 +15,8 @@ use physics::character {
     Character, CharacterConfig, characterConfig, characterCreate,
     characterMove, characterJump, characterDestroy,
     characterGrounded, characterGroundState, characterPosition,
-    characterGroundBody, characterGroundVelocity, characterExists
+    characterGroundBody, characterGroundVelocity, characterExists,
+    characterFor, characterVelocity
 };
 use thirdparty::jolt {
     Constraint,
@@ -464,6 +465,19 @@ pub void runPhysics()
         // body or character binding, so nothing new is created
         check(bodyExists(&world, pe), "bridge body queryable");
         check(characterExists(&world, ph), "bridge character queryable");
+        Character* bf = characterFor(&world, ph);
+        check(bf != null && bf->entity == ph, "characterFor returns binding");
+        if (bf != null)
+        {
+            // the table slot is canonical: driving through it works and
+            // state persists on the same instance
+            characterMove(&world, bf, Vec3::new(0.5f, 0.0f, 0.0f),
+                1.0f / 60.0f);
+            check(characterVelocity(bf).x > 0.1f,
+                "characterFor instance drivable");
+        }
+        check(characterFor(&world, pe) == null,
+            "characterFor null for body-only entity");
         check(sceneApplyPhysics(&scene, &world) == 0,
             "re-apply spawns no duplicates");
         var dupCfg = characterConfig();
