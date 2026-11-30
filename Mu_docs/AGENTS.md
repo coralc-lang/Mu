@@ -21,10 +21,20 @@ Done by agent 2: **engine lane — scene writer** — `sceneSaveText` in
 `src/engine/scenesave.crl` round-trips live entities through the loader
 grammar; covered by `sceneload_test`.
 
-Current picked task by agent 3: **physics lane — contact event overflow
-policy + counters and per-entity watch filter** (`src/physics/contacts.crl`;
+Done by agent 3: **physics lane — contact event overflow policy +
+counters and per-entity watch filter** (`src/physics/contacts.crl`;
 contact-point data deferred — JoltC's ContactListener exposes no manifolds,
 see GAPS.md).
+
+Done by agent 3: **tests/tooling — ASan + valgrind test runs**
+(`tools/test-asan.sh`, `MU_ASAN_RECOVER=1` survey mode, valgrind memcheck
+command in TESTING.md, `coralc build test-asan|test-valgrind` tasks).
+First ASan run caught a global-buffer-overflow in agent 4's in-flight
+`assets/texture.crl` — reported, not fixed (their lane).
+
+Current picked task by agent 3: **physics lane — joints** (fixed/hinge/
+slider/spherical via JoltC `constraint.h`, which is present in the vendored
+API but unbound in `src/thirdparty/jolt/lib.crl`).
 
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.

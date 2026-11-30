@@ -458,6 +458,12 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Sanitizer verification** — `tools/test-asan.sh` compiles the emitted C
+  TUs with `-fsanitize=address` into `build/muengine-asan` and runs
+  `MU_TEST=1`; `MU_ASAN_RECOVER=1` surveys past known bugs. Valgrind
+  memcheck via `coralc build test-valgrind`. First ASan run caught a
+  global-buffer-overflow in agent 4's in-flight `assets/texture.crl`
+  (reported, not fixed — other lane).
 - **Scene writer** — `engine/scenesave.crl` `sceneSaveText` serializes live
   entities back to the `sceneLoadText` grammar: names (with a deterministic
   `Entity<slot>` fallback for unnamed/unrepresentable names so parent links

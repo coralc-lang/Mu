@@ -110,3 +110,14 @@ Format per entry:
   `third_party/jolt` binding; not fixable from Coral side.
 - **Notes:** revisit when gameplay needs collision normals, damage
   falloff, or contact audio.
+
+## `build/<out>.d/` accumulates stale `.c`/`.o` files — toolchain
+
+- **Where:** `tools/test-asan.sh` TU discovery.
+- **Gap:** coralc emits per-TU C into `<output>.d/` but never prunes files
+  from older builds; the name suffix (`<mod>.crl_<n>.c`) shifts as modules
+  change, so globbing `*.c` picks up stale sources whose symbols no longer
+  match `coral_pch.h` (implicit-declaration failures at compile).
+- **Status:** workaround-in-place — the script compiles exactly the set
+  printed by `coralc build --dry-run --emit-c`.
+- **Notes:** upstream could prune `<out>.d/` per build or emit a manifest.

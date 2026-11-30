@@ -13,6 +13,32 @@ MU_TEST=1 ./build/muengine        # full suite, exits nonzero on failure
 coralc task test                  # same, via build file
 ```
 
+## Sanitizers and valgrind
+
+```
+tools/test-asan.sh                # ASan build + suite (build/muengine-asan)
+coralc build test-asan            # same, via build file
+coralc build test-valgrind        # memcheck: MU_TEST=1 valgrind ./build/muengine
+```
+
+`tools/test-asan.sh` compiles the C files `coralc build --emit-c` emits
+into `build/asan/` with `-fsanitize=address` and links
+`build/muengine-asan` itself — `CORAL_CC` can't select a separate output
+binary, and `build/<out>.d/` accumulates stale `.c` files, so the script
+takes the TU list from `--dry-run --emit-c` (see GAPS.md). It runs
+`MU_TEST=1` under ASan; any report fails the run.
+
+`MU_ASAN_RECOVER=1 tools/test-asan.sh` rebuilds with
+`-fsanitize-recover=address` and sets `halt_on_error=0`, so the suite
+continues past each error — use it to survey all suites when one known
+bug would otherwise abort early.
+
+Valgrind memcheck (`test-valgrind`) complements ASan: it tracks
+uninitialized reads and invalid frees in the uninstrumented vendored libs
+(Jolt/bgfx/SDL), but does not poison globals — ASan catches
+global-buffer-overflows valgrind misses. Run both when touching unsafe
+code; either failing means the increment isn't done.
+
 CI: `.github/workflows/test.yml` runs the same suite on every push/PR
 (bootstraps coralc from `coralc-lang/coralc` sources first — see
 `Mu_docs/GAPS.md`).

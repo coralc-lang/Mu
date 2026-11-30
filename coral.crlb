@@ -192,3 +192,13 @@ task "test" {
     after = ["build"];
     exec  = "bash -c 'MU_TEST=1 build/muengine'";
 }
+
+task "test-asan" {
+    after = ["build"];
+    exec  = "bash -c 'tools/test-asan.sh'";
+}
+
+task "test-valgrind" {
+    after = ["build"];
+    exec  = "bash -c 'MU_TEST=1 valgrind --error-exitcode=99 --leak-check=full ./build/muengine'";
+}

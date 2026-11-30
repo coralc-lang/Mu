@@ -167,6 +167,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   pending
 - [ ] Testing: replay/frame-step debugging hooks (depends on engine lane
   deterministic step API)
+- [x] Testing: sanitizer + valgrind runs — `tools/test-asan.sh` (ASan,
+  `MU_ASAN_RECOVER=1` survey mode) and `coralc build test-valgrind`
+  memcheck; commands documented in TESTING.md. First ASan run caught a
+  global-buffer-overflow in the in-flight stb loader (reported)
 
 ## Lane: thirdparty — `src/thirdparty/` + `packaged/` (support)
 
