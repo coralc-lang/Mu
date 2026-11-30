@@ -490,6 +490,11 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Flycam tuning cvars** — `flycam.lookSensitivity`,
+  `flycam.minSpeed`, `flycam.maxSpeed`, and `flycam.pitchLimitDeg`
+  (degrees, converted to radians) join the existing `flycam.speed`;
+  all read per-frame through a `_fc` helper that falls back to the old
+  constants when the cvar table is absent (tests/headless).
 - **Render script bridge** — new `src/script/renderapi.crl` exposes
   `__mu_render_ready` plus `__mu_debug_{line,grid,axes}` so scripts can
   draw the same debug primitives the engine's physics visualizer uses
