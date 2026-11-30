@@ -11,8 +11,9 @@ use scene::components {
     LIGHT_DIRECTIONAL, LIGHT_POINT
 };
 use platform::platform { platformWidth, platformHeight, platformInput };
+use platform::input { inputKeyPressed };
 use engine::state { MuPhysics };
-use physics::body { addBox };
+use physics::body { addBox, addSphere, addCapsule };
 use engine::flycam {
     flyCamAttach, flyCamUpdate, flyCamDetach, flyCamSetMode,
     flyCamSetPhysics, FLYCAM_MODE_FPS, FLYCAM_MODE_ORBIT
@@ -24,11 +25,14 @@ use render::resources {
     SHADER_STAGE_VERTEX, SHADER_STAGE_FRAGMENT
 };
 use render::shader { shaderRegister, programLink };
-use render::primitives { PRIM_CUBE };
+use render::primitives { PRIM_CUBE, PRIM_SPHERE, PRIM_CAPSULE };
 use render::lights { lightsExtract };
 use render::extract { extractSetViewProj, extractDisableCulling };
 use render::debug_draw { debugSetViewProj, debugGrid, debugAxes, debugLine };
-use render::material { materialCreate, materialSetBaseColor };
+use render::material {
+    materialCreate, materialSetBaseColor, materialSetMetallic,
+    materialSetRoughness
+};
 use render::camera {
     Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
 };
@@ -55,6 +59,10 @@ Scene* DemoScene = null;
 bool DemoUniformsCreated = false;
 bool DemoReady = false;
 f32 DemoTime = 0.0f;
+MaterialHandle DemoCubeMat = INVALID_MATERIAL;
+MaterialHandle DemoSphereMat = INVALID_MATERIAL;
+MaterialHandle DemoCapsuleMat = INVALID_MATERIAL;
+u32 DemoDropIdx = 0;
 
 u32 _demoLoad(str path, u8* out, u32 capacity)
 {
@@ -92,6 +100,25 @@ EntityId _demoSpawn(Scene* scene, MeshHandle mesh, u32 prim, MaterialHandle mate
     renderer->material = (u32)material;
     renderer->prim = prim;
     return id;
+}
+
+// Spawns a primitive entity plus its matching Jolt body. `scale` is the
+// render transform scale; physics shapes are derived per prim kind.
+void _demoSpawnDynamic(Scene* scene, u32 prim, Vec3 position, Vec3 scale,
+    MaterialHandle material)
+{
+    EntityId id = _demoSpawn(scene, INVALID_MESH, prim, material,
+        position, scale);
+    if (id == NIL) return;
+    if (!MuPhysics.started) return;
+    bool ok = false;
+    if (prim == PRIM_CUBE)
+        ok = addBox(&MuPhysics, id, scale.scale(0.5f), true).isOk();
+    else if (prim == PRIM_SPHERE)
+        ok = addSphere(&MuPhysics, id, scale.x, true).isOk();
+    else if (prim == PRIM_CAPSULE)
+        ok = addCapsule(&MuPhysics, id, scale.x, scale.x * 0.5f, true).isOk();
+    if (!ok) println("[mu:warn] demo: physics body spawn failed");
 }
 
 EntityId _demoSpawnLight(Scene* scene, i32 kind, Vec3 color, f32 intensity,
@@ -160,21 +187,36 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
 
     MaterialHandle cubeMaterial = materialCreate(program);
     MaterialHandle groundMaterial = materialCreate(program);
-    if (cubeMaterial == INVALID_MATERIAL || groundMaterial == INVALID_MATERIAL)
+    DemoSphereMat = materialCreate(program);
+    DemoCapsuleMat = materialCreate(program);
+    if (cubeMaterial == INVALID_MATERIAL || groundMaterial == INVALID_MATERIAL
+        || DemoSphereMat == INVALID_MATERIAL
+        || DemoCapsuleMat == INVALID_MATERIAL)
     {
         println("[mu:error] demo: material creation failed");
         return false;
     }
+    DemoCubeMat = cubeMaterial;
     materialSetBaseColor(cubeMaterial, Vec4::new(1.0f, 0.55f, 0.2f, 1.0f));
     materialSetBaseColor(groundMaterial, Vec4::new(0.25f, 0.28f, 0.34f, 1.0f));
+    materialSetBaseColor(DemoSphereMat, Vec4::new(0.35f, 0.6f, 1.0f, 1.0f));
+    materialSetBaseColor(DemoCapsuleMat, Vec4::new(0.4f, 0.9f, 0.45f, 1.0f));
+    // PBR factors: brushed-metal cube, chrome sphere, rough capsule.
+    materialSetMetallic(cubeMaterial, 0.2f);
+    materialSetRoughness(cubeMaterial, 0.5f);
+    materialSetMetallic(DemoSphereMat, 0.9f);
+    materialSetRoughness(DemoSphereMat, 0.2f);
+    materialSetRoughness(DemoCapsuleMat, 0.85f);
 
-    EntityId cubeId = _demoSpawn(scene, INVALID_MESH, PRIM_CUBE, cubeMaterial,
-        Vec3::new(0.0f, 3.0f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f));
-    if (cubeId == NIL)
-    {
-        println("[mu:error] demo: cube entity failed");
-        return false;
-    }
+    _demoSpawnDynamic(scene, PRIM_CUBE,
+        Vec3::new(0.0f, 3.0f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f),
+        cubeMaterial);
+    _demoSpawnDynamic(scene, PRIM_SPHERE,
+        Vec3::new(1.8f, 4.5f, -1.2f), Vec3::new(0.55f, 0.55f, 0.55f),
+        DemoSphereMat);
+    _demoSpawnDynamic(scene, PRIM_CAPSULE,
+        Vec3::new(-1.8f, 5.5f, 1.2f), Vec3::new(0.6f, 0.6f, 0.6f),
+        DemoCapsuleMat);
     EntityId groundId = _demoSpawn(scene, INVALID_MESH, PRIM_CUBE, groundMaterial,
         Vec3::new(0.0f, -0.25f, 0.0f), Vec3::new(6.0f, 0.25f, 6.0f));
     if (groundId == NIL)
@@ -183,15 +225,13 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
         return false;
     }
 
-    // Jolt mirrors the render meshes: static ground slab, dynamic cube
-    // dropped from above. physicsSystem writes simulated transforms back
-    // into the scene each tick, so extract sees the settled pose.
+    // Jolt mirrors the render meshes: static ground slab; dynamic bodies
+    // were attached inside _demoSpawnDynamic above. physicsSystem writes
+    // simulated transforms back into the scene each tick.
     if (MuPhysics.started)
     {
         bool bodiesOk = addBox(&MuPhysics, groundId,
             Vec3::new(3.0f, 0.125f, 3.0f), false).isOk();
-        bodiesOk = addBox(&MuPhysics, cubeId,
-            Vec3::new(0.4f, 0.4f, 0.4f), true).isOk() && bodiesOk;
         if (!bodiesOk)
             println("[mu:error] demo: physics body creation failed");
     }
@@ -245,14 +285,41 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
 
     DemoReady = true;
     demoUpdate(null, 0.0f);
-    println("[mu] demo: lit cube drops onto Jolt ground, view=0 (RMB+mouse look, WASD, Space/Ctrl, wheel=speed)");
+    println("[mu] demo: shapes drop onto Jolt ground, view=0 (RMB+mouse look, WASD, Space/Ctrl, wheel=speed, G=drop shape)");
     return true;
+}
+
+// G drops the next primitive (cube -> sphere -> capsule) above the play
+// area at a deterministic staggered offset; index keeps drops from stacking.
+void _demoDropNext(Scene* scene)
+{
+    u32 idx = DemoDropIdx;
+    DemoDropIdx = DemoDropIdx + 1;
+    u32 kind = idx % 3;
+    i32 ox = (i32)((idx * 37) % 7) - 3;
+    i32 oz = (i32)((idx * 53) % 7) - 3;
+    Vec3 pos = Vec3::new(
+        (f32)ox * 0.9f,
+        7.0f + (f32)(idx % 4) * 0.7f,
+        (f32)oz * 0.9f);
+    if (kind == 0)
+        _demoSpawnDynamic(scene, PRIM_CUBE, pos,
+            Vec3::new(0.7f, 0.7f, 0.7f), DemoCubeMat);
+    else if (kind == 1)
+        _demoSpawnDynamic(scene, PRIM_SPHERE, pos,
+            Vec3::new(0.5f, 0.5f, 0.5f), DemoSphereMat);
+    else
+        _demoSpawnDynamic(scene, PRIM_CAPSULE, pos,
+            Vec3::new(0.6f, 0.6f, 0.6f), DemoCapsuleMat);
 }
 
 /// Per-frame prepare hook: refresh camera aspect/orbit and global uniforms.
 pub void demoUpdate(rawptr ctx, f32 dt)
 {
     if (!DemoReady || DemoCamera == null) return;
+
+    if (inputKeyPressed(platformInput(), 10))
+        _demoDropNext(DemoScene);
 
     DemoTime = DemoTime + dt;
     flyCamUpdate(platformInput(), dt);

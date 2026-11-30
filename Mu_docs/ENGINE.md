@@ -578,6 +578,11 @@ debug draw → GUID/deps → coverage → character registry)
   lock — pairing it with `BodyLockRead_Destroy` double-frees, so
   `vehicleFor`-style lookups use `BodyLockRead_Create`/`GetBody`/
   `Destroy` only. `physics_test` covers attach + wheel count + drive.
+- **Demo shape drop** — the playable demo now spawns cube + sphere +
+  capsule at start (staggered drops, distinct PBR materials exercising
+  metallic/roughness) and `G` drops the next primitive cycling
+  cube→sphere→capsule at deterministic staggered offsets via
+  `_demoSpawnDynamic` (entity + matching Jolt body).
 - **Flycam shake + TPS spring arm** — `flyCamShake(amplitude)` adds a
   decaying oscillation (`flycam.shakeMax/Freq/Decay` cvars); the offset
   is removed before mode logic and re-applied after, so it never
