@@ -34,7 +34,8 @@ use physics::world {
 use physics::layers { setLayerMask };
 use physics::body {
     addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
-    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake, bodyExists
+    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake, bodyExists,
+    destroyBody
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -509,6 +510,16 @@ pub void runPhysics()
         var dupCfg = characterConfig();
         check(characterCreate(&world, ph, dupCfg).isErr(),
             "duplicate character create rejected");
+
+        // destroy-path cleanup — the same calls bootstrap's onDestroy
+        // hook chains: body record and character binding both release
+        destroyBody(&world, pe);
+        check(!bodyExists(&world, pe), "destroyBody releases record");
+        Character* bch = characterFor(&world, ph);
+        check(bch != null, "character bound before destroy");
+        if (bch != null) characterDestroy(&world, bch);
+        check(!characterExists(&world, ph),
+            "characterDestroy releases binding");
     }
 
     // distance joint: two boxes tied 2 m apart at the anchor points

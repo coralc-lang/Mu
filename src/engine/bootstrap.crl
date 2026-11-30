@@ -23,6 +23,8 @@ use math::math { Vec3 };
 use physics::world { physicsWorld, physicsSystem, start, stop };
 use physics::contacts { contactListenerInstall, contactListenerRemove };
 use engine::physicslink { sceneApplyPhysics };
+use physics::body { destroyBody };
+use physics::character { Character, characterFor, characterDestroy };
 use engine::physicsdebug { physicsDebugDraw };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
@@ -51,7 +53,7 @@ use engine::state {
     ENGINE_SCENE_CAPACITY, ENGINE_PHYSICS_CAPACITY
 };
 use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
-use scene::scene { Scene };
+use scene::scene { Scene, EntityId };
 use scene::components { componentsInit, componentsDestroyEntity };
 use script::bootstrap {
     scriptBoot, scriptLoadConfigured, scriptContext, scriptUpdate, scriptShutdown
@@ -59,6 +61,18 @@ use script::bootstrap {
 import std::env { get };
 import std::string { String };
 import std::ios { println };
+
+/// Scene destroy hook: clears component stores AND releases any Jolt
+/// body/character bound to the entity, so dead entities leave no
+/// orphaned physics objects and recycled slots can't inherit stale
+/// dedup state. Safe before the physics world starts (empty tables).
+void _entityDestroyCleanup(EntityId id)
+{
+    componentsDestroyEntity(id);
+    Character* ch = characterFor(&MuPhysics, id);
+    if (ch != null) characterDestroy(&MuPhysics, ch);
+    destroyBody(&MuPhysics, id);
+}
 
 /// Scene + component stores + render handle tables + vertex layouts +
 /// default camera. No graphics device is touched here.
@@ -70,7 +84,7 @@ pub void engineInitCore()
         MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, ENGINE_SCENE_CAPACITY);
     println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
     componentsInit();
-    MuScene.onDestroy = componentsDestroyEntity;
+    MuScene.onDestroy = _entityDestroyCleanup;
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
     cameraInitDefault();
