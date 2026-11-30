@@ -226,3 +226,103 @@ pub extern void JoltC_ContactListener_Destroy(ContactListener listener);
 pub extern void JoltC_PhysicsSystem_SetContactListener(PhysicsSystem system, ContactListener listener);
 pub extern void JoltC_BodyCreationSettings_SetIsSensor(BodyCreationSettings settings, CBool value);
 pub extern CBool JoltC_BodyInterface_IsSensor(BodyInterface iface, BodyID bodyID);
+
+// --- constraints / joints (JoltC constraint.h) ---
+
+pub typedef Constraint = rawptr;
+
+pub const i32 CONSTRAINT_SUB_TYPE_FIXED = 0;
+pub const i32 CONSTRAINT_SUB_TYPE_POINT = 1;
+pub const i32 CONSTRAINT_SUB_TYPE_HINGE = 2;
+pub const i32 CONSTRAINT_SUB_TYPE_SLIDER = 3;
+
+pub const i32 CONSTRAINT_SPACE_LOCAL_TO_BODY_COM = 0;
+pub const i32 CONSTRAINT_SPACE_WORLD_SPACE = 1;
+
+pub const i32 MOTOR_STATE_OFF = 0;
+pub const i32 MOTOR_STATE_VELOCITY = 1;
+pub const i32 MOTOR_STATE_POSITION = 2;
+pub const i32 MOTOR_STATE_POSITION_AND_VELOCITY = 3;
+
+pub struct SpringSettings {
+    i32 mode;
+    f32 frequencyOrStiffness;
+    f32 damping;
+}
+
+pub struct MotorSettings {
+    SpringSettings springSettings;
+    f32 minForceLimit;
+    f32 maxForceLimit;
+    f32 minTorqueLimit;
+    f32 maxTorqueLimit;
+}
+
+pub struct PointConstraintSettings {
+    i32 space;
+    RVec3 point1;
+    RVec3 point2;
+}
+
+pub struct FixedConstraintSettings {
+    i32 space;
+    i32 autoDetectPoint;
+    RVec3 point1;
+    Vec3 axisX1;
+    Vec3 axisY1;
+    RVec3 point2;
+    Vec3 axisX2;
+    Vec3 axisY2;
+}
+
+pub struct HingeConstraintSettings {
+    i32 space;
+    RVec3 point1;
+    Vec3 hingeAxis1;
+    Vec3 normalAxis1;
+    RVec3 point2;
+    Vec3 hingeAxis2;
+    Vec3 normalAxis2;
+    f32 limitsMin;
+    f32 limitsMax;
+    SpringSettings limitsSpringSettings;
+    f32 maxFrictionTorque;
+    MotorSettings motorSettings;
+}
+
+pub struct SliderConstraintSettings {
+    i32 space;
+    i32 autoDetectPoint;
+    RVec3 point1;
+    Vec3 sliderAxis1;
+    Vec3 normalAxis1;
+    RVec3 point2;
+    Vec3 sliderAxis2;
+    Vec3 normalAxis2;
+    f32 limitsMin;
+    f32 limitsMax;
+    SpringSettings limitsSpringSettings;
+    f32 maxFrictionForce;
+    MotorSettings motorSettings;
+}
+
+pub extern void JoltC_PhysicsSystem_AddConstraint(PhysicsSystem system, Constraint constraint);
+pub extern void JoltC_PhysicsSystem_RemoveConstraint(PhysicsSystem system, Constraint constraint);
+pub extern void JoltC_Constraint_Destroy(Constraint constraint);
+pub extern i32 JoltC_Constraint_GetSubType(const Constraint constraint);
+pub extern void JoltC_Constraint_SetEnabled(Constraint constraint, CBool enabled);
+pub extern CBool JoltC_Constraint_GetEnabled(const Constraint constraint);
+
+pub extern void JoltC_PointConstraintSettings_Init(PointConstraintSettings* settings);
+pub extern Constraint JoltC_PointConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const PointConstraintSettings* settings);
+
+pub extern void JoltC_FixedConstraintSettings_Init(FixedConstraintSettings* settings);
+pub extern Constraint JoltC_FixedConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const FixedConstraintSettings* settings);
+
+pub extern void JoltC_HingeConstraintSettings_Init(HingeConstraintSettings* settings);
+pub extern Constraint JoltC_HingeConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const HingeConstraintSettings* settings);
+pub extern f32 JoltC_HingeConstraint_GetCurrentAngle(const Constraint constraint);
+
+pub extern void JoltC_SliderConstraintSettings_Init(SliderConstraintSettings* settings);
+pub extern Constraint JoltC_SliderConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const SliderConstraintSettings* settings);
+pub extern f32 JoltC_SliderConstraint_GetCurrentPosition(const Constraint constraint);

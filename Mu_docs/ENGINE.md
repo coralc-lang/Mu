@@ -458,6 +458,17 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Physics joints** — `physics/joints.crl` wraps the JoltC constraint API
+  (`thirdparty/jolt` bindings for `Constraint`, the four world-space
+  settings structs, create/destroy, and `PhysicsSystem` add/remove).
+  `jointAddPoint/Fixed/Hinge/Slider` take entity ids + world-space anchor
+  pairs (coincident anchors preserve the current relative pose), hinge
+  and slider take a world-space axis; `jointRemove`, `jointSetEnabled`,
+  `jointIsEnabled`, `jointSubType` round out the handle API. `WorldJoint`
+  records live in `PhysicsWorld` so `stop()` removes every constraint
+  before destroying bodies. Covered by `physics_test` (weld holds height,
+  point pair closes up, hinge hangs, slider locks off-axis, enable/remove
+  paths).
 - **Sanitizer verification** — `tools/test-asan.sh` compiles the emitted C
   TUs with `-fsanitize=address` into `build/muengine-asan` and runs
   `MU_TEST=1`; `MU_ASAN_RECOVER=1` surveys past known bugs. Valgrind

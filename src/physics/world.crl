@@ -14,7 +14,7 @@ use scene::scene { Scene, Entity, EntityId, NIL, entityIndex };
 use thirdparty::jolt {
     PhysicsSystem, BodyInterface, TempAllocator, JobSystem,
     ObjectLayerPairFilter, BroadPhaseLayerInterface,
-    ObjectVsBroadPhaseLayerFilter, BodyID,
+    ObjectVsBroadPhaseLayerFilter, BodyID, Constraint,
     JoltC_Init, JoltC_Shutdown, JoltC_TempAllocator_Create,
     JoltC_TempAllocator_Destroy, JoltC_JobSystemThreadPool_Create, JoltC_JobSystem_Destroy,
     JoltC_ObjectLayerPairFilter_Destroy,
@@ -24,9 +24,11 @@ use thirdparty::jolt {
     JoltC_PhysicsSystem_Init, JoltC_PhysicsSystem_Update,
     JoltC_PhysicsSystem_SetGravity,
     JoltC_PhysicsSystem_GetBodyInterface,
+    JoltC_PhysicsSystem_RemoveConstraint,
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_GetPosition,
-    JoltC_BodyInterface_GetRotation
+    JoltC_BodyInterface_GetRotation,
+    JoltC_Constraint_Destroy
 };
 
 /// Default number of bodies a world can track.
@@ -58,6 +60,59 @@ pub struct PhysicsWorld
     Vec3 gravity;
     bool joltReady;
     bool started;
+}
+
+/// Live constraints across all worlds; JoltC init is process-global so a
+/// table keyed by world pointer is enough (see joints.crl).
+pub const u32 WORLD_JOINT_CAP = 64;
+
+/// One tracked constraint handle owned by a world.
+pub struct WorldJoint
+{
+    PhysicsWorld* world;
+    Constraint constraint;
+}
+
+WorldJoint[WORLD_JOINT_CAP] MuWorldJoints;
+u32 MuWorldJointCount = 0;
+
+/// Registers a live constraint for cleanup on `stop`. False when full.
+pub bool worldJointTrack(PhysicsWorld* world, Constraint constraint)
+{
+    if (world == null || constraint == null) return false;
+    if (MuWorldJointCount >= WORLD_JOINT_CAP) return false;
+    MuWorldJoints[MuWorldJointCount].world = world;
+    MuWorldJoints[MuWorldJointCount].constraint = constraint;
+    MuWorldJointCount++;
+    return true;
+}
+
+/// True when the constraint is tracked for this world.
+pub bool worldJointHas(PhysicsWorld* world, Constraint constraint)
+{
+    for (u32 i = 0; i < MuWorldJointCount; i++)
+    {
+        if (MuWorldJoints[i].world == world &&
+            MuWorldJoints[i].constraint == constraint)
+            return true;
+    }
+    return false;
+}
+
+/// Drops a constraint from the tracking table (already removed from Jolt).
+pub bool worldJointUntrack(PhysicsWorld* world, Constraint constraint)
+{
+    for (u32 i = 0; i < MuWorldJointCount; i++)
+    {
+        if (MuWorldJoints[i].world == world &&
+            MuWorldJoints[i].constraint == constraint)
+        {
+            MuWorldJoints[i] = MuWorldJoints[MuWorldJointCount - 1];
+            MuWorldJointCount--;
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Builds an unstarted world that stores its body records in caller memory.
@@ -188,6 +243,16 @@ pub void stop(PhysicsWorld* world)
 
     if (world->system != null)
     {
+        for (u32 i = 0; i < MuWorldJointCount; i++)
+        {
+            if (MuWorldJoints[i].world != world) continue;
+            JoltC_PhysicsSystem_RemoveConstraint(world->system,
+                MuWorldJoints[i].constraint);
+            JoltC_Constraint_Destroy(MuWorldJoints[i].constraint);
+            MuWorldJoints[i] = MuWorldJoints[MuWorldJointCount - 1];
+            MuWorldJointCount--;
+            i--;
+        }
         if (world->bodies != null)
         {
             for (u32 i = 0; i < world->count; i++)

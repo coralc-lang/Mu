@@ -32,9 +32,11 @@ command in TESTING.md, `coralc build test-asan|test-valgrind` tasks).
 First ASan run caught a global-buffer-overflow in agent 4's in-flight
 `assets/texture.crl` — reported, not fixed (their lane).
 
-Current picked task by agent 3: **physics lane — joints** (fixed/hinge/
-slider/spherical via JoltC `constraint.h`, which is present in the vendored
-API but unbound in `src/thirdparty/jolt/lib.crl`).
+Done by agent 3: **physics lane — joints** (`src/physics/joints.crl` +
+JoltC constraint bindings in `src/thirdparty/jolt/lib.crl`): point, fixed,
+hinge, and slider joints with world-space anchors, enable/remove/subtype
+queries, and `PhysicsWorld` cleanup on `stop()`. Covered by `physics_test`.
+Remaining joint types (distance/spring/vehicle) stay on the roadmap.
 
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.

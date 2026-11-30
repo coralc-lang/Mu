@@ -1,0 +1,231 @@
+/* Physics joints: engine-facing wrappers over the JoltC constraint types
+   (point/spherical, fixed, hinge, slider). All joints are created in world
+   space from entity-id body pairs; live handles are tracked on the world
+   and removed/destroyed by `stop`. JoltC's Hinge/Slider Settings_Init
+   leave `motorSettings` uninitialized, so every settings struct gets its
+   motor block zeroed here before fields are set. */
+
+use math::math { Vec3, Quat, RVec3, F32 };
+use physics::world {
+    PhysicsWorld, worldJointTrack, worldJointUntrack, worldJointHas
+};
+use scene::scene { EntityId };
+use thirdparty::jolt {
+    PhysicsSystem, BodyID, BodyInterface, Constraint,
+    BODY_ID_INVALID, CONSTRAINT_SPACE_WORLD_SPACE,
+    PointConstraintSettings, FixedConstraintSettings,
+    HingeConstraintSettings, SliderConstraintSettings,
+    MotorSettings,
+    JoltC_PhysicsSystem_AddConstraint, JoltC_PhysicsSystem_RemoveConstraint,
+    JoltC_PhysicsSystem_GetBodyInterface,
+    JoltC_BodyInterface_GetRotation,
+    JoltC_Constraint_Destroy, JoltC_Constraint_GetSubType,
+    JoltC_Constraint_SetEnabled, JoltC_Constraint_GetEnabled,
+    JoltC_PointConstraintSettings_Init, JoltC_PointConstraint_Create,
+    JoltC_FixedConstraintSettings_Init, JoltC_FixedConstraint_Create,
+    JoltC_HingeConstraintSettings_Init, JoltC_HingeConstraint_Create,
+    JoltC_SliderConstraintSettings_Init, JoltC_SliderConstraint_Create
+};
+
+/// Maps an entity to its Jolt body id through the world's record table.
+BodyID _jointBodyId(PhysicsWorld* world, EntityId entity)
+{
+    if (world == null || world->records == null) return BODY_ID_INVALID;
+    for (u32 i = 0; i < world->count; i++)
+    {
+        if (world->records[i].entity == entity)
+            return world->records[i].body;
+    }
+    return BODY_ID_INVALID;
+}
+
+/// Shared tail for every jointAdd*: register the handle on the world so
+/// `stop` can remove it. On table overflow the constraint is removed and
+/// destroyed again and null is returned.
+Constraint _jointTrack(PhysicsWorld* world, Constraint c)
+{
+    if (c == null) return null;
+    if (worldJointTrack(world, c)) return c;
+    JoltC_PhysicsSystem_RemoveConstraint(world->system, c);
+    JoltC_Constraint_Destroy(c);
+    return null;
+}
+
+/// Zeroes the motor block JoltC's Hinge/Slider Settings_Init skip.
+void _jointZeroMotor(MotorSettings* motor)
+{
+    motor->springSettings.mode = 0;
+    motor->springSettings.frequencyOrStiffness = 0.0f;
+    motor->springSettings.damping = 0.0f;
+    motor->minForceLimit = 0.0f;
+    motor->maxForceLimit = 0.0f;
+    motor->minTorqueLimit = 0.0f;
+    motor->maxTorqueLimit = 0.0f;
+}
+
+/// Spherical/point joint: bodies may rotate freely but the two world-space
+/// anchor points stay coincident. Returns the constraint handle or null.
+pub Constraint jointAddPoint(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    PointConstraintSettings s;
+    JoltC_PointConstraintSettings_Init(&s);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.point1 = pointA;
+    s.point2 = pointB;
+
+    Constraint c = JoltC_PointConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Weld joint: locks relative position and orientation at the current pose.
+/// Each body's constraint frame is built from its live rotation so the weld
+/// preserves whatever relative transform the bodies already have.
+pub Constraint jointAddFixed(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB)
+{
+    if (world == null || !world->started || world->system == null ||
+        world->bodies == null)
+        return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    BodyInterface bi = JoltC_PhysicsSystem_GetBodyInterface(world->system);
+    if (bi == null) return null;
+
+    Quat q1 = JoltC_BodyInterface_GetRotation(bi, b1);
+    Quat q2 = JoltC_BodyInterface_GetRotation(bi, b2);
+
+    FixedConstraintSettings s;
+    JoltC_FixedConstraintSettings_Init(&s);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.autoDetectPoint = 0;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.axisX1 = Quat::new(q1.x, q1.y, q1.z, q1.w).rotate(Vec3::new(1.0f, 0.0f, 0.0f));
+    s.axisY1 = Quat::new(q1.x, q1.y, q1.z, q1.w).rotate(Vec3::new(0.0f, 1.0f, 0.0f));
+    s.axisX2 = Quat::new(q2.x, q2.y, q2.z, q2.w).rotate(Vec3::new(1.0f, 0.0f, 0.0f));
+    s.axisY2 = Quat::new(q2.x, q2.y, q2.z, q2.w).rotate(Vec3::new(0.0f, 1.0f, 0.0f));
+
+    Constraint c = JoltC_FixedConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Any unit vector perpendicular to `axis`; used as the hinge/slider normal.
+Vec3 _jointPerp(Vec3 axis)
+{
+    Vec3 ref = F32::abs(axis.y) < 0.9f
+        ? Vec3::new(0.0f, 1.0f, 0.0f)
+        : Vec3::new(1.0f, 0.0f, 0.0f);
+    return axis.cross(ref).normalize();
+}
+
+/// Hinge joint: anchors coincide, bodies rotate freely about `axis` only.
+pub Constraint jointAddHinge(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB, Vec3 axis)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    Vec3 ax = axis.normalize();
+    Vec3 n = _jointPerp(ax);
+
+    HingeConstraintSettings s;
+    JoltC_HingeConstraintSettings_Init(&s);
+    _jointZeroMotor(&s.motorSettings);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.hingeAxis1 = ax;
+    s.normalAxis1 = n;
+    s.hingeAxis2 = ax;
+    s.normalAxis2 = n;
+
+    Constraint c = JoltC_HingeConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Slider joint: anchors coincide, bodies translate only along `axis`.
+pub Constraint jointAddSlider(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB, Vec3 axis)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    Vec3 ax = axis.normalize();
+    Vec3 n = _jointPerp(ax);
+
+    SliderConstraintSettings s;
+    JoltC_SliderConstraintSettings_Init(&s);
+    _jointZeroMotor(&s.motorSettings);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.autoDetectPoint = 0;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.sliderAxis1 = ax;
+    s.normalAxis1 = n;
+    s.sliderAxis2 = ax;
+    s.normalAxis2 = n;
+
+    Constraint c = JoltC_SliderConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Removes a joint from the physics system and destroys the handle.
+/// Returns false for null, foreign, or already-removed handles.
+pub bool jointRemove(PhysicsWorld* world, Constraint joint)
+{
+    if (world == null || world->system == null || joint == null)
+        return false;
+    if (!worldJointUntrack(world, joint)) return false;
+    JoltC_PhysicsSystem_RemoveConstraint(world->system, joint);
+    JoltC_Constraint_Destroy(joint);
+    return true;
+}
+
+/// Enables or disables a tracked joint without removing it.
+pub bool jointSetEnabled(PhysicsWorld* world, Constraint joint, bool enabled)
+{
+    if (world == null || joint == null) return false;
+    if (!worldJointHas(world, joint)) return false;
+    if (enabled)
+        JoltC_Constraint_SetEnabled(joint, 1);
+    else
+        JoltC_Constraint_SetEnabled(joint, 0);
+    return true;
+}
+
+/// Jolt constraint sub-type (CONSTRAINT_SUB_TYPE_*) for diagnostics/tests.
+pub i32 jointSubType(Constraint joint)
+{
+    if (joint == null) return -1;
+    return JoltC_Constraint_GetSubType(joint);
+}
+
+/// True while the constraint is engaged by the solver.
+pub bool jointIsEnabled(Constraint joint)
+{
+    if (joint == null) return false;
+    return JoltC_Constraint_GetEnabled(joint) != 0;
+}

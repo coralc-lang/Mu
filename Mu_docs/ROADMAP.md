@@ -93,7 +93,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   Triggers via `addTriggerBox`/`addTriggerSphere` +
   `contactEventIsTrigger`. Remaining: contact-point data
   (normal/impulse) — blocked on JoltC exposing manifolds (GAPS.md)
-- [ ] Physics: joints (fixed/hinge/spherical/slider), ragdolls
+- [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider
+  via JoltC constraints, world-space anchors, enable/remove/subtype
+  queries; covered by `physics_test`. Remaining: distance/spring/
+  vehicle/misc constraint types, ragdolls, per-joint settings tuning
 - [ ] Gameplay: Jolt character controller — movement, jump, stairs/slopes,
   moving platforms (the `Character` component exists but is inert)
 - [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
