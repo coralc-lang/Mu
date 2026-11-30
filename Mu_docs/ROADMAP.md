@@ -139,9 +139,12 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 ## Lane: assets — `src/assets/` (active, M5)
 
 - [~] Registry (`assets/registry.crl`): path/alias lookup, FNV GUIDs,
-  refcounted acquire/release, loader data slots. Remaining: GUID sidecars,
-  dependency graph, real unload/eviction
-- [ ] Assets: loaders — stb images, cgltf glTF, tinyexr HDR,
+  refcounted acquire/release, loader data slots, unload hooks. Remaining:
+  GUID sidecars, dependency graph, eviction
+- [~] Assets: loaders — stb image decode → registry payload → RGBA8 bgfx
+  texture (`assets/texture.crl` + `render/texture.crl`); decode, dedup,
+  refcount/unload and failure paths covered by `assets_test`, windowed
+  texture upload verify pending. Remaining: cgltf glTF, tinyexr HDR,
   drlibs/stb_vorbis audio, stb_truetype fonts, FastNoiseLite, MikkTSpace
 - [ ] Assets: async/background loading, hot-reload watcher, import metadata
 - [ ] Assets: cooked packs (miniz/zstd), container format, shipping path
@@ -161,15 +164,18 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: tests — `src/tests/` (active)
 
-- [~] Test module: 9 suites / 189 checks headless via `MU_TEST=1`
+- [~] Test module: 9 suites / 278 checks headless via `MU_TEST=1`
   (see `Mu_docs/TESTING.md`). Remaining: coverage gaps per lane — each new
   subsystem lands with a suite per the AGENTS.md protocol
 - [x] Testing: CI wiring — `.github/workflows/test.yml` bootstraps coralc
   (dist C seed → self-compile), builds the engine, runs `MU_TEST=1` on
   every push/PR. Steps verified locally end-to-end; first Actions run
   pending
-- [ ] Testing: replay/frame-step debugging hooks (depends on engine lane
-  deterministic step API)
+- [x] Testing: replay/frame-step debugging hooks — `Loop.tickHook`
+  fires once per fixed sim tick (post-increment `simTicks`) and
+  `Loop::fingerprint()` mixes tick/present counters plus every live
+  entity's world transform into a deterministic FNV-1a hash for
+  replay comparison; covered by `engine_test`
 - [x] Testing: sanitizer + valgrind runs — `tools/test-asan.sh` (ASan,
   `MU_ASAN_RECOVER=1` survey mode) and `coralc build test-valgrind`
   memcheck; commands documented in TESTING.md. First ASan run caught a
@@ -238,13 +244,13 @@ enough along. Each program gets its own ordered sub-list when activated.
 Per-lane starting points (any lane can be picked up independently; tests
 lane should ride along with every other lane per AGENTS.md):
 
-1. **scene**: prefab-instance overrides; archetype-vs-array storage
-   revisit at first perf need.
-2. **render**: frustum culling in `extractDrawList` — cheap, measurable,
-   self-contained.
-3. **physics**: contact overflow policy + contact-point data — finishes the
-   contact-events increment started this session.
+1. **scene**: prefab-instance overrides; archetype-vs-array storage revisit
+   at first perf need.
+2. **render**: debug collider/query visualizers from physics contacts, then
+   shadow maps.
+3. **physics**: joints, then the Jolt character controller (contact-point
+   data stays blocked on JoltC manifolds).
 4. **engine**: playable 3D demo loop.
-5. **tests**: wire `MU_TEST=1` into CI.
-6. **assets**: first real loader (stb image → texture handle) — proves the
-   registry end-to-end.
+5. **tests**: coverage gaps per lane as subsystems land.
+6. **assets**: next loader (cgltf glTF) and GUID sidecars; windowed verify
+   for the stb texture path.

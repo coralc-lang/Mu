@@ -7,12 +7,23 @@ use core::core { Loop };
 Entity[8] MuEngineEntities;
 EntityId[8] MuEngineAliveIds;
 u32[8] MuEngineAlivePos;
+Entity[8] MuEngineEntities2;
+EntityId[8] MuEngineAliveIds2;
+u32[8] MuEngineAlivePos2;
 
 u64 MuEngineTestPhysicsCalls = 0;
+u64 MuTickHookCalls = 0;
+u64 MuTickHookLastTick = 0;
 
 void _countPhysics(rawptr ctx, f32 dt)
 {
     MuEngineTestPhysicsCalls = MuEngineTestPhysicsCalls + 1;
+}
+
+void _recordTick(rawptr ctx, u64 tick)
+{
+    MuTickHookCalls = MuTickHookCalls + 1;
+    MuTickHookLastTick = tick;
 }
 
 pub void runEngine()
@@ -61,6 +72,44 @@ pub void runEngine()
     check(sim2.simTicks == 3 && sim2.frameCount == 3
         && MuEngineTestPhysicsCalls == callsBefore + 3,
         "second loop steps independently");
+
+    // tickHook fires once per fixed sim tick and sees the post-increment
+    // tick counter; fingerprint is deterministic across identical runs.
+    MuTickHookCalls = 0;
+    sim.tickHook = _recordTick;
+    sim.step(4);
+    check(MuTickHookCalls == 4, "tick hook fired once per tick");
+    check(MuTickHookLastTick == sim.simTicks,
+        "tick hook sees current sim tick");
+
+    Scene sceneA = Scene::new(MuEngineEntities, MuEngineAliveIds,
+        MuEngineAlivePos, 8);
+    Scene sceneB = Scene::new(MuEngineEntities2, MuEngineAliveIds2,
+        MuEngineAlivePos2, 8);
+    Option<EntityId> ea = sceneA.create();
+    Option<EntityId> eb = sceneB.create();
+    check(ea.isSome() && eb.isSome(), "fingerprint entities created");
+    Transform ta = Transform::zero();
+    ta.position = Vec3::new(4.0f, 0.0f, -2.0f);
+    sceneA.setLocal(ea.unwrap(), ta);
+    sceneB.setLocal(eb.unwrap(), ta);
+    Renderer rendererA = nullRenderer();
+    Renderer rendererB = nullRenderer();
+    Loop loopA = Loop::new(&sceneA, &rendererA, null, _countPhysics);
+    Loop loopB = Loop::new(&sceneB, &rendererB, null, _countPhysics);
+    loopA.step(7);
+    loopB.step(7);
+    check(loopA.fingerprint() == loopB.fingerprint(),
+        "identical runs fingerprint equal");
+
+    // Divergence shows up: move one entity, step both once more.
+    Transform tb = Transform::zero();
+    tb.position = Vec3::new(9.0f, 0.0f, -2.0f);
+    sceneB.setLocal(eb.unwrap(), tb);
+    loopA.step(1);
+    loopB.step(1);
+    check(loopA.fingerprint() != loopB.fingerprint(),
+        "divergent runs fingerprint differ");
 
     suiteEnd();
 }

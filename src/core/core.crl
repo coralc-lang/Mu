@@ -2,12 +2,13 @@
  * The body is callable as `frame()` from day one so the Web main-callback
  * build can drive it directly. Headless tests still use the same 1/60 tick. */
 
-use scene::scene { Scene };
+use scene::scene { Scene, Entity, EntityId, entityIndex };
 use render::render { Renderer };
 use render::extract { DrawItem, DrawList, extractScene };
 use platform::platform {
     platformPump, platformQuitRequested, platformConsumeResize
 };
+use core::hash { FNV1A_OFFSET_BASIS, FNV1A_PRIME };
 import std::time { nowMonotonic, timespecToF64 };
 import std::ios { println };
 use core::profiler { profBegin, profEnd };
@@ -39,6 +40,29 @@ void _nullPresentUpdate(rawptr ctx, f32 dt)
     // no per-frame prepare hook wired - engine/main may swap in a demo
 }
 
+void _nullTickHook(rawptr ctx, u64 tick)
+{
+    // no replay/debug hook wired - assign Loop.tickHook to install one
+}
+
+/// FNV-1a mix of one 64-bit word into an in-progress hash state.
+u64 _hashMix(u64 h, u64 v)
+{
+    for (u64 i = 0; i < 8; i++)
+    {
+        h = h ^ ((v >> (i * 8)) & (u64)0xFF);
+        h = h * FNV1A_PRIME;
+    }
+    return h;
+}
+
+/// Raw IEEE-754 bits of an f32, for deterministic hashing.
+u64 _f32Bits(f32 v)
+{
+    u32 bits = *(u32*)&v;
+    return (u64)bits;
+}
+
 DrawItem[4096] MuDrawItems;
 
 /// Drives one scene and renderer pair in a fixed order every frame.
@@ -54,6 +78,8 @@ pub struct Loop
     rawptr ui;            // null until M6, passed through to the renderer
     rawptr presentCtx;    // per-frame prepare hook context (camera, demo)
     void(rawptr, f32) presentUpdate;
+    rawptr tickCtx;       // replay/debug hook context (recorder, inspector)
+    void(rawptr, u64) tickHook;  // fired once per fixed sim tick
     u64 frameCount;
     u64 statsFrame;
     u64 simTicks;
@@ -81,6 +107,8 @@ pub struct Loop
             .ui = null,
             .presentCtx = null,
             .presentUpdate = _nullPresentUpdate,
+            .tickCtx = null,
+            .tickHook = _nullTickHook,
             .frameCount = 0,
             .statsFrame = 0,
             .simTicks = 0,
@@ -133,6 +161,7 @@ pub struct Loop
         profBegin("script.update");
         self.scriptUpdate(self.scriptCtx, dt);
         profEnd();
+        self.tickHook(self.tickCtx, self.simTicks);
     }
 
     void _present()
@@ -206,6 +235,38 @@ pub struct Loop
             self._present();
             i++;
         }
+    }
+
+    /// Deterministic FNV-1a fingerprint of the state a replay would need
+    /// to compare: tick/present counters plus every live entity's handle
+    /// and last-composed world transform (position, rotation, scale).
+    /// Identical `step()` runs must produce identical fingerprints;
+    /// divergent scenes must not. Component/velocity state is not covered —
+    /// extend the mix here when a lane needs it.
+    u64 fingerprint()
+    {
+        u64 h = FNV1A_OFFSET_BASIS;
+        h = _hashMix(h, self.simTicks);
+        h = _hashMix(h, self.frameCount);
+        Scene* s = self.scene;
+        h = _hashMix(h, (u64)s->aliveCount);
+        for (u32 i = 0; i < s->aliveCount; i++)
+        {
+            EntityId id = s->aliveIds[i];
+            h = _hashMix(h, (u64)id);
+            Entity* e = &s->entities[entityIndex(id)];
+            h = _hashMix(h, _f32Bits(e->world.position.x));
+            h = _hashMix(h, _f32Bits(e->world.position.y));
+            h = _hashMix(h, _f32Bits(e->world.position.z));
+            h = _hashMix(h, _f32Bits(e->world.rotation.x));
+            h = _hashMix(h, _f32Bits(e->world.rotation.y));
+            h = _hashMix(h, _f32Bits(e->world.rotation.z));
+            h = _hashMix(h, _f32Bits(e->world.rotation.w));
+            h = _hashMix(h, _f32Bits(e->world.scale.x));
+            h = _hashMix(h, _f32Bits(e->world.scale.y));
+            h = _hashMix(h, _f32Bits(e->world.scale.z));
+        }
+        return h;
     }
 
     /// Runs until the platform or a script asks the engine to quit.

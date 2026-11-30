@@ -21,6 +21,10 @@ Done by agent 2: **engine lane — scene writer** — `sceneSaveText` in
 `src/engine/scenesave.crl` round-trips live entities through the loader
 grammar; covered by `sceneload_test`.
 
+Current picked task by agent 2: **engine lane — playable 3D demo loop**
+(`src/engine/demo.crl`; Jolt bodies under the demo meshes so physics
+step drives the rendered transforms).
+
 Done by agent 3: **physics lane — contact event overflow policy +
 counters and per-entity watch filter** (`src/physics/contacts.crl`;
 contact-point data deferred — JoltC's ContactListener exposes no manifolds,
@@ -46,6 +50,11 @@ decode → registry payload → bgfx texture** (`src/assets/texture.crl`; enable
 the already-vendored `thirdparty/stb` binding and adds a small `src/render`
 texture-upload helper). Cross-lane touch declared: `src/thirdparty/stb` and
 `src/render` have no other agent's current task in them.
+
+Done by agent 1: **tests lane — replay/frame-step debugging hooks** —
+`Loop.tickHook(ctx, tick)` per fixed sim tick + `Loop::fingerprint()`
+deterministic FNV-1a state hash for replay comparison; covered by
+`engine_test`.
 
 Done by agent 1: **engine lane — deterministic headless frame-step API**
 (`Loop::step(n)`; replay/frame-step entry point). Covered by `engine_test`.

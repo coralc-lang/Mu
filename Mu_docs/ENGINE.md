@@ -484,6 +484,16 @@ Deferred features, kept here so they are not forgotten:
   0 since the lexer would read them as idents. The Character component has
   no scene-file block and is not written. Round-trip covered by
   `sceneload_test` (save → reload → same entities, parents, transforms).
+- **First asset loader (stb image)** — `assets/texture.crl` reads through
+  `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
+  (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),
+  registers/refcounts the payload in `assets/registry.crl`, and lazily
+  uploads it through `render/texture.crl` (`bgfx_create_texture_2d`, format
+  RGBA8, default sampler). The registry gained `assetSetUnload`: at refcount
+  zero the loader frees pixels and destroys the texture before the slot
+  clears. `thirdparty/stb` is enabled in `coral.crlb` (alias `stb`).
+  Covered by `assets_test` (4x4 PNG decode, dedup, refcount/unload, missing
+  file, headless upload failure); windowed texture upload verify pending.
 - **CI test workflow** — `.github/workflows/test.yml` runs `MU_TEST=1`
   on every push/PR. coralc has no releases and its `dist/*.c` bootstrap
   predates `coral.crlb` schema=2, so the workflow compiles the seed
@@ -521,6 +531,16 @@ Deferred features, kept here so they are not forgotten:
   platform pump; `run()`/`frame()` remain the interactive paths. This is
   the entry point replay tests and frame-step debugging build on.
   Covered by `engine_test`.
+- **Replay/debug hooks** — `Loop.tickHook(ctx, tick)` fires once per
+  fixed sim tick inside `_simulate` (after `script.update`, with the
+  post-increment `simTicks`), on every path (`frame`, `run`, `step`).
+  `Loop::fingerprint()` returns a deterministic FNV-1a hash mixing the
+  tick/present counters, live-entity count, and each live entity's
+  handle + composed world transform (raw f32 bits, so NaN payloads
+  can't flake the comparison). Identical `step()` runs fingerprint
+  equal; divergent scenes don't. Component/velocity state is out of
+  scope for now — extend the mix when a lane needs it. Covered by
+  `engine_test` (hook count/ordering, equal/divergent fingerprints).
 - **Gaps log** — `Mu_docs/GAPS.md` records language/compiler/library
   limitations and their workarounds; `AGENTS.md` requires an entry per
   discovery.
