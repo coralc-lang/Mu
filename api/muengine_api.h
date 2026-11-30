@@ -43,6 +43,7 @@ typedef struct MuBitsetRet
     uintptr_t nbits;
 } MuBitsetRet;
 
+/* ---- mualloc: allocator bridge, traps ---- */
 uintptr_t __mu_alloc(uintptr_t size);
 uintptr_t __mu_realloc(uintptr_t ptr, uintptr_t size);
 void __mu_free(uintptr_t ptr, uintptr_t size);
@@ -50,6 +51,7 @@ void __mu_memcpy(uintptr_t dst, uintptr_t src, uintptr_t n);
 void __mu_memset(uintptr_t dst, uintptr_t v, uintptr_t n);
 void __mu_trap(uintptr_t kind, uintptr_t a, uintptr_t b, uintptr_t file, uintptr_t line, uintptr_t fn);
 MuTrapDrain __mu_trap_drain(void);
+/* ---- mustr: string runtime ---- */
 MuStrRet __mu_str_concat(uintptr_t lp, uintptr_t ll, uintptr_t rp, uintptr_t rl);
 uintptr_t __mu_str_eq(uintptr_t lp, uintptr_t ll, uintptr_t rp, uintptr_t rl);
 uintptr_t __mu_str_ne(uintptr_t lp, uintptr_t ll, uintptr_t rp, uintptr_t rl);
@@ -66,6 +68,7 @@ MuStrRet __mu_str_lower(uintptr_t lp, uintptr_t ll);
 MuStrRet __mu_str_upper(uintptr_t lp, uintptr_t ll);
 MuStrRet __mu_str_trim(uintptr_t lp, uintptr_t ll);
 MuStrRet __mu_str_reverse(uintptr_t lp, uintptr_t ll);
+/* ---- mulog: log runtime ---- */
 void __mu_log_i8(int8_t v);
 void __mu_log_i16(int16_t v);
 void __mu_log_i32(int32_t v);
@@ -87,6 +90,7 @@ void __mu_log_res(uintptr_t p);
 void __mu_log_nl(void);
 MuLogDrain __mu_log_drain(void);
 void __mu_log_clear(void);
+/* ---- mucont: builtin containers ---- */
 uintptr_t __mu_set_new(uintptr_t elemSize);
 uintptr_t __mu_set_len(uintptr_t h);
 uintptr_t __mu_set_has(uintptr_t h, uintptr_t a, uintptr_t b);
@@ -122,6 +126,7 @@ uintptr_t __mu_bitset_count(uintptr_t bs);
 uintptr_t __mu_set_at(uintptr_t h, uintptr_t i, uintptr_t out);
 uintptr_t __mu_queue_at(uintptr_t h, uintptr_t i, uintptr_t out);
 uintptr_t __mu_map_at(uintptr_t h, uintptr_t i, uintptr_t kOut, uintptr_t vOut);
+/* ---- sceneapi: scene + component access ---- */
 uintptr_t __mu_scene_create(void);
 uintptr_t __mu_scene_alive(uintptr_t id);
 uintptr_t __mu_scene_count(void);
@@ -146,6 +151,7 @@ uintptr_t __mu_collider_get(uintptr_t id, uintptr_t out);
 uintptr_t __mu_collider_set(uintptr_t id, uintptr_t in_);
 uintptr_t __mu_character_get(uintptr_t id, uintptr_t out);
 uintptr_t __mu_character_set(uintptr_t id, uintptr_t in_);
+/* ---- physicsapi: physics world / body / character access ---- */
 uintptr_t __mu_physics_apply(void);
 uintptr_t __mu_body_exists(uintptr_t entity);
 uintptr_t __mu_body_set_velocity(uintptr_t entity, uintptr_t vecPtr);
@@ -159,6 +165,7 @@ uintptr_t __mu_character_position(uintptr_t charH, uintptr_t outPtr);
 uintptr_t __mu_character_velocity(uintptr_t charH, uintptr_t outPtr);
 uintptr_t __mu_character_grounded(uintptr_t charH);
 uintptr_t __mu_character_destroy(uintptr_t charH);
+/* ---- moduleapi: assets / input / actions / cvars access ---- */
 uintptr_t __mu_asset_count(void);
 uintptr_t __mu_asset_find(uintptr_t p, uintptr_t l);
 uintptr_t __mu_asset_register(uintptr_t p, uintptr_t l, uintptr_t type_);
@@ -196,6 +203,7 @@ uintptr_t __mu_cvar_set(uintptr_t p, uintptr_t l, uintptr_t vp, uintptr_t vl);
 uintptr_t __mu_cvar_set_bool(uintptr_t p, uintptr_t l, uintptr_t v);
 uintptr_t __mu_cvar_set_int(uintptr_t p, uintptr_t l, uintptr_t v);
 uintptr_t __mu_cvar_set_float(uintptr_t p, uintptr_t l, uintptr_t bits);
+/* ---- renderapi: debug draw + renderer state ---- */
 uintptr_t __mu_render_ready(void);
 uintptr_t __mu_debug_line(uintptr_t aPtr, uintptr_t bPtr, uintptr_t colorPtr);
 uintptr_t __mu_debug_grid(uintptr_t centerPtr, uintptr_t sizeBits, uintptr_t stepBits, uintptr_t colorPtr);
