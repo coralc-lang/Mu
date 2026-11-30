@@ -1,0 +1,161 @@
+// Script API bridge coverage — calls the __mu_* dynsym exports
+// headless. Scene exports bind to a test Scene via sceneApiBind;
+// physics exports verify the safe no-op path (world never bound);
+// render debug draw appends verts harmlessly without a device.
+
+use tests::harness { suiteBegin, suiteEnd, check };
+use scene::scene { Scene, Entity, EntityId, NIL };
+use script::sceneapi {
+    sceneApiBind, __mu_scene_create, __mu_scene_alive, __mu_scene_count,
+    __mu_scene_destroy, __mu_scene_find_by_name, __mu_scene_entity_name,
+    __mu_scene_set_name, __mu_scene_get_local_transform,
+    __mu_comp_type_count, __mu_comp_type_name, __mu_comp_add, __mu_comp_has
+};
+use script::moduleapi {
+    __mu_cvar_count, __mu_cvar_get_bool, __mu_cvar_set_bool,
+    __mu_cvar_get_int, __mu_cvar_set_int, __mu_cvar_get_float,
+    __mu_cvar_set_float, __mu_asset_count, __mu_asset_register,
+    __mu_asset_find, __mu_asset_guid, __mu_asset_acquire,
+    __mu_asset_release, __mu_action_count, __mu_action_add,
+    __mu_action_bind_key, __mu_action_down, __mu_action_clear_binds,
+    __mu_input_key_down
+};
+use script::physicsapi {
+    __mu_physics_apply, __mu_body_exists, __mu_character_for,
+    __mu_physics_raycast
+};
+use script::renderapi { __mu_render_ready, __mu_debug_line };
+use script::events {
+    __mu_event_emit, __mu_event_poll, __mu_event_pending, __mu_event_clear
+};
+use core::cvar { cvarAddBool, cvarAddInt, cvarAddFloat };
+use platform::platform { platformInput };
+use platform::input { inputInjectKey, inputFrameBoundary };
+use math::math { Vec3, Transform };
+
+Entity[64] MuApiEntities;
+EntityId[64] MuApiAliveIds;
+u32[64] MuApiAlivePos;
+
+usize _sp(str s) { return (usize)s.ptr; }
+usize _sl(str s) { return (usize)s.len; }
+
+usize _f32bits(f32 v)
+{
+    f32 t = v;
+    return *(usize*)&t;
+}
+
+pub void runScriptApi()
+{
+    suiteBegin("scriptapi");
+
+    Scene scene = Scene::new(MuApiEntities, MuApiAliveIds,
+        MuApiAlivePos, 64);
+    sceneApiBind(&scene);
+
+    // ---- scene exports ----
+    usize e = __mu_scene_create();
+    check(e != (usize)NIL, "scene_create returns id");
+    check(__mu_scene_alive(e) == 1, "scene_alive true");
+    check(__mu_scene_count() == 1, "scene_count 1");
+
+    u8[32] namebuf;
+    usize nl = __mu_scene_entity_name(e, (usize)namebuf, 32);
+    check(nl == 0, "unnamed entity name empty");
+
+    str nm = "Hero";
+    check(__mu_scene_set_name(e, _sp(nm), _sl(nm)) == 1, "set_name ok");
+    nl = __mu_scene_entity_name(e, (usize)namebuf, 32);
+    check(nl == 4, "entity_name length");
+    check(namebuf[0] == 'H' && namebuf[3] == 'o', "entity_name bytes");
+    check(__mu_scene_find_by_name(_sp(nm), _sl(nm)) == e,
+        "find_by_name roundtrip");
+    str miss = "Nobody";
+    check(__mu_scene_find_by_name(_sp(miss), _sl(miss)) == (usize)NIL,
+        "find_by_name miss");
+
+    Transform t = Transform::zero();
+    check(__mu_scene_get_local_transform(e, (usize)&t) == 1,
+        "get_local_transform ok");
+
+    check(__mu_comp_type_count() >= 6, "comp types registered");
+    u8[16] tbuf;
+    usize tn = __mu_comp_type_name(0, (usize)tbuf, 16);
+    check(tn == 6 && tbuf[0] == 'C', "comp type 0 is Camera");
+    check(__mu_comp_add(e, 4) == 1, "comp_add collider");
+    check(__mu_comp_has(e, 4) == 1, "comp_has collider");
+
+    __mu_scene_destroy(e);
+    check(__mu_scene_alive(e) == 0, "destroy clears alive");
+    check(__mu_scene_count() == 0, "count back to 0");
+
+    // ---- cvar exports ----
+    str cb = "test.apiBool";
+    str ci = "test.apiInt";
+    str cf = "test.apiFloat";
+    cvarAddBool(cb, false);
+    cvarAddInt(ci, 7);
+    cvarAddFloat(cf, 1.5f);
+    check(__mu_cvar_get_bool(_sp(cb), _sl(cb)) == 0, "cvar bool default");
+    check(__mu_cvar_set_bool(_sp(cb), _sl(cb), 1) == 1, "cvar bool set");
+    check(__mu_cvar_get_bool(_sp(cb), _sl(cb)) == 1, "cvar bool readback");
+    check(__mu_cvar_get_int(_sp(ci), _sl(ci)) == 7, "cvar int read");
+    check(__mu_cvar_set_int(_sp(ci), _sl(ci), 42) == 1, "cvar int set");
+    check(__mu_cvar_get_int(_sp(ci), _sl(ci)) == 42, "cvar int readback");
+    check(__mu_cvar_set_float(_sp(cf), _sl(cf), _f32bits(2.5f)) == 1,
+        "cvar float set");
+    check(__mu_cvar_get_float(_sp(cf), _sl(cf)) == _f32bits(2.5f),
+        "cvar float readback");
+    check(__mu_cvar_count() >= 3, "cvar count");
+
+    // ---- asset exports ----
+    str ap = "api/tex.png";
+    check(__mu_asset_register(_sp(ap), _sl(ap), 1) >= 0, "asset register");
+    check(__mu_asset_find(_sp(ap), _sl(ap)) >= 0, "asset find");
+    check(__mu_asset_guid(_sp(ap), _sl(ap)) != 0, "asset guid nonzero");
+    check(__mu_asset_acquire(_sp(ap), _sl(ap)) >= 0, "asset acquire");
+    check(__mu_asset_release(_sp(ap), _sl(ap)) == 0, "asset release to 0");
+    check(__mu_asset_find(_sp(ap), _sl(ap)) < 0, "released asset gone");
+
+    // ---- action + input exports ----
+    str act = "api.act";
+    check(__mu_action_add(_sp(act), _sl(act)) == 1, "action add");
+    check(__mu_action_bind_key(_sp(act), _sl(act), 26) == 1,
+        "action bind key W");
+    inputInjectKey(platformInput(), 26, true);
+    inputFrameBoundary(platformInput());
+    check(__mu_input_key_down(26) == 1, "input key down");
+    check(__mu_action_down(_sp(act), _sl(act)) == 1, "action down bound");
+    __mu_action_clear_binds(_sp(act), _sl(act));
+    check(__mu_action_down(_sp(act), _sl(act)) == 0, "cleared no action");
+
+    // ---- events ----
+    str ev = "test.ping";
+    __mu_event_clear();
+    check(__mu_event_emit(_sp(ev), _sl(ev), 42) == 1, "event emit");
+    check(__mu_event_pending() == 1, "event pending 1");
+    u64[4] evout;
+    check(__mu_event_poll((usize)evout) == 1, "event poll");
+    check(evout[1] == 42, "event payload");
+    check(__mu_event_pending() == 0, "event drained");
+    check(__mu_event_poll((usize)evout) == 0, "poll empty");
+
+    // ---- physics no-op path (world never bound headless) ----
+    check(__mu_physics_apply() == 0, "physics apply no-op");
+    check(__mu_body_exists(e) == 0, "body_exists no-op");
+    check(__mu_character_for(e) == 0, "character_for no-op");
+    u8[128] qbuf;
+    Vec3 o = Vec3::zero();
+    Vec3 d = Vec3::zero();
+    check(__mu_physics_raycast((usize)&o, (usize)&d, (usize)qbuf) == 0,
+        "raycast no-op");
+
+    // ---- render ----
+    check(__mu_render_ready() == 0, "render not ready headless");
+    u8[48] dbuf;
+    check(__mu_debug_line((usize)qbuf, (usize)qbuf, (usize)dbuf) == 1,
+        "debug line appends");
+
+    suiteEnd();
+}

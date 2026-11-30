@@ -1,0 +1,70 @@
+// Font assets — stb_truetype metrics/glyph queries over font bytes held
+// in the asset registry (or any caller-owned buffer; the bytes must
+// outlive the handle). Rasterization (bitmap/SDF) lands with the UI
+// lane; this is the metrics + glyph-index layer it builds on.
+//
+// stbtt_fontinfo is opaque: each slot reserves 256 aligned bytes,
+// matching the thirdparty binding's contract.
+
+use stb::truetype {
+    stbtt_InitFont, stbtt_ScaleForPixelHeight, stbtt_GetFontVMetrics,
+    stbtt_FindGlyphIndex, stbtt_GetCodepointBox
+};
+
+pub const u32 FONT_MAX = 8;
+
+u8[FONT_MAX][256] MuFontInfos;
+rawptr[FONT_MAX] MuFontData;
+u32[FONT_MAX] MuFontLen;
+u32 MuFontCount = 0;
+
+/// Registers font bytes and returns a handle (0..FONT_MAX-1), or -1 on
+/// bad data / full table / empty input. `data` is borrowed — keep it
+/// alive for the handle's lifetime.
+pub i32 fontLoad(rawptr data, usize len)
+{
+    if (data == null || len == 0 || MuFontCount >= FONT_MAX) return -1;
+    u32 h = MuFontCount;
+    i32 ok = stbtt_InitFont(MuFontInfos[h], (const u8*)data, 0);
+    if (ok == 0) return -1;
+    MuFontData[h] = data;
+    MuFontLen[h] = (u32)len;
+    MuFontCount = MuFontCount + 1;
+    return (i32)h;
+}
+
+bool _fontOk(i32 h)
+{
+    return h >= 0 && (u32)h < MuFontCount && MuFontData[h] != null;
+}
+
+/// ascent/descent/lineGap in font units at the native scale.
+pub bool fontMetrics(i32 h, i32* ascent, i32* descent, i32* lineGap)
+{
+    if (!_fontOk(h) || ascent == null) return false;
+    stbtt_GetFontVMetrics(MuFontInfos[h], ascent, descent, lineGap);
+    return true;
+}
+
+/// Pixel scale for a target em height.
+pub f32 fontScale(i32 h, f32 pixels)
+{
+    if (!_fontOk(h)) return 0.0f;
+    return stbtt_ScaleForPixelHeight(MuFontInfos[h], pixels);
+}
+
+/// Glyph index for a Unicode codepoint; 0 = .notdef.
+pub i32 fontGlyphIndex(i32 h, i32 codepoint)
+{
+    if (!_fontOk(h)) return 0;
+    return stbtt_FindGlyphIndex(MuFontInfos[h], codepoint);
+}
+
+/// Codepoint bounding box in font units: x0,y0,x1,y1.
+pub bool fontCodepointBox(i32 h, i32 codepoint,
+    i32* x0, i32* y0, i32* x1, i32* y1)
+{
+    if (!_fontOk(h) || x0 == null) return false;
+    return stbtt_GetCodepointBox(MuFontInfos[h],
+        codepoint, x0, y0, x1, y1) != 0;
+}

@@ -189,7 +189,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   texture (`assets/texture.crl` + `render/texture.crl`); decode, dedup,
   refcount/unload and failure paths covered by `assets_test`, windowed
   texture upload verify pending. Remaining: cgltf glTF, tinyexr HDR,
-  drlibs/stb_vorbis audio, stb_truetype fonts, FastNoiseLite, MikkTSpace
+  drlibs/stb_vorbis audio, FastNoiseLite, MikkTSpace (stb_truetype font
+  metrics/glyph-index layer landed in `assets/font.crl`; bitmap/SDF
+  rasterization remains for the UI lane)
 - [ ] Assets: async/background loading, hot-reload watcher, import metadata
 - [ ] Assets: cooked packs (miniz/zstd), container format, shipping path
 

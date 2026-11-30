@@ -164,6 +164,11 @@ Done by agent 2 (batch items 1–6): scene name lookup + local transform
 write-side exports (moduleapi), physics raycast/overlap_box exports
 (physicsapi) — ~20 `__mu_*` additions, api dump regenerated.
 
+Done by agent 2 (batch items 7–10): script events ring
+(`script/events.crl` + `__mu_event_*`), asset slot eviction
+(`assetEvictIdle` + free list), font metrics layer (`assets/font.crl`),
+`tests/scriptapi_test.crl` covering the `__mu_*` surface headless.
+
 Current picked tasks by agent 3: **10-task batch** —
 physics: capsule collider API, narrow-phase queries (raycast/
 shape-cast), contact-point data via enhanced ContactListener,

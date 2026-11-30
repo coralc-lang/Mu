@@ -7,6 +7,7 @@ use assets::registry {
     assetEvictIdle, ASSET_MAX, ASSET_DEP_CAP
 };
 use assets::texture { ImageAsset, assetLoadImage, assetLoadTexture, assetImage };
+use assets::font { fontLoad, fontMetrics, fontScale, fontGlyphIndex };
 use render::resources { TextureHandle };
 use std::fs { readFileToString, writeFileFromString, IoError };
 import std::string { String };
@@ -186,6 +187,14 @@ pub void runAssets()
     i32 r2 = assetRegister("evict/r2.bin", 1);
     i32 r3 = assetRegister("evict/r3.bin", 1);
     check(r1 >= 0 && r2 >= 0 && r3 >= 0, "slots recycled after release");
+
+    // font loader: garbage bytes reject, metrics path needs a real TTF
+    // (windowed/asset verify pending — no font ships in the repo yet)
+    u8[16] junk;
+    for (u32 i = 0; i < 16; i++) junk[i] = (u8)(i * 37 + 1);
+    check(fontLoad(junk, 16) < 0, "fontLoad rejects garbage");
+    check(fontLoad(null, 0) < 0, "fontLoad rejects empty");
+    check(fontScale(-1, 16.0f) == 0.0f, "fontScale bad handle");
 
     suiteEnd();
 }

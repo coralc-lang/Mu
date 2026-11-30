@@ -508,6 +508,15 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Font metrics layer + scriptapi_test** — `assets/font.crl`: stbtt
+  font handles over caller/registry-owned TTF bytes (256-byte opaque
+  info slots, FONT_MAX=8): `fontLoad`/`fontMetrics`/`fontScale`/
+  `fontGlyphIndex`/`fontCodepointBox`. Bitmap/SDF rasterization stays
+  with the UI lane; no font ships in-repo so only reject paths are
+  test-covered. `tests/scriptapi_test.crl`: first suite exercising the
+  `__mu_*` dynsym surface headless — scene names/transforms/component
+  types, cvar typed get/set, asset register/acquire/release, action
+  bind+inject, event ring, and physics/render safe no-op paths.
 - **Script events + asset eviction** — `script/events.crl`: 64-slot
   named-event ring (FNV name hash + u64 payload + frame stamp),
   drop-oldest overflow, `eventEmit`/`eventEmitHash`/`eventPeek`/

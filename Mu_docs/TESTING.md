@@ -105,3 +105,4 @@ with descriptive labels over few big ones.
 | `profiler_test` | zone begin/end nesting, call counts, dump, parent→child call-graph edges |
 | `render_test` | `Frustum::intersectsSphere`, `extractDrawList` culling, unbounded meshes |
 | `engine_test` | `Loop::step(n)` deterministic frame stepping, `tickHook` per-tick callback, `fingerprint()` replay hash |
+| `scriptapi_test` | `__mu_*` exports headless: scene names/transforms/components, cvar get/set, asset register/acquire, action bind, events ring, physics/render no-op paths |
