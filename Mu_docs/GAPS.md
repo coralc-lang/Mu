@@ -20,6 +20,25 @@ Format per entry:
 
 ---
 
+## Mesa RADV segfault on PBR lit_cube shader — thirdparty (system driver)
+
+- **Where:** windowed Vulkan runs of the lit-cube demo crash inside
+  `libvulkan_radeon.so` during `vkCreateGraphicsPipelines` — never in
+  engine code. Headless/`MU_TEST` unaffected (no pipelines built).
+- **Gap:** Mesa 26.2.5 RADV (gfx902 / Radeon Vega 3) SIGSEGVs in ACO while
+  compiling the `lit_cube` fragment shader's SPIR-V. ~500 ops, vanilla
+  `GLSL.std.450`; valid per `spirv-val`, fine via OpenGL/SPIRV-Cross.
+  Crash flips chaotically with trivial GLSL edits — classic compiler
+  bug, not bad shader code.
+- **Status:** open — upstream Mesa bug; repro SPIR-V + draft report in
+  `~/lit_cube_pbr_perf.spv`, `~/lit_cube_pbr.spv`,
+  `~/lit_cube_radv_bugreport.md` (outside repo).
+- **Notes:** workaround — `MU_BGFX_RENDERER=opengl` runs clean
+  indefinitely on this iGPU. Vulkan+RADV on GFX9/older iGPUs should be
+  considered suspect for any non-trivial fragment shader until fixed
+  upstream. `tools/cook_shaders.cpp` and shader source are not at fault;
+  do not "fix" the shader to appease the driver without noting it here.
+
 ## Call arguments evaluate right-to-left — language
 
 - **Where:** everywhere; bit us in `engine/sceneload.crl` (parser reads
