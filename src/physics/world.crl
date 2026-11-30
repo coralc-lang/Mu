@@ -14,7 +14,7 @@ use scene::scene { Scene, Entity, EntityId, NIL, entityIndex };
 use thirdparty::jolt {
     PhysicsSystem, BodyInterface, TempAllocator, JobSystem,
     ObjectLayerPairFilter, BroadPhaseLayerInterface,
-    ObjectVsBroadPhaseLayerFilter, BodyID, Constraint,
+    ObjectVsBroadPhaseLayerFilter, BodyID, Constraint, CharacterVirtual,
     JoltC_Init, JoltC_Shutdown, JoltC_TempAllocator_Create,
     JoltC_TempAllocator_Destroy, JoltC_JobSystemThreadPool_Create, JoltC_JobSystem_Destroy,
     JoltC_ObjectLayerPairFilter_Destroy,
@@ -28,7 +28,7 @@ use thirdparty::jolt {
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_GetPosition,
     JoltC_BodyInterface_GetRotation,
-    JoltC_Constraint_Destroy
+    JoltC_Constraint_Destroy, JoltC_CharacterVirtual_Destroy
 };
 
 /// Default number of bodies a world can track.
@@ -41,6 +41,17 @@ pub struct BodyRecord
     BodyID body;
     u32 layer;
 }
+
+/// One live CharacterVirtual owned by a world, keyed by entity so
+/// repeated spawns (sceneApplyPhysics, scripts) can dedupe.
+pub struct CharacterBinding
+{
+    EntityId entity;
+    CharacterVirtual handle;
+}
+
+/// Max characters tracked per world.
+pub const u32 WORLD_CHAR_CAP = 64;
 
 /// All Jolt state owned by one world, plus the caller-provided body table.
 pub struct PhysicsWorld
@@ -57,6 +68,8 @@ pub struct PhysicsWorld
     BodyRecord* records;
     u32 capacity;
     u32 count;
+    CharacterBinding[WORLD_CHAR_CAP] charBindings;
+    u32 charCount;
     Vec3 gravity;
     bool joltReady;
     bool started;
@@ -253,6 +266,10 @@ pub void stop(PhysicsWorld* world)
             MuWorldJointCount--;
             i--;
         }
+        for (u32 i = 0; i < world->charCount; i++)
+            if (world->charBindings[i].handle != null)
+                JoltC_CharacterVirtual_Destroy(world->charBindings[i].handle);
+        world->charCount = 0;
         if (world->bodies != null)
         {
             for (u32 i = 0; i < world->count; i++)

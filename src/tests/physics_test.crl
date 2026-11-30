@@ -15,7 +15,7 @@ use physics::character {
     Character, CharacterConfig, characterConfig, characterCreate,
     characterMove, characterJump, characterDestroy,
     characterGrounded, characterGroundState, characterPosition,
-    characterGroundBody, characterGroundVelocity
+    characterGroundBody, characterGroundVelocity, characterExists
 };
 use thirdparty::jolt {
     Constraint,
@@ -31,7 +31,7 @@ use physics::world {
 use physics::layers { setLayerMask };
 use physics::body {
     addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
-    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake
+    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake, bodyExists
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -350,13 +350,13 @@ pub void runPhysics()
     check(sawAir, "character leaves ground on jump");
     check(characterGrounded(&ch), "character lands after jump");
 
-    characterDestroy(&ch);
+    characterDestroy(&world, &ch);
     Result<Character, str> ch2R = characterCreate(&world, cee, characterConfig());
     check(ch2R.isOk(), "character recreate after destroy");
     if (ch2R.isOk())
     {
         Character ch2 = ch2R.unwrap();
-        characterDestroy(&ch2);
+        characterDestroy(&world, &ch2);
     }
 
     // stairs: four 0.3 m risers the capsule should walk up via ExtendedUpdate
@@ -413,7 +413,7 @@ pub void runPhysics()
     }
     check(spos.x > 2.5f, "stair character reached top");
     check(spos.y > 1.5f, "stair character climbed risers");
-    characterDestroy(&sch);
+    characterDestroy(&world, &sch);
 
     // component-driven spawn: collider/rigid_body/character components
     // become Jolt bodies/CharacterVirtuals via the bridge.
@@ -459,6 +459,16 @@ pub void runPhysics()
         u32 made = sceneApplyPhysics(&scene, &world);
         check(made >= 3, "bridge spawned bodies + character");
         check(world.count > before, "component bodies counted");
+
+        // re-apply must dedupe: every spawned entity already has a
+        // body or character binding, so nothing new is created
+        check(bodyExists(&world, pe), "bridge body queryable");
+        check(characterExists(&world, ph), "bridge character queryable");
+        check(sceneApplyPhysics(&scene, &world) == 0,
+            "re-apply spawns no duplicates");
+        var dupCfg = characterConfig();
+        check(characterCreate(&world, ph, dupCfg).isErr(),
+            "duplicate character create rejected");
     }
 
     // distance joint: two boxes tied 2 m apart at the anchor points
@@ -547,7 +557,7 @@ pub void runPhysics()
     f32 charX = characterPosition(&pch).x;
     check(platX > 1.0f, "platform moved");
     check(F32::abs(charX - platX) < 1.2f, "platform carries character");
-    characterDestroy(&pch);
+    characterDestroy(&world, &pch);
 
     // hinge motor + limits: motor spins the pendulum, limits clamp angle
     Option<EntityId> hm = scene.create();

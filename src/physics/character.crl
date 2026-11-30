@@ -4,7 +4,7 @@
 
 use math::math { Vec3, Quat, RVec3 };
 use scene::scene { Entity, EntityId, NIL, entityIndex };
-use physics::world { PhysicsWorld };
+use physics::world { PhysicsWorld, CharacterBinding, WORLD_CHAR_CAP };
 use physics::layers {
     hasLayer, objectLayerFor, LayerFilters,
     layerFilters, layerFiltersReady, destroyLayerFilters
@@ -93,6 +93,8 @@ pub Result<Character, str> characterCreate(PhysicsWorld* world, EntityId entity,
         return Result<Character, str>::Err { .error = "character: no scene bound" };
     if (!world->scene->alive(entity))
         return Result<Character, str>::Err { .error = "character: entity is dead or invalid" };
+    if (characterExists(world, entity))
+        return Result<Character, str>::Err { .error = "character: entity already has a character" };
     if (world->scene->entities[entityIndex(entity)].parent != NIL)
         return Result<Character, str>::Err { .error = "character: entity must be a root" };
     if (config.radius <= 0.0f || config.halfHeight <= 0.0f)
@@ -125,6 +127,15 @@ pub Result<Character, str> characterCreate(PhysicsWorld* world, EntityId entity,
 
     if (handle == null)
         return Result<Character, str>::Err { .error = "character: create failed" };
+
+    if (world->charCount >= WORLD_CHAR_CAP)
+    {
+        JoltC_CharacterVirtual_Destroy(handle);
+        return Result<Character, str>::Err { .error = "character: world character table full" };
+    }
+    world->charBindings[world->charCount].entity = entity;
+    world->charBindings[world->charCount].handle = handle;
+    world->charCount = world->charCount + 1;
 
     return Result<Character, str>::Ok {
         .value = Character {
@@ -257,12 +268,38 @@ pub u32 characterLayer(const Character* character)
     return character->layer;
 }
 
-/// Destroys the Jolt character and resets the handle to null.
-pub void characterDestroy(Character* character)
+/// True while a live character is bound to `entity` in this world.
+pub bool characterExists(PhysicsWorld* world, EntityId entity)
+{
+    if (world == null) return false;
+    for (u32 i = 0; i < world->charCount; i++)
+        if (world->charBindings[i].entity == entity &&
+            world->charBindings[i].handle != null)
+            return true;
+    return false;
+}
+
+/// Destroys the Jolt character, unregisters the world binding, and
+/// resets the handle to null.
+pub void characterDestroy(PhysicsWorld* world, Character* character)
 {
     if (character == null) return;
     if (character->handle != null)
+    {
+        if (world != null)
+        {
+            for (u32 i = 0; i < world->charCount; i++)
+            {
+                if (world->charBindings[i].handle == character->handle)
+                {
+                    world->charBindings[i] = world->charBindings[world->charCount - 1];
+                    world->charCount = world->charCount - 1;
+                    break;
+                }
+            }
+        }
         JoltC_CharacterVirtual_Destroy(character->handle);
+    }
     character->handle = null;
     character->entity = NIL;
     character->velocity = Vec3::zero();

@@ -160,6 +160,12 @@ pub bool destroyBody(PhysicsWorld* world, EntityId entity)
     return true;
 }
 
+/// True while a live body record exists for `entity` in this world.
+pub bool bodyExists(PhysicsWorld* world, EntityId entity)
+{
+    return _find(world, entity) >= 0;
+}
+
 /// Overwrites the linear velocity of an entity's body.
 pub bool setLinearVelocity(PhysicsWorld* world, EntityId entity, Vec3 velocity)
 {

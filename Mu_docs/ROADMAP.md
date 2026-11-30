@@ -117,7 +117,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   `physics_test` covers landing, walking, wall blocking, jump, stairs
   (0.3 m risers via ExtendedUpdate walk-stairs), ground-body/velocity
   queries, and moving-platform carry (ground velocity blended into
-  `characterMove`); engine `physicslink` wires the `Character` component.
+  `characterMove`); engine `physicslink` wires the `Character` component
+  and dedupes repeat `sceneApplyPhysics` calls via `bodyExists`/
+  `characterExists` (world now tracks CharacterVirtual bindings).
   Remaining: slope-angle tuning
 - [~] Physics perf: sleeping bodies done — `addBoxNoSleep`/`addSphereNoSleep`
   opt out at creation, `bodyIsAwake`/`bodyWake` query/force the active set

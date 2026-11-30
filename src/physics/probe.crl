@@ -161,7 +161,7 @@ pub bool runProbe(PhysicsWorld* world, Scene* scene)
         characterOk = walked && stood && jumped && rose && landedAgain;
         println("[mu] physics probe: character x={} y={} jump y={}",
             walkPosition.x, walkPosition.y, jumpY);
-        characterDestroy(&character);
+        characterDestroy(world, &character);
     }
 
     if (layersOk)

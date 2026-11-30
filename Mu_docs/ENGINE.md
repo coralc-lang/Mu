@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Physics spawn dedup + character registry** — `PhysicsWorld` gained a
+  `CharacterBinding[64]` table keyed by entity: `characterCreate` rejects
+  duplicate entities and registers the handle, `characterDestroy(world,
+  ch)` (signature changed — world arg added) unregisters, `stop()`
+  destroys any remaining characters (previously leaked). New queries:
+  `bodyExists`, `characterExists`. `sceneApplyPhysics` skips entities
+  that already have either, so repeated calls can't stack duplicate
+  bodies.
 - **Text input** — `platformSetTextInput`/`platformTextInputActive` wrap
   `SDL_StartTextInput`/`SDL_StopTextInput`/`SDL_TextInputActive` (new
   `thirdparty/sdl/keyboard.crl` bindings). `InputState` gained a 256-byte
