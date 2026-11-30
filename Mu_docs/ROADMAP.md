@@ -67,8 +67,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   mouse capture/clip (`platformSetMouseCapture` → SDL relative mouse mode,
   auto-engaged while `flycam.look` is held), text input
   (`platformSetTextInput` → SDL_Start/StopTextInput; committed UTF-8
-  lands in `InputState.text`, `inputText`/`inputInjectText`). Remaining:
-  gamepad, IME composition events (SDL_EVENT_TEXT_EDITING)
+  lands in `InputState.text`, `inputText`/`inputInjectText`), IME
+  composition (`InputState.ime` persistent buffer, `inputImeText`/
+  `inputInjectIme`; also fixed `SDL_EVENT_TEXT_INPUT` 0x304→0x303 — it
+  was aliasing KEYMAP_CHANGED, so real committed text never arrived).
+  Remaining: gamepad
 - [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11;
   capture focus/visibility and present timing
 - [ ] Platform: Windows/macOS/Android build, packaging, CI matrix —

@@ -1,6 +1,7 @@
 use tests::harness { suiteBegin, suiteEnd, check };
 use platform::input {
     InputState, inputInjectKey, inputInjectMouse, inputInjectText,
+    inputInjectIme, inputImeText,
     inputFrameBoundary, inputKeyDown, inputKeyPressed, inputKeyReleased,
     inputMouseDown, inputText
 };
@@ -116,6 +117,21 @@ pub void runInput()
     inputInjectText(&MuTestInput, "x");
     inputInjectText(&MuTestInput, "yz");
     check(inputText(&MuTestInput).len == 2, "inject replaces not appends");
+
+    // IME composition: persists across frame boundaries (unlike committed
+    // text), clears on empty inject and on committed text.
+    check(inputImeText(&MuTestInput).len == 0, "no composition initially");
+    inputInjectIme(&MuTestInput, "ni h");
+    check(inputImeText(&MuTestInput).equals("ni h"), "composition stored");
+    inputFrameBoundary(&MuTestInput);
+    check(inputImeText(&MuTestInput).equals("ni h"),
+        "composition survives frame boundary");
+    inputInjectIme(&MuTestInput, "");
+    check(inputImeText(&MuTestInput).len == 0, "empty composition clears");
+    inputInjectIme(&MuTestInput, "abc");
+    inputInjectText(&MuTestInput, "x");
+    check(inputImeText(&MuTestInput).len == 0,
+        "commit clears composition");
 
     suiteEnd();
 }

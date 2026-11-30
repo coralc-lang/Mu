@@ -4,11 +4,12 @@
 
 use sdl::events {
     SDL_Event, SDL_KeyboardEvent, SDL_MouseMotionEvent, SDL_MouseButtonEvent,
-    SDL_MouseWheelEvent, SDL_TextInputEvent, SDL_PollEvent, SDL_EVENT_QUIT,
+    SDL_MouseWheelEvent, SDL_TextInputEvent, SDL_TextEditingEvent,
+    SDL_PollEvent, SDL_EVENT_QUIT,
     SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
     SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_WHEEL,
-    SDL_EVENT_TEXT_INPUT
+    SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_INPUT
 };
 import std::ios { println };
 
@@ -52,6 +53,10 @@ pub struct InputState
     f32 wheelY;
     u32 textLen;
     u8[INPUT_TEXT_MAX] text;
+    /* IME composition string — persistent state, NOT cleared per frame;
+       replaced by each TEXT_EDITING event, emptied on commit/cancel. */
+    u32 imeLen;
+    u8[INPUT_TEXT_MAX] ime;
 }
 
 void _clearKeyboard(InputState* input)
@@ -140,12 +145,30 @@ void _mouseWheel(InputState* input, SDL_Event* event)
     input->wheelY = input->wheelY + wheel->y;
 }
 
+// Replaces the IME composition buffer. Empty `s` clears it (composition
+// ended or was cancelled).
+void _imeSet(InputState* input, str s)
+{
+    input->imeLen = 0;
+    usize i = 0;
+    while (i < s.len && input->imeLen < INPUT_TEXT_MAX)
+    {
+        input->ime[input->imeLen] = s.ptr[i];
+        input->imeLen = input->imeLen + 1;
+        i++;
+    }
+    if (input->imeLen < INPUT_TEXT_MAX)
+        input->ime[input->imeLen] = 0;
+}
+
 // Appends one committed UTF-8 string, bounded by INPUT_TEXT_MAX. The
 // event's cstr is only valid during the callback, so bytes are copied.
 void _textInput(InputState* input, SDL_Event* event)
 {
     SDL_TextInputEvent* text = (SDL_TextInputEvent*)event;
     if (text->text == null) return;
+    // A commit ends any in-flight composition.
+    _imeSet(input, str::fromCstr(C""));
     usize i = 0;
     while ((u8)text->text[i] != 0 && input->textLen < INPUT_TEXT_MAX)
     {
@@ -155,6 +178,21 @@ void _textInput(InputState* input, SDL_Event* event)
     }
     if (input->textLen < INPUT_TEXT_MAX)
         input->text[input->textLen] = 0;
+}
+
+// Handles SDL_EVENT_TEXT_EDITING: the in-progress composition string.
+// An empty text field means the composition was cancelled.
+void _textEditing(InputState* input, SDL_Event* event)
+{
+    SDL_TextEditingEvent* edit = (SDL_TextEditingEvent*)event;
+    if (edit->text == null)
+    {
+        _imeSet(input, str::fromCstr(C""));
+        return;
+    }
+    usize n = 0;
+    while ((u8)edit->text[n] != 0 && n < INPUT_TEXT_MAX) n++;
+    _imeSet(input, str::fromParts((const u8*)edit->text, n));
 }
 
 /// Clears one-frame edges, then drains every pending SDL event into `input`.
@@ -194,6 +232,10 @@ pub void inputPump(InputState* input)
         else if (event.type == SDL_EVENT_MOUSE_WHEEL)
         {
             _mouseWheel(input, &event);
+        }
+        else if (event.type == SDL_EVENT_TEXT_EDITING)
+        {
+            _textEditing(input, &event);
         }
         else if (event.type == SDL_EVENT_TEXT_INPUT)
         {
@@ -275,11 +317,28 @@ pub str inputText(InputState* input)
     return str::fromParts(input->text, (usize)input->textLen);
 }
 
+/// Current IME composition string (may be empty). Persists across frames
+/// until the next editing/commit event — unlike `text`, it is not a
+/// one-frame edge.
+pub str inputImeText(InputState* input)
+{
+    if (input == null) return str::fromParts(null, 0);
+    return str::fromParts(input->ime, (usize)input->imeLen);
+}
+
+/// Injects a synthetic composition string for tests/headless runs.
+pub void inputInjectIme(InputState* input, str text)
+{
+    if (input == null) return;
+    _imeSet(input, text);
+}
+
 /// Injects committed text for tests/headless runs, same buffer the SDL
 /// path fills. Bounded by INPUT_TEXT_MAX.
 pub void inputInjectText(InputState* input, str text)
 {
     if (input == null) return;
+    _imeSet(input, str::fromCstr(C""));
     input->textLen = 0;
     usize i = 0;
     while (i < text.len && input->textLen < INPUT_TEXT_MAX)

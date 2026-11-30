@@ -508,6 +508,13 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **IME composition + text-input fix** — `InputState` gained a
+  persistent `ime` buffer (`inputImeText`/`inputInjectIme`) fed by
+  `SDL_EVENT_TEXT_EDITING`; commits and cancels clear it. Also fixed
+  `SDL_EVENT_TEXT_INPUT` in the SDL bindings: it was 0x304
+  (KEYMAP_CHANGED) instead of 0x303, so real committed text never
+  reached `InputState.text` — synthetic injection masked it.
+  Covered by `input_test`.
 - **Font metrics layer + scriptapi_test** — `assets/font.crl`: stbtt
   font handles over caller/registry-owned TTF bytes (256-byte opaque
   info slots, FONT_MAX=8): `fontLoad`/`fontMetrics`/`fontScale`/
