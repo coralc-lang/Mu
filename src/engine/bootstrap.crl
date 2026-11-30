@@ -148,6 +148,10 @@ pub void engineInitCore()
     cvarAddBool("debug.showGrid", true);
     cvarAddBool("debug.showAxes", true);
     cvarAddFloat("flycam.speed", 6.0f);
+    cvarAddFloat("flycam.lookSensitivity", 0.0026f);
+    cvarAddFloat("flycam.minSpeed", 0.25f);
+    cvarAddFloat("flycam.maxSpeed", 60.0f);
+    cvarAddFloat("flycam.pitchLimitDeg", 88.8f);
     cvarAddBool("prof.enabled", false);
     cvarAddStr("camera.controller", "fly");
     cvarAddBool("render.frustumCulling", true);

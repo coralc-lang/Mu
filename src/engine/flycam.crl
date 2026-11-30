@@ -13,7 +13,7 @@ use platform::actions {
 };
 use render::camera { Camera };
 use scene::scene { Scene, EntityId, Transform, NIL };
-use core::cvar { cvarGetFloat };
+use core::cvar { cvarGetFloat, cvarFind };
 
 /// Look sensitivity in radians per pixel of mouse delta.
 pub const f32 FLYCAM_LOOK_SENS = 0.0026f;
@@ -21,8 +21,8 @@ pub const f32 FLYCAM_LOOK_SENS = 0.0026f;
 pub const f32 FLYCAM_BASE_SPEED = 6.0f;
 pub const f32 FLYCAM_MIN_SPEED = 0.25f;
 pub const f32 FLYCAM_MAX_SPEED = 60.0f;
-/// Pitch clamp keeps lookAt well-defined (no straight-up/down flip).
-const f32 FLYCAM_PITCH_LIMIT = 1.55f;
+/// Pitch clamp default (~88.8°); the live value comes from the
+/// `flycam.pitchLimitDeg` cvar so lookAt never degenerates.
 
 /// Controller modes: free flight, first-person ground-plane movement, or
 /// orbit around a fixed target (drag rotates, wheel zooms, WASD pans).
@@ -52,6 +52,14 @@ pub struct FlyCam
 /// The engine's single controller slot.
 pub FlyCam MuFlyCam;
 bool MuFlyCamReady = false;
+
+/// Float cvar or fallback when the table has no entry (tests/headless
+/// paths that never ran bootstrap registration).
+f32 _fc(str name, f32 fallback)
+{
+    if (cvarFind(name) < 0) return fallback;
+    return cvarGetFloat(name);
+}
 
 /// Default action bindings registered on attach; gameplay can rebind or
 /// add more through the action table at runtime.
@@ -188,7 +196,7 @@ void _flyCamOrbitUpdate(InputState* input, Camera* cam, Vec3 forward,
     else
         right = right.normalize();
 
-    f32 base = cvarGetFloat("flycam.speed");
+    f32 base = _fc("flycam.speed", FLYCAM_BASE_SPEED);
     if (base <= 0.0f) base = FLYCAM_BASE_SPEED;
     f32 move = base * MuFlyCam.speedMul * dt;
     Vec3 delta = Vec3::zero();
@@ -223,28 +231,32 @@ pub void flyCamUpdate(InputState* input, f32 dt)
     }
     if (look)
     {
+        f32 sens = _fc("flycam.lookSensitivity", FLYCAM_LOOK_SENS);
+        f32 pitchLimit = _fc("flycam.pitchLimitDeg", 88.8f) * 0.0174533f;
         MuFlyCam.yaw = MuFlyCam.yaw
-            - (f32)input->mouseDeltaX * FLYCAM_LOOK_SENS;
+            - (f32)input->mouseDeltaX * sens;
         MuFlyCam.pitch = F32::clamp(
-            MuFlyCam.pitch - (f32)input->mouseDeltaY * FLYCAM_LOOK_SENS,
-            -FLYCAM_PITCH_LIMIT, FLYCAM_PITCH_LIMIT);
+            MuFlyCam.pitch - (f32)input->mouseDeltaY * sens,
+            -pitchLimit, pitchLimit);
     }
 
-    // The flycam.speed cvar supplies the base speed each frame; the wheel
-    // multiplier stacks on top so runtime changes aren't stomped.
-    f32 base = cvarGetFloat("flycam.speed");
+    // The flycam.* cvars supply tuning each frame; the wheel multiplier
+    // stacks on top so runtime changes aren't stomped.
+    f32 base = _fc("flycam.speed", FLYCAM_BASE_SPEED);
     if (base <= 0.0f) base = FLYCAM_BASE_SPEED;
+    f32 minSpeed = _fc("flycam.minSpeed", FLYCAM_MIN_SPEED);
+    f32 maxSpeed = _fc("flycam.maxSpeed", FLYCAM_MAX_SPEED);
     MuFlyCam.speed = F32::clamp(base * MuFlyCam.speedMul,
-        FLYCAM_MIN_SPEED, FLYCAM_MAX_SPEED);
+        minSpeed, maxSpeed);
 
     // Wheel adjusts the multiplier, clamped through the speed bounds.
     if (input->wheelY != 0.0f)
     {
         MuFlyCam.speedMul = F32::clamp(
             MuFlyCam.speedMul * (1.0f + input->wheelY * 0.15f),
-            FLYCAM_MIN_SPEED / base, FLYCAM_MAX_SPEED / base);
+            minSpeed / base, maxSpeed / base);
         MuFlyCam.speed = F32::clamp(base * MuFlyCam.speedMul,
-            FLYCAM_MIN_SPEED, FLYCAM_MAX_SPEED);
+            minSpeed, maxSpeed);
     }
 
     Vec3 forward = _flyCamForward();
