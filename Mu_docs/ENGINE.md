@@ -458,6 +458,12 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Character stairs verified** — `physics_test` now walks a capsule up
+  four 0.3 m static-box risers using the stock
+  `ExtendedUpdateSettings` walk-stairs defaults (no tuning needed at this
+  scale); the test stops the character on the top tread since continuing
+  would walk it off the far edge. Slope-angle tuning and moving-platform
+  carry remain open.
 - **Cvar change watchers** — `cvarWatch(name, ctx, fn)` registers a
   `void(rawptr, str)` callback (≤32, fixed table) fired synchronously
   after every successful `cvarSet*` on that name, case-insensitive.
@@ -511,6 +517,13 @@ Deferred features, kept here so they are not forgotten:
   0 since the lexer would read them as idents. The Character component has
   no scene-file block and is not written. Round-trip covered by
   `sceneload_test` (save → reload → same entities, parents, transforms).
+- **Scene→physics bridge** — `engine/physicslink.crl` `sceneApplyPhysics`
+  walks live entities once the Jolt world starts and materializes
+  rigid_body/collider/character components into bodies and
+  CharacterVirtuals (box/sphere shapes, dynamic flag + initial velocity;
+  capsule colliders warn-and-skip until a capsule body API exists).
+  Called from `engineInitPhysics`, so `MU_SCENE` entities are physical
+  without script wiring; covered by `physics_test`.
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),

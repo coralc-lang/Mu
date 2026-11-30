@@ -22,6 +22,7 @@ use core::profiler { profDump };
 use math::math { Vec3 };
 use physics::world { physicsWorld, physicsSystem, start, stop };
 use physics::contacts { contactListenerInstall, contactListenerRemove };
+use engine::physicslink { sceneApplyPhysics };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
     platformNativeWindow, platformNativeDisplay, platformNativeType,
@@ -111,6 +112,7 @@ pub void engineInitPhysics()
         return;
     }
     contactListenerInstall(&MuPhysics);
+    sceneApplyPhysics(&MuScene, &MuPhysics);
     logInfo("physics: Jolt world started");
     println("[mu] physics: body capacity={} active={}",
         MuPhysics.capacity, MuPhysics.count);

@@ -1,0 +1,90 @@
+// Scene-component → physics bridge: entities carrying rigid_body,
+// collider, or character components get live Jolt bodies/controllers when
+// `sceneApplyPhysics` runs (bootstrap calls it after the physics world
+// starts, covering MU_SCENE entities; scripts can call it again after
+// spawning entities at runtime).
+//
+// Component stores are slot-indexed, so entity handles are validated
+// through Scene::alive before any store lookup. Colliders map to box /
+// sphere shapes; capsule colliders and mass/kinematic tuning are not yet
+// expressible through the body API and are skipped with a warning.
+
+use scene::scene { Scene, EntityId, NIL, entityIndex };
+use scene::components {
+    rigidBodyStore, colliderStore, characterStore,
+    RigidBody, Collider, Character,
+    BODY_DYNAMIC, COLLIDER_BOX, COLLIDER_SPHERE, COLLIDER_CAPSULE
+};
+use math::math { Vec3 };
+use physics::world { PhysicsWorld };
+use physics::body { addBox, addSphere, setLinearVelocity };
+use physics::character { characterCreate, characterConfig };
+import std::ios { println };
+
+/// Creates physics representations for every live scene entity that
+/// carries physics components. Returns the number of bodies/characters
+/// spawned. Entities with a character component get a CharacterVirtual;
+/// others need a collider (box or sphere) plus optionally a rigid_body
+/// for dynamic motion and initial velocity.
+pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
+{
+    if (scene == null || world == null || !world->started) return 0;
+    u32 made = 0;
+    for (u32 i = 0; i < scene->aliveCount; i++)
+    {
+        EntityId id = scene->aliveIds[i];
+        if (!scene->alive(id)) continue;
+
+        // character component wins: it is itself a physics object.
+        if (characterStore()->has(id))
+        {
+            Character* ch = (Character*)characterStore()->get(id).unwrap();
+            var cfg = characterConfig();
+            cfg.radius = ch->radius;
+            cfg.halfHeight = ch->height * 0.5f;
+            cfg.layer = 0;
+            if (characterCreate(world, id, cfg).isOk())
+                made = made + 1;
+            else
+                println("[mu] physics: character spawn failed");
+            continue;
+        }
+
+        if (!colliderStore()->has(id)) continue;
+        Collider* col = (Collider*)colliderStore()->get(id).unwrap();
+
+        bool dynamic = false;
+        Vec3 velocity = Vec3::zero();
+        if (rigidBodyStore()->has(id))
+        {
+            RigidBody* body = (RigidBody*)rigidBodyStore()->get(id).unwrap();
+            dynamic = body->motionType == BODY_DYNAMIC;
+            velocity = body->linearVelocity;
+        }
+
+        Result<u32, str> added;
+        if (col->shape == COLLIDER_BOX)
+            added = addBox(world, id, col->halfExtent, dynamic);
+        else if (col->shape == COLLIDER_SPHERE)
+            added = addSphere(world, id, col->radius, dynamic);
+        else if (col->shape == COLLIDER_CAPSULE)
+        {
+            println("[mu] physics: capsule collider on slot {} skipped (no capsule body yet)", entityIndex(id));
+            continue;
+        }
+        else
+            continue;
+
+        if (added.isOk())
+        {
+            made = made + 1;
+            if (dynamic && (velocity.x != 0.0f || velocity.y != 0.0f || velocity.z != 0.0f))
+                setLinearVelocity(world, id, velocity);
+        }
+        else
+            println("[mu] physics: body spawn failed for slot {}", entityIndex(id));
+    }
+    if (made > 0)
+        println("[mu] physics: {} component bodies spawned", made);
+    return made;
+}

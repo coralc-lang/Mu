@@ -31,6 +31,11 @@ use physics::contacts {
     ContactEvent, ContactStats, CONTACT_ADDED, CONTACT_QUEUE_CAP
 };
 use scene::scene { Scene, Entity, EntityId, entityIndex };
+use scene::components {
+    colliderStore, rigidBodyStore, Collider, RigidBody,
+    COLLIDER_SPHERE, BODY_DYNAMIC
+};
+use engine::physicslink { sceneApplyPhysics };
 import std::ios { println };
 
 BodyRecord[256] MuPhysRecords;
@@ -337,6 +342,80 @@ pub void runPhysics()
     {
         Character ch2 = ch2R.unwrap();
         characterDestroy(&ch2);
+    }
+
+    // stairs: four 0.3 m risers the capsule should walk up via ExtendedUpdate
+    Option<EntityId> se = scene.create();
+    check(se.isSome(), "stair character entity");
+    EntityId see = se.unwrap();
+    scene.entities[entityIndex(see)].local.position = Vec3::new(-1.0f, 4.0f, -8.0f);
+
+    bool stairsOk = true;
+    for (i32 i = 0; i < 4; i++)
+    {
+        Option<EntityId> st = scene.create();
+        if (st.isSome())
+        {
+            EntityId ste = st.unwrap();
+            f32 h = 0.3f * (f32)(i + 1);
+            scene.entities[entityIndex(ste)].local.position =
+                Vec3::new(0.5f + (f32)i, h * 0.5f, -8.0f);
+            if (!addBox(&world, ste, Vec3::new(0.5f, h * 0.5f, 1.0f), false).isOk())
+                stairsOk = false;
+        }
+        else stairsOk = false;
+    }
+    check(stairsOk, "stair bodies created");
+
+    Result<Character, str> schR = characterCreate(&world, see, characterConfig());
+    check(schR.isOk(), "stair character create");
+    if (schR.isErr())
+    {
+        contactListenerRemove(world.system);
+        stop(&world);
+        return;
+    }
+    Character sch = schR.unwrap();
+
+    for (i32 i = 0; i < 60; i++)
+    {
+        characterMove(&world, &sch, Vec3::zero(), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    check(characterGrounded(&sch), "stair character landed");
+
+    // walk until the capsule reaches the top tread, then stop — any
+    // longer and it walks off the far edge and falls back to the floor
+    Vec3 spos = Vec3::zero();
+    for (i32 i = 0; i < 600; i++)
+    {
+        characterMove(&world, &sch, Vec3::new(1.5f, 0.0f, 0.0f), 1.0f / 60.0f);
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+        spos = characterPosition(&sch);
+        if (spos.y > 1.6f && characterGrounded(&sch)) break;
+    }
+    check(spos.x > 2.5f, "stair character reached top");
+    check(spos.y > 1.5f, "stair character climbed risers");
+    characterDestroy(&sch);
+
+    // component-driven spawn: a scene entity carrying collider +
+    // rigid_body components gets a live Jolt body via the bridge.
+    {
+        EntityId pe = scene.create();
+        check(pe != NIL, "bridge entity created");
+        colliderStore()->add(pe);
+        Collider* pc = (Collider*)colliderStore()->get(pe).unwrap();
+        pc->shape = COLLIDER_SPHERE;
+        pc->radius = 0.5f;
+        rigidBodyStore()->add(pe);
+        RigidBody* pr = (RigidBody*)rigidBodyStore()->get(pe).unwrap();
+        pr->motionType = BODY_DYNAMIC;
+        pr->mass = 1.0f;
+        u32 before = world.count;
+        check(sceneApplyPhysics(&scene, &world) >= 1, "component body spawned");
+        check(world.count == before + 1, "component body counted");
     }
 
     contactListenerRemove(world.system);

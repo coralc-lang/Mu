@@ -4,4 +4,5 @@ pub mod demo = use demo;
 pub mod flycam = use flycam;
 pub mod sceneload = use sceneload;
 pub mod scenesave = use scenesave;
+pub mod physicslink = use physicslink;
 pub mod main = use main;

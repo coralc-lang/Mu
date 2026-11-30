@@ -102,9 +102,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   vehicle/misc constraint types, ragdolls, per-joint settings tuning
 - [~] Gameplay: Jolt character controller (`physics/character.crl` over
   CharacterVirtual) — create/move/jump/teleport/ground-state API;
-  `physics_test` covers landing, walking, wall blocking, jump, and
-  ground-body/velocity queries; engine `physicslink` wires the `Character`
-  component. Remaining: stairs/slopes tuning, moving-platform carry
+  `physics_test` covers landing, walking, wall blocking, jump, stairs
+  (0.3 m risers via ExtendedUpdate walk-stairs), and ground-body/velocity
+  queries; engine `physicslink` wires the `Character` component.
+  Remaining: slope-angle tuning, moving-platform carry
 - [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
   mutex → per-frame drain into scene arrays under heavy collision
 
@@ -141,6 +142,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [x] Engine: scene writer round-trip — `sceneSaveText` serializes live
   entities (names, local transforms, parent links, component blocks) back
   to the loader grammar; covered by `sceneload_test`
+- [x] Engine: scene→physics bridge — `sceneApplyPhysics`
+  (`engine/physicslink.crl`) materializes rigid_body/collider/character
+  components into Jolt bodies + CharacterVirtuals on world start;
+  capsule colliders warn-and-skip pending a capsule body API
 
 ## Lane: assets — `src/assets/` (active, M5)
 

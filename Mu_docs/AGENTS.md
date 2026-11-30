@@ -73,6 +73,13 @@ callback table fired on every successful set; covered by `cvar_test`.
 Current picked task by agent 1: **platform lane — mouse capture/clip**
 (SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 
+Done by agent 2: **engine lane — scene→physics component bridge**
+(`engine/physicslink.crl` `sceneApplyPhysics`): rigid_body/collider/
+character components spawn Jolt bodies + CharacterVirtuals on world
+start; capsule colliders skip pending a capsule body API. Cross-lane
+touch declared: consumes `src/physics` public API only, no physics-lane
+edits. Covered by `physics_test`.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.
