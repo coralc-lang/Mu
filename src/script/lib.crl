@@ -9,5 +9,6 @@ pub mod dynlib = use dynlib;
 pub mod sceneapi = use sceneapi;
 pub mod physicsapi = use physicsapi;
 pub mod moduleapi = use moduleapi;
+pub mod renderapi = use renderapi;
 pub mod extension = use extension;
 pub mod bootstrap = use bootstrap;

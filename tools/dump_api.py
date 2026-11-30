@@ -29,6 +29,7 @@ API_FILES = [
     "sceneapi.crl",  # scene + component access
     "physicsapi.crl",  # physics world / body / character access
     "moduleapi.crl",   # assets / input / actions / cvars access
+    "renderapi.crl",   # debug draw + renderer state
 ]
 
 # Coral scalar -> C type. Everything pointer-sized crosses as uintptr_t.

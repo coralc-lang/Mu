@@ -7,7 +7,8 @@ against `build/muengine`. Generated declarations live in
 
 Sources: `src/script/sceneapi.crl` (scene + components),
 `src/script/physicsapi.crl` (physics world/bodies/characters),
-`src/script/moduleapi.crl` (assets, input, actions, cvars), plus the
+`src/script/moduleapi.crl` (assets, input, actions, cvars),
+`src/script/renderapi.crl` (debug draw + renderer state), plus the
 runtime bridges `mualloc`/`mustr`/`mulog`/`mucont`.
 
 ## Calling conventions
@@ -138,6 +139,19 @@ all take `(namePtr, nameLen)`.
 | `__mu_cvar_set_bool` | name ptr,len, v → 0/1 | |
 | `__mu_cvar_set_int` | name ptr,len, i32 → 0/1 | |
 | `__mu_cvar_set_float` | name ptr,len, f32 bits → 0/1 | |
+
+## Render / debug draw (`renderapi.crl`)
+
+Engine-level debug primitives — same batch path the engine's physics
+visualizer uses; flushed during the frame's draw. Safe before renderer
+init (verts accumulate unflushed, bounded).
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_render_ready` | → 0/1 | bgfx device up |
+| `__mu_debug_line` | `Vec3*` a, `Vec3*` b, `Vec4*` color → 0/1 | |
+| `__mu_debug_grid` | `Vec3*` center, size f32 bits, step f32 bits, `Vec4*` color → 0/1 | XZ ground grid |
+| `__mu_debug_axes` | `Vec3*` pos, scale f32 bits → 0/1 | RGB axis triad |
 
 ## String conventions (`moduleapi.crl`)
 

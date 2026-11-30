@@ -490,6 +490,11 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Render script bridge** — new `src/script/renderapi.crl` exposes
+  `__mu_render_ready` plus `__mu_debug_{line,grid,axes}` so scripts can
+  draw the same debug primitives the engine's physics visualizer uses
+  (appended to the frame's line batch, flushed at draw). Vec3/Vec4 as
+  pointers, floats as f32 bit patterns. Raw bgfx stays unexposed.
 - **Render state cvars** — `render.clearColor` ("r,g,b,a" str, parsed
   to the RRGGBBAA u32) drives `MuClearColor` in `render::bgfx`, read by
   both the boot-time view-0 clear and every `cameraApply`; malformed

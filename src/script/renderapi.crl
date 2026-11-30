@@ -1,0 +1,53 @@
+// Render API bridge — __mu_debug_*/__mu_render_* dynsym surface.
+// Engine-level only: scripts get debug-draw primitives (same path the
+// engine's own physics visualizer uses) and renderer state — never raw
+// bgfx handles. Follows the usize ABI: Vec3/Vec4 cross as pointers,
+// scalar floats as f32 bit patterns.
+//
+// Debug primitives append to the frame's line batch; the engine flushes
+// it during draw. Safe before renderer init — vertices just accumulate
+// unflushed (bounded by DEBUG_MAX_VERTS).
+
+use math::math { Vec3, Vec4 };
+use render::debug_draw { debugLine, debugGrid, debugAxes };
+use render::bgfx_device { bgfxIsReady };
+
+f32 _f32FromBits(usize bits)
+{
+    usize tmp = bits;
+    return *(f32*)&tmp;
+}
+
+[[no_mangle]]
+pub usize __mu_render_ready()
+{
+    return bgfxIsReady() ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_debug_line(usize aPtr, usize bPtr, usize colorPtr)
+{
+    if (aPtr == 0 || bPtr == 0 || colorPtr == 0) return 0;
+    debugLine(*(Vec3*)aPtr, *(Vec3*)bPtr, *(Vec4*)colorPtr);
+    return 1;
+}
+
+// center: Vec3*, size/step: f32 bit patterns, color: Vec4*
+[[no_mangle]]
+pub usize __mu_debug_grid(
+    usize centerPtr, usize sizeBits, usize stepBits, usize colorPtr)
+{
+    if (centerPtr == 0 || colorPtr == 0) return 0;
+    debugGrid(*(Vec3*)centerPtr, _f32FromBits(sizeBits),
+        _f32FromBits(stepBits), *(Vec4*)colorPtr);
+    return 1;
+}
+
+// pos: Vec3*, scale: f32 bit pattern — RGB axis triad at pos.
+[[no_mangle]]
+pub usize __mu_debug_axes(usize posPtr, usize scaleBits)
+{
+    if (posPtr == 0) return 0;
+    debugAxes(*(Vec3*)posPtr, _f32FromBits(scaleBits));
+    return 1;
+}

@@ -196,6 +196,10 @@ uintptr_t __mu_cvar_set(uintptr_t p, uintptr_t l, uintptr_t vp, uintptr_t vl);
 uintptr_t __mu_cvar_set_bool(uintptr_t p, uintptr_t l, uintptr_t v);
 uintptr_t __mu_cvar_set_int(uintptr_t p, uintptr_t l, uintptr_t v);
 uintptr_t __mu_cvar_set_float(uintptr_t p, uintptr_t l, uintptr_t bits);
+uintptr_t __mu_render_ready(void);
+uintptr_t __mu_debug_line(uintptr_t aPtr, uintptr_t bPtr, uintptr_t colorPtr);
+uintptr_t __mu_debug_grid(uintptr_t centerPtr, uintptr_t sizeBits, uintptr_t stepBits, uintptr_t colorPtr);
+uintptr_t __mu_debug_axes(uintptr_t posPtr, uintptr_t scaleBits);
 
 #ifdef __cplusplus
 }

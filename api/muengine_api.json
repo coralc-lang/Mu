@@ -2310,6 +2310,69 @@
           "name": "bits"
         }
       ]
+    },
+    {
+      "name": "__mu_render_ready",
+      "module": "renderapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_debug_line",
+      "module": "renderapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "aPtr"
+        },
+        {
+          "type": "usize",
+          "name": "bPtr"
+        },
+        {
+          "type": "usize",
+          "name": "colorPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_debug_grid",
+      "module": "renderapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "centerPtr"
+        },
+        {
+          "type": "usize",
+          "name": "sizeBits"
+        },
+        {
+          "type": "usize",
+          "name": "stepBits"
+        },
+        {
+          "type": "usize",
+          "name": "colorPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_debug_axes",
+      "module": "renderapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "posPtr"
+        },
+        {
+          "type": "usize",
+          "name": "scaleBits"
+        }
+      ]
     }
   ]
 }

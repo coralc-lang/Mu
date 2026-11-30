@@ -141,6 +141,11 @@ Done by agent 2: **script lane — module host bridge**
 as `(ptr,len)` pairs, str results via out-buffers; documented in
 `Mu_docs/SCRIPT_API.md`, api dump regenerated.
 
+Done by agent 2: **script lane — render host bridge**
+(`src/script/renderapi.crl`): `__mu_render_ready` +
+`__mu_debug_{line,grid,axes}` — script-side debug draw primitives;
+raw bgfx stays engine-side.
+
 ## Script API rule
 
 When a module gains public API that gameplay scripts could use, the
