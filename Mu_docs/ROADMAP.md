@@ -173,8 +173,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 - [~] Registry (`assets/registry.crl`): path/alias lookup, GUIDs
   (`.guid` sidecar wins over the FNV path hash; `assetGuidPersist` writes
-  sidecars), refcounted acquire/release, loader data slots, unload hooks.
-  Remaining: dependency graph, eviction
+  sidecars), refcounted acquire/release, loader data slots, unload hooks,
+  dependency edges (`assetAddDependency`, 8-asset cap, canonical paths).
+  Remaining: eviction
 - [~] Assets: loaders — stb image decode → registry payload → RGBA8 bgfx
   texture (`assets/texture.crl` + `render/texture.crl`); decode, dedup,
   refcount/unload and failure paths covered by `assets_test`, windowed

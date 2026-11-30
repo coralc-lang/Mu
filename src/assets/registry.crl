@@ -12,6 +12,10 @@ import std::ios { println };
 
 pub const u32 ASSET_MAX = 1024;
 
+/// Max dependency edges recorded per asset; eviction consults this
+/// later, so the cap bounds bookkeeping, not correctness.
+pub const u32 ASSET_DEP_CAP = 8;
+
 /// Caller-chosen type tag (mesh, texture, audio, scene, ...).
 pub typedef AssetType = u32;
 
@@ -32,6 +36,8 @@ pub struct AssetEntry
     void(rawptr) unload;
     bool loaded;       // a loader filled `data`
     bool alive;
+    u32 depCount;             // live entries in `deps`
+    str[ASSET_DEP_CAP] deps;  // canonical paths this asset depends on
 }
 
 AssetEntry[ASSET_MAX] MuAssets;
@@ -162,6 +168,7 @@ pub i32 assetRegister(str path, AssetType type)
     MuAssets[i].unload = null;
     MuAssets[i].loaded = false;
     MuAssets[i].alive = true;
+    MuAssets[i].depCount = 0;
     MuAssetCount = MuAssetCount + 1;
     return (i32)i;
 }
@@ -248,6 +255,41 @@ pub u64 assetGuid(str key)
     i32 idx = assetFind(key);
     if (idx < 0) return 0;
     return MuAssets[idx].guid;
+}
+
+/// Records that `path` depends on `depPath` (path or alias on both
+/// sides). Stores the dependency's canonical path so aliasing the dep
+/// later can't rewrite history. Dedupes; false when either side is
+/// unknown or the dep list is full.
+pub bool assetAddDependency(str path, str depPath)
+{
+    i32 idx = assetFind(path);
+    i32 dep = assetFind(depPath);
+    if (idx < 0 || dep < 0) return false;
+    str canon = MuAssets[dep].path;
+    for (u32 i = 0; i < MuAssets[idx].depCount; i++)
+        if (_strEq(MuAssets[idx].deps[i], canon)) return true;
+    if (MuAssets[idx].depCount >= ASSET_DEP_CAP) return false;
+    MuAssets[idx].deps[MuAssets[idx].depCount] = canon;
+    MuAssets[idx].depCount = MuAssets[idx].depCount + 1;
+    return true;
+}
+
+/// Number of recorded dependencies for `path`; 0 when unknown.
+pub u32 assetDependencyCount(str path)
+{
+    i32 idx = assetFind(path);
+    if (idx < 0) return 0;
+    return MuAssets[idx].depCount;
+}
+
+/// Canonical path of dependency `i` for `path`; "" when out of range.
+pub str assetDependency(str path, u32 i)
+{
+    i32 idx = assetFind(path);
+    if (idx < 0 || i >= MuAssets[idx].depCount)
+        return str::fromParts(null, 0);
+    return MuAssets[idx].deps[i];
 }
 
 /// Live (registered, not fully released) entry count.

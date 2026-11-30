@@ -3,12 +3,14 @@ use assets::registry {
     assetRegister, assetAlias, assetAcquire, assetRelease,
     assetSetData, assetData, assetFind, assetCount, assetGuidFor,
     assetGuid, assetGuidPersist, assetGuidResolve,
-    ASSET_MAX
+    assetAddDependency, assetDependencyCount, assetDependency,
+    ASSET_MAX, ASSET_DEP_CAP
 };
 use assets::texture { ImageAsset, assetLoadImage, assetLoadTexture, assetImage };
 use render::resources { TextureHandle };
 use std::fs { readFileToString, writeFileFromString, IoError };
 import std::string { String };
+import platform::libc { snprintf };
 
 pub void runAssets()
 {
@@ -124,6 +126,39 @@ pub void runAssets()
     writeFileFromString(str::fromParts(spC.ptr, spC.len), &bad);
     assetRegister(pathC, 1);
     check(assetGuid(pathC) == assetGuidFor(pathC), "malformed sidecar -> hash");
+
+    // dependency graph: edges dedupe, store canonical paths, cap at 8
+    assetRegister("deps/parent.mesh", 2);
+    assetRegister("deps/child.png", 1);
+    check(assetAddDependency("deps/parent.mesh", "deps/child.png"),
+        "dep edge added");
+    check(assetAddDependency("deps/parent.mesh", "deps/child.png"),
+        "dep edge dedupes");
+    check(assetDependencyCount("deps/parent.mesh") == 1, "dep count 1");
+    check(assetDependency("deps/parent.mesh", 0).len == 14,
+        "dep stores canonical path");
+    check(!assetAddDependency("deps/parent.mesh", "missing"),
+        "dep unknown rejected");
+    check(assetDependencyCount("missing") == 0, "unknown dep count 0");
+    check(assetDependency("deps/parent.mesh", 5).len == 0,
+        "dep out of range empty");
+
+    // fill the dep list: 1 existing + 7 more reach the cap of 8.
+    // Registry paths borrow caller memory, so each dep gets its own
+    // slice of a flat buffer.
+    u8[320] depbuf;
+    for (u32 i = 0; i < ASSET_DEP_CAP + 1; i++)
+    {
+        i32 dn = snprintf((cchar*)(depbuf + i * 32), 32u,
+            C"/tmp/mu_dep_%u.bin", i);
+        str dpath = str::fromParts(depbuf + i * 32, (usize)dn);
+        assetRegister(dpath, 1);
+        bool added = assetAddDependency("deps/parent.mesh", dpath);
+        if (i < ASSET_DEP_CAP - 1) check(added, "dep edge within cap");
+        else check(!added, "dep edge past cap rejected");
+    }
+    check(assetDependencyCount("deps/parent.mesh") == ASSET_DEP_CAP,
+        "dep list at cap");
 
     Result<TextureHandle, String> texR = assetLoadTexture(imgPath);
     check(texR.isErr(), "texture upload needs a bgfx device");

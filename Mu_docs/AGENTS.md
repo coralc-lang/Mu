@@ -123,6 +123,11 @@ fallback) in `sceneload_test`; physicslink edges (static body, capsule
 skip, character spawn) in `physics_test`; `characterComponent` typed
 accessor in `scene/components.crl`.
 
+Done by agent 2: **assets lane — dependency graph** (`assets/registry.crl`):
+`AssetEntry.deps[8]` + `assetAddDependency`/`assetDependencyCount`/
+`assetDependency`; canonical-path edges, dedup, cap. Eviction remains.
+Covered by `assets_test`.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

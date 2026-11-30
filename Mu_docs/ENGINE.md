@@ -616,6 +616,12 @@ Deferred features, kept here so they are not forgotten:
   `components.crl::characterComponent` typed accessor; `sceneApplyPhysics`
   uses it. Note: component stores are global slot tables shared across
   test scenes — absence assertions need `onDestroy` cleanup first.
+- **Asset dependency graph** — `AssetEntry` gained `deps[8]` canonical
+  paths + count; `assetAddDependency` records edges (dedup, alias-safe —
+  stores the dep's canonical path), `assetDependencyCount`/`assetDependency`
+  read them back. Bookkeeping only for now; eviction will consult it.
+  Covered by `assets_test` (dedup, canonical storage, unknown rejection,
+  cap enforcement).
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),
