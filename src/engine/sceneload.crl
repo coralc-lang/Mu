@@ -270,15 +270,17 @@ void _skipValue()
 
 const u32 PREFAB_CAP = 64;
 
+const u32 PREFAB_HAS_LIGHT = 1 << 0;
+const u32 PREFAB_HAS_MESH = 1 << 1;
+const u32 PREFAB_HAS_CAMERA = 1 << 2;
+const u32 PREFAB_HAS_BODY = 1 << 3;
+const u32 PREFAB_HAS_COLLIDER = 1 << 4;
+
 struct PrefabDef
 {
     str name;
     bool valid;
-    bool hasLight;
-    bool hasMesh;
-    bool hasCamera;
-    bool hasBody;
-    bool hasCollider;
+    u32 flags;
     Transform local;
     Light light;
     MeshRenderer mesh;
@@ -384,7 +386,7 @@ void _readLight(EntityId id)
 
 void _readPrefabLight(PrefabDef* def)
 {
-    def->hasLight = true;
+    def->flags = def->flags | PREFAB_HAS_LIGHT;
     def->light.kind = LIGHT_DIRECTIONAL;
     def->light.color = Vec3::new(1.0f, 1.0f, 1.0f);
     def->light.intensity = 1.0f;
@@ -430,7 +432,7 @@ void _readMeshRenderer(EntityId id)
 
 void _readPrefabMesh(PrefabDef* def)
 {
-    def->hasMesh = true;
+    def->flags = def->flags | PREFAB_HAS_MESH;
     def->mesh.mesh = 0; def->mesh.material = 0; def->mesh.prim = 0;
     _meshKeys(&def->mesh);
     _accept(TK_RBRACE);
@@ -476,7 +478,7 @@ void _readCamera(EntityId id)
 
 void _readPrefabCamera(PrefabDef* def)
 {
-    def->hasCamera = true;
+    def->flags = def->flags | PREFAB_HAS_CAMERA;
     def->camera.fovYRadians = 1.0471976f;
     def->camera.aspect = 1.7778f;
     def->camera.near = 0.1f;
@@ -529,7 +531,7 @@ void _readRigidBody(EntityId id)
 
 void _readPrefabBody(PrefabDef* def)
 {
-    def->hasBody = true;
+    def->flags = def->flags | PREFAB_HAS_BODY;
     def->body.motionType = BODY_STATIC;
     def->body.mass = 1.0f;
     def->body.linearVelocity = Vec3::zero();
@@ -581,7 +583,7 @@ void _readCollider(EntityId id)
 
 void _readPrefabCollider(PrefabDef* def)
 {
-    def->hasCollider = true;
+    def->flags = def->flags | PREFAB_HAS_COLLIDER;
     def->collider.shape = COLLIDER_BOX;
     def->collider.halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
     def->collider.radius = 0.5f;
@@ -602,27 +604,27 @@ PrefabDef* _findPrefab(str name)
 void _applyPrefab(Scene* scene, EntityId id, PrefabDef* def)
 {
     scene->setLocal(id, def->local);
-    if (def->hasLight)
+    if ((def->flags & PREFAB_HAS_LIGHT) != 0)
     {
         lightStore()->add(id);
         *(Light*)lightStore()->get(id).unwrap() = def->light;
     }
-    if (def->hasMesh)
+    if ((def->flags & PREFAB_HAS_MESH) != 0)
     {
         meshRendererStore()->add(id);
         *(MeshRenderer*)meshRendererStore()->get(id).unwrap() = def->mesh;
     }
-    if (def->hasCamera)
+    if ((def->flags & PREFAB_HAS_CAMERA) != 0)
     {
         cameraStore()->add(id);
         *(Camera*)cameraStore()->get(id).unwrap() = def->camera;
     }
-    if (def->hasBody)
+    if ((def->flags & PREFAB_HAS_BODY) != 0)
     {
         rigidBodyStore()->add(id);
         *(RigidBody*)rigidBodyStore()->get(id).unwrap() = def->body;
     }
-    if (def->hasCollider)
+    if ((def->flags & PREFAB_HAS_COLLIDER) != 0)
     {
         colliderStore()->add(id);
         *(Collider*)colliderStore()->get(id).unwrap() = def->collider;
@@ -653,11 +655,7 @@ void _readPrefab()
     }
     def->name = pname;
     def->valid = true;
-    def->hasLight = false;
-    def->hasMesh = false;
-    def->hasCamera = false;
-    def->hasBody = false;
-    def->hasCollider = false;
+    def->flags = 0;
     def->local = Transform::zero();
 
     while (_peekTok().kind != TK_LBRACE && _peekTok().kind != TK_EOF)

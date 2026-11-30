@@ -103,7 +103,8 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   watch filter (`contactWatch*`), `contactInject` for synthetic events.
   Triggers via `addTriggerBox`/`addTriggerSphere` +
   `contactEventIsTrigger`. Remaining: contact-point data
-  (normal/impulse) — blocked on JoltC exposing manifolds (GAPS.md)
+  (normal/impulse) — needs a manifold snapshot added to the JoltC
+  ContactListener binding
 - [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider/
   distance/spring via JoltC constraints, world-space anchors,
   enable/remove/subtype queries; per-joint live tuning (hinge angle/
@@ -280,7 +281,7 @@ lane should ride along with every other lane per AGENTS.md):
 1. **scene**: archetype-vs-array storage revisit at first perf need.
 2. **render**: debug query visualizers, then shadow maps.
 3. **physics**: joints, then the Jolt character controller (contact-point
-   data stays blocked on JoltC manifolds).
+   data needs a JoltC manifold binding first).
 4. **engine**: windowed verify of the demo drop/settle, then gameplay
    depth on the loop.
 5. **tests**: coverage gaps per lane as subsystems land.

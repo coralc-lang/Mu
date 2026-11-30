@@ -98,19 +98,6 @@ Format per entry:
   Revisit when `packaged/` libs are rebuilt per platform.
 - **Notes:** recorded in `ENGINE.md` §9 and the bgfx rebuild log entry.
 
-## JoltC ContactListener exposes no contact manifolds — thirdparty
-
-- **Where:** `physics/contacts.crl` contact events carry entity pairs
-  only; contact-point data (normal/impulse) is a roadmap remainder.
-- **Gap:** `JoltC_ContactListener_Create` callbacks pass `BodyID` pairs
-  with no manifold, so impact normals, contact points, and impulse
-  magnitudes never reach the engine.
-- **Status:** open — needs a JoltC API addition (e.g. a manifold
-  snapshot out-param on the persisted/added callbacks) in the vendored
-  `third_party/jolt` binding; not fixable from Coral side.
-- **Notes:** revisit when gameplay needs collision normals, damage
-  falloff, or contact audio.
-
 ## `build/<out>.d/` accumulates stale `.c`/`.o` files — toolchain
 
 - **Where:** `tools/test-asan.sh` TU discovery.
@@ -137,3 +124,45 @@ Format per entry:
 - **Status:** workaround-in-place — literal array bound + comment.
 - **Notes:** repro is one line: declare `T[OTHER_MODULE_CONST] g;` in any
   module and inspect the emitted C. Compiler-side fix belongs upstream.
+
+## `str == str` has no defined semantics — language
+
+- **Where:** `src/tests/console_test.crl` originally wrote
+  `consoleHistoryAt(0) == "help"`; compile fails T0033
+  "comparison on this type has no defined semantics".
+- **Gap:** `str` is a view type (ptr+len) but `==` is not defined for
+  it — not even pointer/length equality. There is also no `!=`.
+- **Status:** workaround-in-place — `equalsIgnoreCase` from
+  `std::strutil` for case-insensitive compares; for exact equality,
+  compare `len` plus `ptr` bytes manually (no helper exists).
+- **Notes:** a `str::equals`/`==` operator or std helper would remove a
+  recurring papercut; every string-compare site currently reaches for
+  `equalsIgnoreCase` even when case matters.
+
+## `cchar` vs integer-literal comparisons need explicit casts — language
+
+- **Where:** `src/platform/input.crl` `_textInput` —
+  `text->text[i] != 0` fails T0033 (`cchar` vs `i32`); the fix is
+  `(u8)text->text[i] != 0`.
+- **Gap:** indexing a `const cchar*` yields `cchar`, which does not
+  compare against integer literals (`0`, `'\0'`) or promote to `u8`
+  implicitly. Every C-string loop pays a cast per comparison.
+- **Status:** workaround-in-place — explicit `(u8)`/`(i32)` casts at
+  each site.
+- **Notes:** `cchar` is presumably `i8`; an implicit conversion to the
+  usual integer promotions (or comparison against char literals) would
+  match C expectations. Low severity but hits every FFI string loop.
+
+## Fixed-array declaration order is `T[N] name`, not `T name[N]` — language
+
+- **Where:** `src/render/bgfx.crl` — `f32 alphaParams[4];` fails P0025
+  "invalid/unsupported array declaration syntax"; the accepted form is
+  `f32[4] alphaParams;`.
+- **Gap:** the C-style postfix array declarator is rejected with a
+  decent error, but the prefix form is unusual enough that it was
+  written wrong on first attempt — and it is inconsistent with how
+  function params and struct fields elsewhere read.
+- **Status:** workaround-in-place — write `T[N] name` everywhere
+  (AGENTS.md documents the `T[N] name;` rule for globals; locals and
+  params follow the same form).
+- **Notes:** cosmetic; the error message already points at the fix.
