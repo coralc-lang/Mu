@@ -18,13 +18,13 @@ f32 _f32FromBits(usize bits)
     return *(f32*)&tmp;
 }
 
-[[no_mangle]]
+#[[no_mangle]]
 pub usize __mu_render_ready()
 {
     return bgfxIsReady() ? 1 : 0;
 }
 
-[[no_mangle]]
+#[[no_mangle]]
 pub usize __mu_debug_line(usize aPtr, usize bPtr, usize colorPtr)
 {
     if (aPtr == 0 || bPtr == 0 || colorPtr == 0) return 0;
@@ -33,7 +33,7 @@ pub usize __mu_debug_line(usize aPtr, usize bPtr, usize colorPtr)
 }
 
 // center: Vec3*, size/step: f32 bit patterns, color: Vec4*
-[[no_mangle]]
+#[[no_mangle]]
 pub usize __mu_debug_grid(
     usize centerPtr, usize sizeBits, usize stepBits, usize colorPtr)
 {
@@ -44,7 +44,7 @@ pub usize __mu_debug_grid(
 }
 
 // pos: Vec3*, scale: f32 bit pattern — RGB axis triad at pos.
-[[no_mangle]]
+#[[no_mangle]]
 pub usize __mu_debug_axes(usize posPtr, usize scaleBits)
 {
     if (posPtr == 0) return 0;
