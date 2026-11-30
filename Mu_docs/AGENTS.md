@@ -91,6 +91,12 @@ overrides** (`engine/sceneload.crl`): `prefab "Name" { ... }` defs with
 `entity prefab="Name"` cloning and per-field override merge. Scene
 format item complete. Covered by `sceneload_test`.
 
+Done by agent 2: **engine+render lane — physics debug visualizers**
+(`engine/physicsdebug.crl`): collider wireframes + CONTACT_ADDED flash
+lines behind the `debug.physics` cvar via `enginePhysicsStep`. Windowed
+verify pending. Cross-lane touch declared: consumes debug_draw/contacts
+APIs only.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

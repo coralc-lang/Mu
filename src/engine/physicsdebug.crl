@@ -1,0 +1,128 @@
+// Physics debug visualization: collider wireframes and new-contact
+// flashes drawn through render/debug_draw. Driven from the engine's
+// physics-step wrapper behind the `debug.physics` cvar, so it works
+// with or without the demo.
+//
+// The contact path drains the event queue — today this is its only
+// consumer in the engine, so debug.physics off means events accumulate
+// until the ring drops them (bounded, counted).
+
+use scene::scene { Scene, EntityId, Transform };
+use scene::components {
+    colliderStore, Collider, COLLIDER_BOX, COLLIDER_SPHERE
+};
+use math::math { Vec3, Vec4, Mat4, F32 };
+use physics::world { PhysicsWorld };
+use physics::contacts { ContactEvent, contactDrain, CONTACT_ADDED };
+use render::debug_draw { debugLine };
+
+const u32 DEBUG_CONTACT_CAP = 64;
+const f32 DEBUG_TWO_PI = 6.2831853f;
+const f32 DEBUG_PI_4 = 0.7853982f;
+
+void _debugBox(Scene* scene, EntityId id, Collider* col, Vec4 color)
+{
+    Transform wt;
+    if (!scene->worldTransform(id, &wt)) return;
+    Mat4 m = Mat4::trs(wt.position, wt.rotation, wt.scale);
+    f32 hx = col->halfExtent.x;
+    f32 hy = col->halfExtent.y;
+    f32 hz = col->halfExtent.z;
+    Vec3[8] c;
+    c[0] = Vec3::new(-hx, -hy, -hz);
+    c[1] = Vec3::new( hx, -hy, -hz);
+    c[2] = Vec3::new( hx,  hy, -hz);
+    c[3] = Vec3::new(-hx,  hy, -hz);
+    c[4] = Vec3::new(-hx, -hy,  hz);
+    c[5] = Vec3::new( hx, -hy,  hz);
+    c[6] = Vec3::new( hx,  hy,  hz);
+    c[7] = Vec3::new(-hx,  hy,  hz);
+    u32[24] edges = {
+        0,1, 1,2, 2,3, 3,0,
+        4,5, 5,6, 6,7, 7,4,
+        0,4, 1,5, 2,6, 3,7
+    };
+    for (u32 i = 0; i < 12; i++)
+        debugLine(m.transformPoint(c[edges[i * 2]]),
+                  m.transformPoint(c[edges[i * 2 + 1]]), color);
+}
+
+void _debugSphere(Scene* scene, EntityId id, Collider* col, Vec4 color)
+{
+    Transform wt;
+    if (!scene->worldTransform(id, &wt)) return;
+    // spheres are rotation-invariant; scale by the largest axis so
+    // non-uniform entity scale still reads correctly
+    f32 r = col->radius;
+    f32 sx = F32::abs(wt.scale.x);
+    f32 sy = F32::abs(wt.scale.y);
+    f32 sz = F32::abs(wt.scale.z);
+    f32 s = sx > sy ? sx : sy;
+    if (sz > s) s = sz;
+    r = r * s;
+    Vec3 ctr = wt.position;
+    // three orthogonal rings, 8 segments each
+    for (u32 ring = 0; ring < 3; ring++)
+    {
+        for (u32 i = 0; i < 8; i++)
+        {
+            f32 a0 = (f32)i * DEBUG_PI_4;
+            f32 a1 = (f32)(i + 1) * DEBUG_PI_4;
+            f32 c0 = F32::cos(a0); f32 s0 = F32::sin(a0);
+            f32 c1 = F32::cos(a1); f32 s1 = F32::sin(a1);
+            Vec3 p0;
+            Vec3 p1;
+            if (ring == 0) // XY
+            {
+                p0 = ctr.add(Vec3::new(r * c0, r * s0, 0.0f));
+                p1 = ctr.add(Vec3::new(r * c1, r * s1, 0.0f));
+            }
+            else if (ring == 1) // XZ
+            {
+                p0 = ctr.add(Vec3::new(r * c0, 0.0f, r * s0));
+                p1 = ctr.add(Vec3::new(r * c1, 0.0f, r * s1));
+            }
+            else // YZ
+            {
+                p0 = ctr.add(Vec3::new(0.0f, r * c0, r * s0));
+                p1 = ctr.add(Vec3::new(0.0f, r * c1, r * s1));
+            }
+            debugLine(p0, p1, color);
+        }
+    }
+}
+
+/// Draws collider wireframes for every live entity plus a flash line
+/// between entities that just made contact. Call once per sim step,
+/// after physicsSystem, before the frame's debugDrawFlush.
+pub void physicsDebugDraw(Scene* scene)
+{
+    if (scene == null) return;
+    Vec4 boxColor = Vec4::new(0.2f, 0.9f, 1.0f, 1.0f);
+    Vec4 sphereColor = Vec4::new(0.3f, 1.0f, 0.5f, 1.0f);
+    Vec4 contactColor = Vec4::new(1.0f, 0.35f, 0.15f, 1.0f);
+
+    for (u32 i = 0; i < scene->aliveCount; i++)
+    {
+        EntityId id = scene->aliveIds[i];
+        if (!scene->alive(id)) continue;
+        if (!colliderStore()->has(id)) continue;
+        Collider* col = (Collider*)colliderStore()->get(id).unwrap();
+        if (col->shape == COLLIDER_BOX)
+            _debugBox(scene, id, col, boxColor);
+        else if (col->shape == COLLIDER_SPHERE)
+            _debugSphere(scene, id, col, sphereColor);
+    }
+
+    ContactEvent[DEBUG_CONTACT_CAP] evs;
+    u32 n = contactDrain(evs, DEBUG_CONTACT_CAP);
+    for (u32 i = 0; i < n; i++)
+    {
+        if (evs[i].kind != CONTACT_ADDED) continue;
+        Transform wa;
+        Transform wb;
+        if (!scene->worldTransform(evs[i].a, &wa)) continue;
+        if (!scene->worldTransform(evs[i].b, &wb)) continue;
+        debugLine(wa.position, wb.position, contactColor);
+    }
+}

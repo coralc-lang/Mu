@@ -560,6 +560,13 @@ Deferred features, kept here so they are not forgotten:
   and color). Prefabs must be defined before use; the writer emits
   instances flattened, so round-trips stay lossless. Covered by
   `sceneload_test`.
+- **Physics debug draw** — `engine/physicsdebug.crl` `physicsDebugDraw`
+  emits collider wireframes (12-edge boxes through the entity world
+  matrix, 3-ring spheres scaled by the largest axis) plus a flash line
+  between entities on each `CONTACT_ADDED` event. Runs from
+  `enginePhysicsStep`, the loop's sim callback wrapper, gated by the
+  `debug.physics` cvar; it is the contact queue's only engine-side
+  consumer today. Windowed verify pending.
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),

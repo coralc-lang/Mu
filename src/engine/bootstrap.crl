@@ -23,6 +23,7 @@ use math::math { Vec3 };
 use physics::world { physicsWorld, physicsSystem, start, stop };
 use physics::contacts { contactListenerInstall, contactListenerRemove };
 use engine::physicslink { sceneApplyPhysics };
+use engine::physicsdebug { physicsDebugDraw };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
     platformNativeWindow, platformNativeDisplay, platformNativeType,
@@ -83,6 +84,7 @@ pub void engineInitCore()
     cvarAddBool("prof.enabled", false);
     cvarAddStr("camera.controller", "fly");
     cvarAddBool("render.frustumCulling", true);
+    cvarAddBool("debug.physics", false);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
@@ -248,10 +250,20 @@ pub void engineLoadSceneFile()
 /// rebuilds the draw list inside it), physicsSystem steps the Jolt world,
 /// and scriptSystem ticks the script host. The demo prepares camera +
 /// global uniforms before each extract/draw when it started.
+/// Physics step wrapper: runs the Jolt step, then emits collider
+/// wireframes + contact flashes when debug.physics is on. Runs inside
+/// the sim tick so debug lines land before the frame's debugDrawFlush.
+pub void enginePhysicsStep(rawptr ctx, f32 dt)
+{
+    physicsSystem(ctx, dt);
+    if (cvarGetBool("debug.physics"))
+        physicsDebugDraw(&MuScene);
+}
+
 pub void engineRunLoop(bool demoStarted)
 {
     MuLoop = Loop::new(
-        &MuScene, &MuRenderer, (rawptr)&MuPhysics, physicsSystem);
+        &MuScene, &MuRenderer, (rawptr)&MuPhysics, enginePhysicsStep);
     MuLoop.scriptCtx = scriptContext();
     MuLoop.scriptUpdate = scriptUpdate;
     if (demoStarted)

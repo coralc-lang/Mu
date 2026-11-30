@@ -5,4 +5,5 @@ pub mod flycam = use flycam;
 pub mod sceneload = use sceneload;
 pub mod scenesave = use scenesave;
 pub mod physicslink = use physicslink;
+pub mod physicsdebug = use physicsdebug;
 pub mod main = use main;

@@ -46,7 +46,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Profiler (`core/profiler.crl`): named CPU zones gated by
   `prof.enabled`, teardown dump. Remaining: GPU zones, frame-time plot data,
   per-zone call graphs
-- [ ] Debug console: text input, command history, cvar/exec integration
+- [~] Debug console: `core/console.crl` model — command registry, exec
+  dispatch, 64-entry history ring, settable output sink, builtins
+  (`help`/`echo`/`cvar list|get|set`/`history`) — covered by
+  `console_test`. Remaining: text input + on-screen overlay (needs
+  platform IME/text input and a font path)
 - [ ] On-screen stats/log overlay (fps, frame ms, entity count, cvar echo)
 
 ## Lane: platform — `src/platform/` + window/present (active)
@@ -122,7 +126,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   roughness already modeled on `MaterialRecord`, not yet consumed by shader)
 - [~] Debug draw (`render/debug_draw.crl`): `debugLine`/`debugBox`/
   `debugAxes`/`debugGrid` via transient buffers + own cooked shader.
-  Remaining: collider/query visualizers driven from physics contacts
+  Collider wireframes + new-contact flashes shipped via
+  `engine/physicsdebug.crl` behind the `debug.physics` cvar. Remaining:
+  query visualizers
 - [x] Render: frustum culling in `extractDrawList` (sphere-vs-frustum reject
   before submit — biggest available render win) — windowed verify pending
 - [ ] Render: directional shadow maps with PCF, then cascaded shadows
@@ -265,8 +271,7 @@ Per-lane starting points (any lane can be picked up independently; tests
 lane should ride along with every other lane per AGENTS.md):
 
 1. **scene**: archetype-vs-array storage revisit at first perf need.
-2. **render**: debug collider/query visualizers from physics contacts, then
-   shadow maps.
+2. **render**: debug query visualizers, then shadow maps.
 3. **physics**: joints, then the Jolt character controller (contact-point
    data stays blocked on JoltC manifolds).
 4. **engine**: windowed verify of the demo drop/settle, then gameplay
