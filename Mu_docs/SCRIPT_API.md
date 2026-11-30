@@ -1,0 +1,97 @@
+# Mu Script API — `__mu_*` host bridge
+
+Reference for the dynsym surface Mu scripts (and C-ABI consumers) bind
+against `build/muengine`. Generated declarations live in
+`api/muengine_api.h` / `api/muengine_api.json` (regenerate with
+`python3 tools/dump_api.py` after adding exports).
+
+## Calling conventions
+
+- All args and results cross as `usize`/`uintptr_t`. There are no
+  struct-by-value or string parameters.
+- Aggregate values (Vec3, Transform, component records) pass as
+  **pointers**: the caller supplies a buffer of the struct's size and
+  the callee reads/writes it in place. Mu-side structs must match the
+  engine layout (see `src/math/math.crl`, `src/scene/components.crl`).
+- Scalar floats that have no float slot in the ABI (see below) travel
+  as raw **f32 bit patterns** packed in a `usize`.
+- `0`/`NIL` is the universal failure/null sentinel. Predicates return
+  `1`/`0`.
+- Every function **no-ops safely before init**: the bridge pointers are
+  bound during engine init (`physicsApiBind` runs inside
+  `engineInitPhysics`), and exports return `0` while unbound.
+
+## Runtime
+
+| Symbol | Signature | Notes |
+|---|---|---|
+| `__mu_alloc` / `__mu_realloc` / `__mu_free` | `usize(usize[,usize])` | Mu heap bridge |
+| `__mu_memcpy` / `__mu_memset` | `void(usize,usize,usize)` | raw memory |
+| `__mu_trap` | `void(u64,u64,u64,usize,u64,usize)` | runtime trap |
+| `__mu_log_*` / `__mu_mulog_*` | — | logging (see `mulog.crl`) |
+
+## Scene (`sceneapi.crl`)
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_scene_create` | → entity id | `NIL` when full |
+| `__mu_scene_alive` | id → 0/1 | generational handle check |
+| `__mu_scene_count` | → u64 | live entity count |
+| `__mu_scene_destroy` | id → void | runs `onDestroy` cleanup |
+| `__mu_scene_set_parent` | child, parent → 0/1 | |
+| `__mu_scene_get_transform` / `__mu_scene_set_transform` | id, out/in ptr | 40-byte `Transform` |
+| `__mu_comp_add/has/remove/get/set` | id, typeIdx, … | component stores; type indices: Camera=0, MeshRenderer=1, Light=2, RigidBody=3, Collider=4, Character=5 |
+| `__mu_camera/mesh/light/body/collider/character_get/set` | id, ptr | typed component records |
+
+## Physics (`physicsapi.crl`) — added for gameplay scripting
+
+World-level:
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_physics_apply` | → count | materializes scene `rigid_body`/`collider`/`character` components into Jolt bodies; idempotent via `bodyExists`/`characterExists` |
+
+Rigid bodies:
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_body_exists` | entity → 0/1 | |
+| `__mu_body_set_velocity` | entity, `Vec3*` → 0/1 | |
+| `__mu_body_add_box` | entity, `Vec3*` halfExtents, dynamic → 0 | half extents, not full size |
+| `__mu_body_add_sphere` | entity, radius **f32 bits**, dynamic → 0 | |
+
+Characters (drive `CharacterVirtual` controllers):
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_character_exists` | entity → 0/1 | |
+| `__mu_character_for` | entity → `Character*` as usize, 0 if none | handle into `PhysicsWorld.characters` |
+| `__mu_character_move` | charH, `Vec3*` horizontalVel, dt **f32 bits** → 0 | per-tick; call once per frame |
+| `__mu_character_jump` | charH, speed **f32 bits** → 0 | `Character*` overload, no world arg |
+| `__mu_character_position` | charH, `Vec3*` out → 1/0 | |
+| `__mu_character_velocity` | charH, `Vec3*` out → 1/0 | |
+| `__mu_character_grounded` | charH → 0/1 | |
+| `__mu_character_destroy` | charH → 0 | tombstones the table slot |
+
+### Lifetime & safety rules
+
+- `Character*` handles point into a fixed 64-slot table inside
+  `PhysicsWorld`. They remain valid until `__mu_character_destroy` or
+  world teardown **reuses** the slot — do not hold handles across
+  scene reloads; re-query `__mu_character_for` after spawns/destroys.
+- Entity ids are generational handles (low 16 bits slot, high 16 bits
+  generation); recycled slots invalidate stale ids at
+  `__mu_scene_alive` and every entity-taking export.
+- Physics queries on entities without bodies return `0`/`NIL`, never
+  crash; `__mu_body_set_velocity`/`add_*` are no-ops on missing or
+  duplicate entities (Jolt add is idempotent-guarded by `bodyExists`).
+
+## Not yet exposed (deliberate)
+
+- Raw JoltC surface (`JoltPhysicsSystem_*`, contact listener internals)
+  — too low-level; gameplay scripts should use the functions above.
+- `characterTeleport`, `characterGroundNormal/Velocity`, joint APIs —
+  candidates for a follow-up once the Mu-side binding declarations land
+  (see ROADMAP "Script: unblocked by compiler work").
+- Float-returning getters — the usize ABI has no float return slot;
+  position/velocity use out-pointers instead.

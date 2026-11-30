@@ -27,6 +27,7 @@ API_FILES = [
     "mulog.crl",     # log runtime
     "mucont.crl",    # builtin containers
     "sceneapi.crl",  # scene + component access
+    "physicsapi.crl",  # physics world / body / character access
 ]
 
 # Coral scalar -> C type. Everything pointer-sized crosses as uintptr_t.

@@ -456,8 +456,64 @@ Deferred features, kept here so they are not forgotten:
 - **Web constraints:** threads-on/off build split, GLES3 feature floor
   (bgfx's OpenGLES backend) — revisit at M3.
 
+### Review — post-increment audit (scene ids → prefabs → physicslink →
+debug draw → GUID/deps → coverage → character registry)
+
+- **Physics leak on entity destroy (bug, high).** `MuScene.onDestroy`
+  is `componentsDestroyEntity` only — it clears component stores but
+  leaves Jolt bodies and CharacterVirtuals bound to the dead entity.
+  `step`/`characterSync` skip dead entities for transform writes, yet
+  the physics objects keep simulating, keep colliding, and hold stale
+  generational handles forever. Worse: a recycled slot gets a *new*
+  handle, so `bodyExists`/`characterExists` dedup won't see the orphan —
+  `sceneApplyPhysics` can stack a second body on the recycled entity.
+  Fix direction: chain physics cleanup into the destroy hook
+  (engine-side wrapper calling `destroyBody` + `characterDestroy`).
+- **Dedup skip asymmetry (minor).** `sceneApplyPhysics` skips an entity
+  when `bodyExists || characterExists` — an entity that already has a
+  body but later gains a `character` component (or vice versa) never
+  receives the missing rep. Fine for load-time application; revisit if
+  runtime component mutation becomes a flow.
+- **`characterCreate` is root-only.** Bridge-spawned characters on
+  parented entities fail with a warning — Jolt constraint, not a bug;
+  gameplay should parent the mesh, not the physics entity.
+- **Contact drain ownership.** `physicsDebugDraw` is the contact queue's
+  only engine consumer and only drains while `debug.physics` is on —
+  events accumulate/drop (bounded, counted) otherwise. If scripts ever
+  consume contacts, the drain needs a fan-out instead.
+- **Prefab name token unvalidated (trivial).** `_readPrefab` takes
+  whatever token follows `prefab` as the name; non-string names just
+  never match lookups.
+- **`assetGuidPersist` ordering.** GUIDs resolve at register time — a
+  sidecar written *after* registration doesn't retroactively update the
+  entry. Contract: persist sidecars before renames/moves, not after.
+
 ## 18. Implementation log
 
+- **Physics script bridge** — new `src/script/physicsapi.crl` exposes the
+  physics surface to scripts as `__mu_*` dynsyms (registered in
+  `tools/dump_api.py`, declarations in `api/muengine_api.*`):
+  `__mu_physics_apply`, `__mu_body_{exists,set_velocity,add_box,
+  add_sphere}`, `__mu_character_{exists,for,move,jump,position,
+  velocity,grounded,destroy}`. All args/results cross as `usize`;
+  Vec3s as pointers, scalar floats as f32 bit patterns. Bound via
+  `physicsApiBind(&MuScene, &MuPhysics)` at the end of
+  `engineInitPhysics`; every export no-ops safely before bind.
+  Gameplay-level only — raw JoltC stays unexposed. Documented in
+  `Mu_docs/SCRIPT_API.md`.
+- **Joint accessor safety + slider API + destroy aliasing (review
+  fixes)** — self-review of the joints/character batch found: JoltC
+  constraint getters `static_cast` to the concrete type unchecked, so
+  typed accessors on the wrong joint were UB — all now guard on
+  `jointSubType` first; slider gained `jointSliderPosition`/
+  `SetLimits`/`HasLimits`/`Motor` (bindings added); `characterDestroy`
+  captured the handle after tombstoning the table slot, which would
+  have passed null to `JoltC_CharacterVirtual_Destroy` when called via
+  the canonical `characterFor` pointer — handle is captured first.
+  Separately, the post-increment audit's top finding (entities leaving
+  orphaned Jolt bodies/characters on destroy) is fixed: bootstrap's
+  `onDestroy` now chains physics cleanup (`characterFor` +
+  `characterDestroy` + `destroyBody`).
 - **Loop timing cvars** — `engine.fixedDt`, `engine.maxFrameTime`, and
   `engine.statsInterval` are registered in `engineInitCore`;
   `Loop::new` adopts them (falling back to the 1/60, 0.25 s, 1 s

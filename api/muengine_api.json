@@ -1647,6 +1647,184 @@
           "name": "in_"
         }
       ]
+    },
+    {
+      "name": "__mu_physics_apply",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_body_exists",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_body_set_velocity",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "vecPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_body_add_box",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "halfPtr"
+        },
+        {
+          "type": "usize",
+          "name": "dynamic"
+        }
+      ]
+    },
+    {
+      "name": "__mu_body_add_sphere",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "radiusBits"
+        },
+        {
+          "type": "usize",
+          "name": "dynamic"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_exists",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_for",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_move",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        },
+        {
+          "type": "usize",
+          "name": "velPtr"
+        },
+        {
+          "type": "usize",
+          "name": "dtBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_jump",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        },
+        {
+          "type": "usize",
+          "name": "speedBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_position",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        },
+        {
+          "type": "usize",
+          "name": "outPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_velocity",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        },
+        {
+          "type": "usize",
+          "name": "outPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_grounded",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        }
+      ]
+    },
+    {
+      "name": "__mu_character_destroy",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "charH"
+        }
+      ]
     }
   ]
 }

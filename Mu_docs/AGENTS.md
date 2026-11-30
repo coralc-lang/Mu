@@ -128,6 +128,13 @@ Done by agent 2: **assets lane — dependency graph** (`assets/registry.crl`):
 `assetDependency`; canonical-path edges, dedup, cap. Eviction remains.
 Covered by `assets_test`.
 
+Done by agent 2: **script lane — physics host bridge**
+(`src/script/physicsapi.crl`): `__mu_physics_apply`,
+`__mu_body_{exists,set_velocity,add_box,add_sphere}`,
+`__mu_character_{exists,for,move,jump,position,velocity,grounded,
+destroy}` dynsyms + `physicsApiBind`; documented in
+`Mu_docs/SCRIPT_API.md`, api dump regenerated.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

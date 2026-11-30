@@ -1,0 +1,151 @@
+// Physics API bridge — __mu_physics_*/__mu_body_*/__mu_character_*
+// dynsym surface for Mu scripts and C-ABI consumers. Follows sceneapi
+// conventions: scalars cross as usize, aggregates (Vec3) as pointers
+// into engine-owned memory.
+//
+// Lifetime notes for script authors:
+// - __mu_character_for returns a pointer into PhysicsWorld.characters;
+//   it stays valid until that slot is reused (tombstoned on destroy).
+// - Scalar floats that must cross the usize ABI (jump speed, move dt,
+//   sphere radius) travel as raw f32 bit patterns in a usize — see
+//   _f32FromBits.
+
+use scene::scene { Scene, EntityId };
+use math::math { Vec3 };
+use physics::world { PhysicsWorld };
+use physics::body {
+    addBox, addSphere, setLinearVelocity, bodyExists
+};
+use physics::character {
+    characterExists, characterFor, characterMove, characterJump,
+    characterPosition, characterVelocity, characterGrounded,
+    characterDestroy, Character
+};
+use engine::physicslink { sceneApplyPhysics };
+
+Scene* MuPhysicsScene;
+PhysicsWorld* MuPhysicsWorld;
+
+/// Called once physics exists; natives no-op safely before this.
+pub void physicsApiBind(Scene* scene, PhysicsWorld* world)
+{
+    MuPhysicsScene = scene;
+    MuPhysicsWorld = world;
+}
+
+bool _physReady()
+{
+    return MuPhysicsScene != null && MuPhysicsWorld != null &&
+        MuPhysicsWorld->started;
+}
+
+// Scalar floats cross the usize ABI as raw f32 bit patterns.
+f32 _f32FromBits(usize bits)
+{
+    usize tmp = bits;
+    return *(f32*)&tmp;
+}
+
+#[[no_mangle]]
+pub usize __mu_physics_apply()
+{
+    if (!_physReady()) return 0;
+    return (usize)sceneApplyPhysics(MuPhysicsScene, MuPhysicsWorld);
+}
+
+#[[no_mangle]]
+pub usize __mu_body_exists(usize entity)
+{
+    if (!_physReady()) return 0;
+    return bodyExists(MuPhysicsWorld, (EntityId)entity) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_body_set_velocity(usize entity, usize vecPtr)
+{
+    if (!_physReady() || vecPtr == 0) return 0;
+    return setLinearVelocity(MuPhysicsWorld, (EntityId)entity,
+        *(Vec3*)vecPtr) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_body_add_box(usize entity, usize halfPtr, usize dynamic)
+{
+    if (!_physReady() || halfPtr == 0) return 0;
+    addBox(MuPhysicsWorld, (EntityId)entity, *(Vec3*)halfPtr,
+        dynamic != 0);
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_body_add_sphere(usize entity, usize radiusBits, usize dynamic)
+{
+    if (!_physReady()) return 0;
+    addSphere(MuPhysicsWorld, (EntityId)entity,
+        _f32FromBits(radiusBits), dynamic != 0);
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_exists(usize entity)
+{
+    if (!_physReady()) return 0;
+    return characterExists(MuPhysicsWorld, (EntityId)entity) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_for(usize entity)
+{
+    if (!_physReady()) return 0;
+    Character* c = characterFor(MuPhysicsWorld, (EntityId)entity);
+    return c == null ? 0 : (usize)c;
+}
+
+// dt crosses as an f32 bit pattern in usize.
+#[[no_mangle]]
+pub usize __mu_character_move(usize charH, usize velPtr, usize dtBits)
+{
+    if (!_physReady() || charH == 0 || velPtr == 0) return 0;
+    characterMove(MuPhysicsWorld, (Character*)charH, *(Vec3*)velPtr,
+        _f32FromBits(dtBits));
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_jump(usize charH, usize speedBits)
+{
+    if (!_physReady() || charH == 0) return 0;
+    characterJump((Character*)charH, _f32FromBits(speedBits));
+    return 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_position(usize charH, usize outPtr)
+{
+    if (!_physReady() || charH == 0 || outPtr == 0) return 0;
+    *(Vec3*)outPtr = characterPosition((Character*)charH);
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_velocity(usize charH, usize outPtr)
+{
+    if (!_physReady() || charH == 0 || outPtr == 0) return 0;
+    *(Vec3*)outPtr = characterVelocity((Character*)charH);
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_grounded(usize charH)
+{
+    if (!_physReady() || charH == 0) return 0;
+    return characterGrounded((Character*)charH) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_character_destroy(usize charH)
+{
+    if (!_physReady() || charH == 0) return 0;
+    characterDestroy(MuPhysicsWorld, (Character*)charH);
+    return 0;
+}

@@ -146,6 +146,19 @@ uintptr_t __mu_collider_get(uintptr_t id, uintptr_t out);
 uintptr_t __mu_collider_set(uintptr_t id, uintptr_t in_);
 uintptr_t __mu_character_get(uintptr_t id, uintptr_t out);
 uintptr_t __mu_character_set(uintptr_t id, uintptr_t in_);
+uintptr_t __mu_physics_apply(void);
+uintptr_t __mu_body_exists(uintptr_t entity);
+uintptr_t __mu_body_set_velocity(uintptr_t entity, uintptr_t vecPtr);
+uintptr_t __mu_body_add_box(uintptr_t entity, uintptr_t halfPtr, uintptr_t dynamic);
+uintptr_t __mu_body_add_sphere(uintptr_t entity, uintptr_t radiusBits, uintptr_t dynamic);
+uintptr_t __mu_character_exists(uintptr_t entity);
+uintptr_t __mu_character_for(uintptr_t entity);
+uintptr_t __mu_character_move(uintptr_t charH, uintptr_t velPtr, uintptr_t dtBits);
+uintptr_t __mu_character_jump(uintptr_t charH, uintptr_t speedBits);
+uintptr_t __mu_character_position(uintptr_t charH, uintptr_t outPtr);
+uintptr_t __mu_character_velocity(uintptr_t charH, uintptr_t outPtr);
+uintptr_t __mu_character_grounded(uintptr_t charH);
+uintptr_t __mu_character_destroy(uintptr_t charH);
 
 #ifdef __cplusplus
 }

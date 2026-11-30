@@ -55,6 +55,7 @@ use engine::state {
 use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
 use scene::scene { Scene, EntityId };
 use scene::components { componentsInit, componentsDestroyEntity };
+use script::physicsapi { physicsApiBind };
 use script::bootstrap {
     scriptBoot, scriptLoadConfigured, scriptContext, scriptUpdate, scriptShutdown
 };
@@ -132,6 +133,7 @@ pub void engineInitPhysics()
     }
     contactListenerInstall(&MuPhysics);
     sceneApplyPhysics(&MuScene, &MuPhysics);
+    physicsApiBind(&MuScene, &MuPhysics);
     logInfo("physics: Jolt world started");
     println("[mu] physics: body capacity={} active={}",
         MuPhysics.capacity, MuPhysics.count);

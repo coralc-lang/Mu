@@ -7,5 +7,6 @@ pub mod mustr = use mustr;
 pub mod mucont = use mucont;
 pub mod dynlib = use dynlib;
 pub mod sceneapi = use sceneapi;
+pub mod physicsapi = use physicsapi;
 pub mod extension = use extension;
 pub mod bootstrap = use bootstrap;
