@@ -508,6 +508,20 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Script bridge — new physics surface** — `script/physicsapi.crl`
+  gained 19 `__mu_*` dynsyms covering everything added to physics
+  since the last export batch: `__mu_body_add_capsule`,
+  `__mu_joint_{add_point,add_distance,remove}` (anchors cross as
+  12-byte `RVec3`-compatible buffers, handles as opaque usizes),
+  `__mu_vehicle_{create,drive,destroy,wheel_count}` +
+  `__mu_vehicle_wheel_{steer,set_steer,spin,contact,suspension}`
+  (f32 results return as bit patterns, -1.0f = bad index), and the
+  contact board: `__mu_contact_touching`, `__mu_contact_board_pairs`,
+  `__mu_contact_board_pair`, `__mu_contact_touching_for`. Script-side
+  no-op paths covered in `scriptapi_test`; `api/` dump regenerated,
+  `SCRIPT_API.md` tables updated. Bug caught by the new checks:
+  `_f32ToBits` originally read 8 bytes off a 4-byte `f32` — now
+  zero-extends through `u32`.
 - **Vehicle per-wheel API** — `physics/vehicle.crl` gained
   `vehicleWheelSteer`/`SetSteer`, `vehicleWheelSpin`/`SetSpin`,
   `vehicleWheelRotation`, `vehicleWheelHasContact`,

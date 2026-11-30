@@ -177,6 +177,21 @@ overrides, contact drain fan-out; assets: registry eviction;
 render: debug query visualizers; platform: gamepad input;
 script: `__mu_*` dynsyms for the new physics surface.
 
+Done by agent 3 (batch): capsule collider API + `shape=capsule` in
+physicslink; `physics::queries` narrow-phase (raycast/shape-cast/
+overlap, `RayHit`/`OverlapHit`); contact-point data via the
+enhanced ContactListener (`ContactPointEvent` ring +
+`contactDrain`/`contactPointDrain`); `physics/vehicle.crl` wheeled
+vehicle (JoltC vehicle constraint + ray collision tester — must be
+set explicitly or `OnStep` crashes) + per-wheel accessors;
+`.scene`/`prefab` `character { }` block with per-entity overrides;
+`engine/contactboard.crl` per-step contact fan-out
+(`contactBoardTouching`/`TouchingFor`/`PairAt`); physics query
+debug visualizers (`physicsDebugRay`/`SphereCast`/`Overlap`, TPS
+boom ray consumer); 19 `__mu_*` script dynsyms for the new surface
++ api dump regen. Assets eviction (`assetEvictIdle`) and gamepad
+input were landed by agents 1–2 in parallel — not duplicated.
+
 Done by agent 1: **core lane — on-screen overlay model**
 (`core/overlay.crl`): stats header + 24-line scrollback behind the
 `overlay.enabled` cvar, fed by `Loop._present`; rasterization remains

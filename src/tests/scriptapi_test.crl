@@ -22,7 +22,14 @@ use script::moduleapi {
 };
 use script::physicsapi {
     __mu_physics_apply, __mu_body_exists, __mu_character_for,
-    __mu_physics_raycast
+    __mu_physics_raycast, __mu_body_add_capsule, __mu_joint_add_point,
+    __mu_joint_add_distance, __mu_joint_remove, __mu_vehicle_create,
+    __mu_vehicle_destroy, __mu_vehicle_drive, __mu_vehicle_wheel_count,
+    __mu_vehicle_wheel_steer, __mu_vehicle_wheel_set_steer,
+    __mu_vehicle_wheel_spin, __mu_vehicle_wheel_contact,
+    __mu_vehicle_wheel_suspension, __mu_contact_touching,
+    __mu_contact_board_pairs, __mu_contact_board_pair,
+    __mu_contact_touching_for
 };
 use script::renderapi { __mu_render_ready, __mu_debug_line };
 use script::events {
@@ -150,6 +157,34 @@ pub void runScriptApi()
     Vec3 d = Vec3::zero();
     check(__mu_physics_raycast((usize)&o, (usize)&d, (usize)qbuf) == 0,
         "raycast no-op");
+    check(__mu_body_add_capsule(e, 0x3f800000, 0x3f000000, 1) == 0,
+        "add_capsule no-op");
+    check(__mu_joint_add_point(e, (usize)&o, e, (usize)&o) == 0,
+        "joint_add_point no-op");
+    check(__mu_joint_add_distance(e, (usize)&o, e, (usize)&o,
+        0, 0x3f800000) == 0, "joint_add_distance no-op");
+    check(__mu_joint_remove(0xdead) == 0, "joint_remove no-op");
+    check(__mu_vehicle_create(e) == 0, "vehicle_create no-op");
+    check(__mu_vehicle_destroy(e) == 0, "vehicle_destroy no-op");
+    check(__mu_vehicle_drive(e, 0, 0, 0, 0) == 0, "vehicle_drive no-op");
+    check(__mu_vehicle_wheel_count(e) == 0, "vehicle_wheel_count no-op");
+    check(__mu_vehicle_wheel_steer(e, 0) == 0xBF800000,
+        "vehicle_wheel_steer no-op");
+    check(__mu_vehicle_wheel_set_steer(e, 0, 0) == 0,
+        "vehicle_wheel_set_steer no-op");
+    check(__mu_vehicle_wheel_spin(e, 0) == 0xBF800000,
+        "vehicle_wheel_spin no-op");
+    check(__mu_vehicle_wheel_contact(e, 0) == 0,
+        "vehicle_wheel_contact no-op");
+    check(__mu_vehicle_wheel_suspension(e, 0) == 0xBF800000,
+        "vehicle_wheel_suspension no-op");
+    check(__mu_contact_touching(e, e) == 0, "contact_touching no-op");
+    u8[256] cbuf;
+    usize pc = __mu_contact_board_pairs();
+    check(__mu_contact_board_pair(0, (usize)cbuf) == (pc > 0 ? 1 : 0),
+        "contact_board_pair consistent");
+    check(__mu_contact_touching_for(e, (usize)cbuf, 8) == 0,
+        "contact_touching_for no-op");
 
     // ---- render ----
     check(__mu_render_ready() == 0, "render not ready headless");

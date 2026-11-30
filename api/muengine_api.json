@@ -1987,6 +1987,288 @@
       ]
     },
     {
+      "name": "__mu_body_add_capsule",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "halfHeightBits"
+        },
+        {
+          "type": "usize",
+          "name": "radiusBits"
+        },
+        {
+          "type": "usize",
+          "name": "dynamic"
+        }
+      ]
+    },
+    {
+      "name": "__mu_joint_add_point",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "aPosPtr"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        },
+        {
+          "type": "usize",
+          "name": "bPosPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_joint_add_distance",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "aPosPtr"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        },
+        {
+          "type": "usize",
+          "name": "bPosPtr"
+        },
+        {
+          "type": "usize",
+          "name": "minBits"
+        },
+        {
+          "type": "usize",
+          "name": "maxBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_joint_remove",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "joint"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_create",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_destroy",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_count",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_drive",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "fwdBits"
+        },
+        {
+          "type": "usize",
+          "name": "rightBits"
+        },
+        {
+          "type": "usize",
+          "name": "brakeBits"
+        },
+        {
+          "type": "usize",
+          "name": "handBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_steer",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "index"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_set_steer",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "index"
+        },
+        {
+          "type": "usize",
+          "name": "radiansBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_spin",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "index"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_contact",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "index"
+        }
+      ]
+    },
+    {
+      "name": "__mu_vehicle_wheel_suspension",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "index"
+        }
+      ]
+    },
+    {
+      "name": "__mu_contact_touching",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "a"
+        },
+        {
+          "type": "usize",
+          "name": "b"
+        }
+      ]
+    },
+    {
+      "name": "__mu_contact_board_pairs",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_contact_board_pair",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "index"
+        },
+        {
+          "type": "usize",
+          "name": "outPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_contact_touching_for",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "entity"
+        },
+        {
+          "type": "usize",
+          "name": "outPtr"
+        },
+        {
+          "type": "usize",
+          "name": "cap"
+        }
+      ]
+    },
+    {
       "name": "__mu_asset_count",
       "module": "moduleapi",
       "returns": "usize",

@@ -70,6 +70,7 @@ Rigid bodies:
 | `__mu_body_set_velocity` | entity, `Vec3*` → 0/1 | |
 | `__mu_body_add_box` | entity, `Vec3*` halfExtents, dynamic → 0 | half extents, not full size |
 | `__mu_body_add_sphere` | entity, radius **f32 bits**, dynamic → 0 | |
+| `__mu_body_add_capsule` | entity, halfHeight **f32 bits**, radius **f32 bits**, dynamic → 0/1 | axis-aligned capsule |
 | `__mu_physics_raycast` | `Vec3*` origin, `Vec3*` dir, `RayHit*` out → 0/1 | dir need not be unit; `fraction` is 0..1 of it |
 | `__mu_physics_overlap_box` | `Vec3*` halfExtent, `Vec3*` pos, `Quat*` rot, `OverlapHit*` buf, cap → count | hits array out |
 
@@ -85,6 +86,39 @@ Characters (drive `CharacterVirtual` controllers):
 | `__mu_character_velocity` | charH, `Vec3*` out → 1/0 | |
 | `__mu_character_grounded` | charH → 0/1 | |
 | `__mu_character_destroy` | charH → 0 | tombstones the table slot |
+
+Joints (world-space anchors as `Vec3`-compatible 12-byte buffers;
+handles are opaque usizes, 0 = failure):
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_joint_add_point` | a, `Vec3*` anchorA, b, `Vec3*` anchorB → joint | spherical constraint |
+| `__mu_joint_add_distance` | a, `Vec3*` anchorA, b, `Vec3*` anchorB, min **f32 bits**, max **f32 bits** → joint | min/max rest range |
+| `__mu_joint_remove` | joint → 0/1 | |
+
+Vehicles (uses the stock `defaultVehicleDesc` preset):
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_vehicle_create` | entity → 0/1 | chassis body must exist or be dynamic |
+| `__mu_vehicle_destroy` | entity → 0/1 | |
+| `__mu_vehicle_drive` | entity, fwd **f32 bits**, right **f32 bits**, brake **f32 bits**, handBrake **f32 bits** → 0/1 | inputs -1..1 / 0..1 |
+| `__mu_vehicle_wheel_count` | entity → count | 0 if no vehicle |
+| `__mu_vehicle_wheel_steer` | entity, index → **f32 bits** | current steer angle; -1.0 = bad index |
+| `__mu_vehicle_wheel_set_steer` | entity, index, radians **f32 bits** → 0/1 | |
+| `__mu_vehicle_wheel_spin` | entity, index → **f32 bits** | wheel angular velocity |
+| `__mu_vehicle_wheel_contact` | entity, index → 0/1 | suspension in contact with ground |
+| `__mu_vehicle_wheel_suspension` | entity, index → **f32 bits** | suspension compression 0..1 |
+
+Contact board (drained once per sim tick by the engine — read the
+snapshot, don't expect mid-frame events):
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_contact_touching` | a, b → 0/1 | persistent set; true until a REMOVED event |
+| `__mu_contact_board_pairs` | → count | pairs that touched on the latest step |
+| `__mu_contact_board_pair` | index, `ContactEvent*` out → 0/1 | `ContactEvent` = `{u32 a, u32 b, u8 kind}` (12-byte buffer) |
+| `__mu_contact_touching_for` | entity, `BoardTouch*` buf, cap → count | `BoardTouch` = `{u32 a, u32 b}` (8 bytes each) |
 
 ### Lifetime & safety rules
 

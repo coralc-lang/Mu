@@ -11,12 +11,26 @@
 //   _f32FromBits.
 
 use scene::scene { Scene, EntityId };
-use math::math { Vec3, Quat };
+use math::math { Vec3, Quat, RVec3 };
 use physics::queries { raycast, overlapBox, RayHit, OverlapHit };
 use physics::world { PhysicsWorld };
 use physics::body {
-    addBox, addSphere, setLinearVelocity, bodyExists
+    addBox, addSphere, addCapsule, setLinearVelocity, bodyExists
 };
+use physics::joints {
+    jointAddPoint, jointAddDistance, jointRemove, Constraint
+};
+use physics::vehicle {
+    vehicleCreate, vehicleDestroy, vehicleDrive, vehicleWheelCount,
+    vehicleWheelSteer, vehicleWheelSetSteer, vehicleWheelSpin,
+    vehicleWheelHasContact, vehicleWheelSuspension,
+    VehicleDesc, defaultVehicleDesc
+};
+use engine::contactboard {
+    contactBoardTouching, contactBoardPairCount,
+    contactBoardPairAt, BoardTouch, contactBoardTouchingFor
+};
+use physics::contacts { ContactEvent };
 use physics::character {
     characterExists, characterFor, characterMove, characterJump,
     characterPosition, characterVelocity, characterGrounded,
@@ -45,6 +59,12 @@ f32 _f32FromBits(usize bits)
 {
     usize tmp = bits;
     return *(f32*)&tmp;
+}
+
+usize _f32ToBits(f32 v)
+{
+    u32 tmp = *(u32*)&v;
+    return (usize)tmp;
 }
 
 #[[no_mangle]]
@@ -178,4 +198,173 @@ pub usize __mu_physics_overlap_box(
         || hitsPtr == 0 || cap == 0) return 0;
     return (usize)overlapBox(MuPhysicsWorld, *(Vec3*)halfPtr,
         *(Vec3*)posPtr, *(Quat*)rotPtr, (OverlapHit*)hitsPtr, (u32)cap);
+}
+
+// ---- capsule bodies ----
+// halfHeight/radius cross as f32 bit patterns; dynamic != 0.
+
+#[[no_mangle]]
+pub usize __mu_body_add_capsule(
+    usize entity, usize halfHeightBits, usize radiusBits, usize dynamic)
+{
+    if (!_physReady()) return 0;
+    Result<u32, str> r = addCapsule(MuPhysicsWorld, (EntityId)entity,
+        _f32FromBits(halfHeightBits), _f32FromBits(radiusBits),
+        dynamic != 0);
+    return r.isOk() ? 1 : 0;
+}
+
+// ---- joints ----
+// Anchors are world-space positions crossing as Vec3-compatible
+// 12-byte buffers. Returns the constraint handle (usize) or 0.
+
+#[[no_mangle]]
+pub usize __mu_joint_add_point(
+    usize a, usize aPosPtr, usize b, usize bPosPtr)
+{
+    if (!_physReady() || aPosPtr == 0 || bPosPtr == 0) return 0;
+    Constraint c = jointAddPoint(MuPhysicsWorld, (EntityId)a,
+        (EntityId)b, *(RVec3*)aPosPtr, *(RVec3*)bPosPtr);
+    return (usize)c;
+}
+
+// minDist/maxDist cross as f32 bit patterns.
+#[[no_mangle]]
+pub usize __mu_joint_add_distance(
+    usize a, usize aPosPtr, usize b, usize bPosPtr,
+    usize minBits, usize maxBits)
+{
+    if (!_physReady() || aPosPtr == 0 || bPosPtr == 0) return 0;
+    Constraint c = jointAddDistance(MuPhysicsWorld, (EntityId)a,
+        (EntityId)b, *(RVec3*)aPosPtr, *(RVec3*)bPosPtr,
+        _f32FromBits(minBits), _f32FromBits(maxBits));
+    return (usize)c;
+}
+
+#[[no_mangle]]
+pub usize __mu_joint_remove(usize joint)
+{
+    if (!_physReady() || joint == 0) return 0;
+    return jointRemove(MuPhysicsWorld, (Constraint)joint) ? 1 : 0;
+}
+
+// ---- vehicles ----
+// vehicleCreate uses the stock car-ish preset (defaultVehicleDesc);
+// drive inputs are -1..1 forward/right, 0..1 brake/handBrake as f32
+// bit patterns. Wheel accessors take a 0-based wheel index.
+
+#[[no_mangle]]
+pub usize __mu_vehicle_create(usize entity)
+{
+    if (!_physReady()) return 0;
+    VehicleDesc desc = defaultVehicleDesc();
+    return vehicleCreate(MuPhysicsWorld, (EntityId)entity, &desc) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_destroy(usize entity)
+{
+    if (!_physReady()) return 0;
+    return vehicleDestroy(MuPhysicsWorld, (EntityId)entity) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_count(usize entity)
+{
+    if (!_physReady()) return 0;
+    return (usize)vehicleWheelCount(MuPhysicsWorld, (EntityId)entity);
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_drive(usize entity, usize fwdBits,
+    usize rightBits, usize brakeBits, usize handBits)
+{
+    if (!_physReady()) return 0;
+    return vehicleDrive(MuPhysicsWorld, (EntityId)entity,
+        _f32FromBits(fwdBits), _f32FromBits(rightBits),
+        _f32FromBits(brakeBits), _f32FromBits(handBits)) ? 1 : 0;
+}
+
+// f32 results return as bit patterns in usize; -1.0f means "no wheel".
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_steer(usize entity, usize index)
+{
+    if (!_physReady()) return _f32ToBits(-1.0f);
+    return _f32ToBits(vehicleWheelSteer(MuPhysicsWorld,
+        (EntityId)entity, (u32)index));
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_set_steer(
+    usize entity, usize index, usize radiansBits)
+{
+    if (!_physReady()) return 0;
+    return vehicleWheelSetSteer(MuPhysicsWorld, (EntityId)entity,
+        (u32)index, _f32FromBits(radiansBits)) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_spin(usize entity, usize index)
+{
+    if (!_physReady()) return _f32ToBits(-1.0f);
+    return _f32ToBits(vehicleWheelSpin(MuPhysicsWorld,
+        (EntityId)entity, (u32)index));
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_contact(usize entity, usize index)
+{
+    if (!_physReady()) return 0;
+    return vehicleWheelHasContact(MuPhysicsWorld, (EntityId)entity,
+        (u32)index) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_vehicle_wheel_suspension(usize entity, usize index)
+{
+    if (!_physReady()) return _f32ToBits(-1.0f);
+    return _f32ToBits(vehicleWheelSuspension(MuPhysicsWorld,
+        (EntityId)entity, (u32)index));
+}
+
+// ---- contact board ----
+// The engine drains the contact rings once per sim tick; these read
+// that snapshot. __mu_contact_touching is the persistent set (true
+// until a REMOVED event); board pair count/at is the latest step.
+
+#[[no_mangle]]
+pub usize __mu_contact_touching(usize a, usize b)
+{
+    if (!_physReady()) return 0;
+    return contactBoardTouching((EntityId)a, (EntityId)b) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_contact_board_pairs()
+{
+    return (usize)contactBoardPairCount();
+}
+
+// Copies one ContactEvent {u32 a, u32 b, u8 kind} — 12-byte
+// buffer expected. Returns 1 on success, 0 when out of range.
+#[[no_mangle]]
+pub usize __mu_contact_board_pair(usize index, usize outPtr)
+{
+    if (outPtr == 0) return 0;
+    ContactEvent* ev = contactBoardPairAt((u32)index);
+    if (ev == null) return 0;
+    *(ContactEvent*)outPtr = *ev;
+    return 1;
+}
+
+// Copies up to `cap` currently-touching pairs for `entity` into a
+// BoardTouch[{u32 a, u32 b}] buffer (8 bytes each).
+// Returns the count written.
+#[[no_mangle]]
+pub usize __mu_contact_touching_for(
+    usize entity, usize outPtr, usize cap)
+{
+    if (!_physReady() || outPtr == 0 || cap == 0) return 0;
+    return (usize)contactBoardTouchingFor((EntityId)entity,
+        (BoardTouch*)outPtr, (u32)cap);
 }
