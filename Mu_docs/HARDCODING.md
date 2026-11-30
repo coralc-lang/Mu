@@ -171,8 +171,9 @@ flycam tuning.
 - Light *count* — compile-time bound by the shader uniform block;
   `MU_POINT_LIGHT_MAX` keeps C side consistent, raising it needs a
   shader edit + recook.
-- `PLATFORM_DEFAULT_WIDTH`/`HEIGHT` (1280×720) — window size is a
-  launch concern; an env/config override is the cheap next step.
+- ~~`PLATFORM_DEFAULT_WIDTH`/`HEIGHT`~~ — done: `window.width`/
+  `window.height` cvars feed `platformSetWindowSize` before
+  `platformInit`; the consts remain only as fallback defaults.
 - Demo scene contents — intentionally hardcoded smoke-test scene;
   `.scene` files are the dynamic path.
 - `.scene` format defaults — now documented in ENGINE.md §15.

@@ -23,12 +23,27 @@ i32 MuResizeWidth = 0;
 i32 MuResizeHeight = 0;
 PlatformWindow MuWindow;
 InputState MuInput;
+i32 MuWindowWidthRequest = 0;
+i32 MuWindowHeightRequest = 0;
+
+/// Requests the size platformInit will create the window with; non-positive
+/// values fall back to PLATFORM_DEFAULT_*. Call before platformInit — the
+/// engine feeds this from the `window.width`/`window.height` cvars.
+pub void platformSetWindowSize(i32 width, i32 height)
+{
+    MuWindowWidthRequest = width;
+    MuWindowHeightRequest = height;
+}
 
 /// Creates the main window. Safe to call twice; returns true when ready.
 pub bool platformInit()
 {
     if (MuWindow.ready) return true;
-    MuWindow = platformWindowCreate(C"Mu", PLATFORM_DEFAULT_WIDTH, PLATFORM_DEFAULT_HEIGHT);
+    i32 w = MuWindowWidthRequest > 0
+        ? MuWindowWidthRequest : PLATFORM_DEFAULT_WIDTH;
+    i32 h = MuWindowHeightRequest > 0
+        ? MuWindowHeightRequest : PLATFORM_DEFAULT_HEIGHT;
+    MuWindow = platformWindowCreate(C"Mu", w, h);
     return MuWindow.ready;
 }
 

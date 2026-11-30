@@ -31,7 +31,8 @@ use engine::physicsdebug { physicsDebugDraw };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
     platformNativeWindow, platformNativeDisplay, platformNativeType,
-    platformBackendName, platformWidth, platformHeight
+    platformBackendName, platformWidth, platformHeight,
+    platformSetWindowSize
 };
 use render::render { nullRenderer };
 use render::resources { renderResourcesInit, renderResourcesShutdown };
@@ -160,6 +161,8 @@ pub void engineInitCore()
     cvarAddBool("render.vsync", true);
     cvarAddBool("debug.physics", false);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
+    cvarAddInt("window.width", 1280);
+    cvarAddInt("window.height", 720);
     cvarAddFloat("engine.fixedDt", FIXED_DT);
     cvarAddFloat("engine.maxFrameTime", 0.25f);
     cvarAddFloat("engine.statsInterval", 1.0f);
@@ -334,6 +337,8 @@ pub void engineInitRenderer()
 {
     MuRenderer = nullRenderer();
 
+    platformSetWindowSize(
+        cvarGetInt("window.width"), cvarGetInt("window.height"));
     if (!platformInit())
     {
         logInfo("platform: no window; running headless");

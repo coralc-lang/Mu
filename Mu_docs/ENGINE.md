@@ -508,6 +508,10 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Window size cvars** — `window.width`/`window.height` (i32, default
+  1280×720) feed `platformSetWindowSize` before `platformInit`;
+  non-positive values fall back to `PLATFORM_DEFAULT_*`. Verified
+  headless via `MU_CVAR_WINDOW_*` env override.
 - **IME composition + text-input fix** — `InputState` gained a
   persistent `ime` buffer (`inputImeText`/`inputInjectIme`) fed by
   `SDL_EVENT_TEXT_EDITING`; commits and cancels clear it. Also fixed
