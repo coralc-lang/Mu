@@ -13,6 +13,7 @@ use platform::window {
 use sdl::keyboard {
     SDL_StartTextInput, SDL_StopTextInput, SDL_TextInputActive
 };
+use sdl::render { SDL_Delay };
 import std::ios { println };
 use platform::input { InputState, inputPump };
 
@@ -78,6 +79,13 @@ pub void platformRequestQuit()
 pub bool platformQuitRequested()
 {
     return MuQuitRequested;
+}
+
+/// Coarse sleep in whole milliseconds; pair with a monotonic spin for
+/// sub-ms pacing precision (see core::core frame limiter).
+pub void platformDelayMs(u32 ms)
+{
+    SDL_Delay(ms);
 }
 
 pub InputState* platformInput()

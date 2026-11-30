@@ -161,8 +161,9 @@ flycam tuning.
 
 **Still hardcoded (accepted or pending):**
 
-- `render.maxFps` — no frame limiter exists yet; belongs to the loop,
-  not a cvar until pacing is implemented.
+- ~~`render.maxFps`~~ — done: `Loop.maxFps` paced by `_paceUntil`
+  (SDL_Delay + monotonic spin) at the end of `frame()`; 0 = unlimited,
+  live via watcher.
 - Per-entity character overrides (slope/mass/strength per character) —
   `charDefaults` is world-wide today.
 - Per-shape convex radius — `Collider` has no field; the cvar is the

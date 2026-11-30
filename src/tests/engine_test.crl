@@ -120,9 +120,11 @@ pub void runEngine()
     cvarAddFloat("engine.fixedDt", FIXED_DT);
     cvarAddFloat("engine.maxFrameTime", 0.25f);
     cvarAddFloat("engine.statsInterval", 1.0f);
+    cvarAddFloat("render.maxFps", 0.0f);
     cvarSetFloat("engine.fixedDt", 0.5f);
     cvarSetFloat("engine.maxFrameTime", 0.75f);
     cvarSetFloat("engine.statsInterval", 2.0f);
+    cvarSetFloat("render.maxFps", 30.0f);
     Scene sceneC = Scene::new(MuEngineEntities, MuEngineAliveIds,
         MuEngineAlivePos, 8);
     Renderer rendererC = nullRenderer();
@@ -131,9 +133,15 @@ pub void runEngine()
     check(loopC->dt == 0.5f, "loop adopts engine.fixedDt cvar");
     check(loopC->maxFrameTime == 0.75, "loop adopts maxFrameTime cvar");
     check(loopC->statsInterval == 2.0, "loop adopts statsInterval cvar");
+    check(loopC->maxFps == 30.0, "loop adopts render.maxFps cvar");
     loopWatchTiming(loopC);
     cvarSetFloat("engine.fixedDt", 0.25f);
     check(loopC->dt == 0.25f, "fixedDt watcher retunes live loop");
+    cvarSetFloat("render.maxFps", 0.0f);
+    check(loopC->maxFps == 0.0, "maxFps watcher allows unlimited");
+    cvarSetFloat("render.maxFps", -5.0f);
+    check(loopC->maxFps == 0.0, "negative maxFps falls back to unlimited");
+    cvarSetFloat("render.maxFps", 0.0f);
     cvarSetFloat("engine.fixedDt", 0.0f);
     check(loopC->dt == FIXED_DT, "non-positive fixedDt falls back");
     cvarSetFloat("engine.fixedDt", FIXED_DT);

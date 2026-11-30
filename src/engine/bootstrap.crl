@@ -163,6 +163,7 @@ pub void engineInitCore()
     cvarAddFloat("engine.fixedDt", FIXED_DT);
     cvarAddFloat("engine.maxFrameTime", 0.25f);
     cvarAddFloat("engine.statsInterval", 1.0f);
+    cvarAddFloat("render.maxFps", 0.0f);
     // Physics tuning (Mu_docs/HARDCODING.md): read once at world start,
     // gravity is also live-tunable via watchers in engineInitPhysics.
     cvarAddFloat("physics.gravityX", 0.0f);

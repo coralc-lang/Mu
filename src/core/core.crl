@@ -6,7 +6,8 @@ use scene::scene { Scene, Entity, EntityId, entityIndex };
 use render::render { Renderer };
 use render::extract { DrawItem, DrawList, extractScene };
 use platform::platform {
-    platformPump, platformQuitRequested, platformConsumeResize
+    platformPump, platformQuitRequested, platformConsumeResize,
+    platformDelayMs
 };
 use core::hash { FNV1A_OFFSET_BASIS, FNV1A_PRIME };
 use core::cvar { cvarFind, cvarGetFloat, cvarGetBool, cvarWatch };
@@ -28,6 +29,29 @@ f32 _timingCvar(str name, f32 fallback)
     if (cvarFind(name) < 0) return fallback;
     f32 v = cvarGetFloat(name);
     return v > 0.0f ? v : fallback;
+}
+
+/// Reads `render.maxFps`; unlike _timingCvar, zero is meaningful
+/// (unlimited) so only negatives fall back.
+f64 _fpsCapCvar(f64 fallback)
+{
+    if (cvarFind("render.maxFps") < 0) return fallback;
+    f64 v = (f64)cvarGetFloat("render.maxFps");
+    return v >= 0.0 ? v : fallback;
+}
+
+/// Sleeps/spins until `deadline` (monotonic seconds). Whole
+/// milliseconds go through SDL_Delay; the sub-ms tail spins on the
+/// monotonic clock so the cap isn't systematically overshot.
+void _paceUntil(f64 deadline)
+{
+    loop
+    {
+        f64 remaining = deadline - timespecToF64(nowMonotonic());
+        if (remaining <= 0.0) return;
+        if (remaining > 0.002)
+            platformDelayMs((u32)((remaining - 0.001) * 1000.0));
+    }
 }
 
 /// Writes a normal engine log line with the `[mu]` prefix.
@@ -102,6 +126,7 @@ pub struct Loop
     f64 lastPresentTime;
     f64 maxFrameTime;    // spiral-of-death cap; engine.maxFrameTime cvar
     f64 statsInterval;   // stats print cadence; engine.statsInterval cvar
+    f64 maxFps;          // present-rate cap; render.maxFps cvar (0 = off)
     bool running;
     f32 dt;
 
@@ -135,7 +160,8 @@ pub struct Loop
             .running = false,
             .dt = _timingCvar("engine.fixedDt", FIXED_DT),
             .maxFrameTime = (f64)_timingCvar("engine.maxFrameTime", (f32)MAX_FRAME_TIME),
-            .statsInterval = (f64)_timingCvar("engine.statsInterval", (f32)STATS_INTERVAL_SECONDS)
+            .statsInterval = (f64)_timingCvar("engine.statsInterval", (f32)STATS_INTERVAL_SECONDS),
+            .maxFps = _fpsCapCvar(0.0)
         };
     }
 
@@ -209,6 +235,7 @@ pub struct Loop
     /// until their milestone, but the call sites already match the final order.
     void frame()
     {
+        f64 frameStart = timespecToF64(nowMonotonic());
         self._beginFrame();
 
         f64 now = timespecToF64(nowMonotonic());
@@ -227,6 +254,12 @@ pub struct Loop
         }
 
         self._present();
+        if (self.maxFps > 0.0)
+        {
+            f64 deadline = frameStart + 1.0 / self.maxFps;
+            if (timespecToF64(nowMonotonic()) < deadline)
+                _paceUntil(deadline);
+        }
     }
 
     /// Runs a fixed number of frames. Primarily used by tests and probes.
@@ -324,6 +357,12 @@ void _watchStatsInterval(rawptr ctx, str name)
     l->statsInterval = (f64)_timingCvar(name, (f32)STATS_INTERVAL_SECONDS);
 }
 
+void _watchMaxFps(rawptr ctx, str name)
+{
+    Loop* l = (Loop*)ctx;
+    l->maxFps = _fpsCapCvar(0.0);
+}
+
 /// Installs cvar watchers so `cvar set engine.fixedDt ...` (console or
 /// MU_CVAR_ENGINE_FIXED_DT env at registration) retunes a live loop.
 /// Call once after Loop::new; missing cvars are skipped silently.
@@ -336,4 +375,6 @@ pub void loopWatchTiming(Loop* owner)
         cvarWatch("engine.maxFrameTime", (rawptr)owner, _watchMaxFrameTime);
     if (cvarFind("engine.statsInterval") >= 0)
         cvarWatch("engine.statsInterval", (rawptr)owner, _watchStatsInterval);
+    if (cvarFind("render.maxFps") >= 0)
+        cvarWatch("render.maxFps", (rawptr)owner, _watchMaxFps);
 }
