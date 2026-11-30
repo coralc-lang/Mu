@@ -4,9 +4,11 @@ use std::math { F32 };
 use engine::sceneload { sceneLoadText };
 use engine::scenesave { sceneSaveText };
 import std::string { String };
-use scene::scene { Scene, Entity, EntityId, Transform, NIL };
+import platform::libc { snprintf };
+use scene::scene { Scene, Entity, EntityId, Transform, NIL, entityIndex };
 use scene::components {
     componentsInit, lightStore, meshRendererStore, colliderStore,
+    componentsDestroyEntity,
     Light, MeshRenderer, Collider, LIGHT_POINT, COLLIDER_BOX, COLLIDER_SPHERE
 };
 
@@ -139,6 +141,50 @@ pub void runSceneLoad()
         "plain instance prefab transform");
     Light* pl = (Light*)lightStore()->get(1).unwrap();
     check(pl->intensity == 4.0f, "plain instance prefab light");
+
+    // prefab edges: use-before-def gets nothing, redefine replaces the
+    // template, unknown prefab names leave a bare entity.
+    // component stores are global slot tables: earlier scenes' colliders
+    // still occupy slots 0-2, so destroy those entities to clear them
+    // before asserting absence on the reused slots.
+    scene3.onDestroy = componentsDestroyEntity;
+    scene.onDestroy = componentsDestroyEntity;
+    while (scene3.aliveCount > 0) scene3.destroy(scene3.aliveIds[0]);
+    scene.destroy(scene.entities[2].id);   // Floor's collider slot
+    str prefabEdge = "scene \"E\" version=1 entity \"Early\" prefab=\"Late\" { transform { position = 5 0 0 } } prefab \"Late\" { collider { shape = sphere radius = 1 } } prefab \"Late\" { collider { shape = sphere radius = 2 } } entity \"R\" prefab=\"Late\" { } entity \"U\" prefab=\"Nope\" { }";
+    Scene scene4 = Scene::new(MuLoadEntities, MuLoadAliveIds,
+        MuLoadAlivePos, 32);
+    Result<u32, str> res4 = sceneLoadText(&scene4, prefabEdge);
+    check(res4.isOk(), "prefab edge parse ok");
+    check(res4.unwrap() == 3, "edge entities loaded");
+    check(!colliderStore()->has(0), "use-before-def gets no collider");
+    check(colliderStore()->has(1), "redefined instance has collider");
+    Collider* rc = (Collider*)colliderStore()->get(1).unwrap();
+    check(rc->radius == 2.0f, "redefine replaces template");
+    check(scene4.alive(2), "unknown prefab entity alive");
+    check(!colliderStore()->has(2), "unknown prefab bare entity");
+
+    // names that can't appear in the grammar fall back to Entity<slot>
+    Option<EntityId> q = scene.create();
+    check(q.isSome(), "quote-name entity created");
+    if (q.isSome())
+    {
+        scene.setName(q.unwrap(), "we\"ird");
+        String qs = sceneSaveText(&scene);
+        Scene scene5 = Scene::new(MuLoadEntities2, MuLoadAliveIds2,
+            MuLoadAlivePos2, 32);
+        Result<u32, str> rq = sceneLoadText(&scene5,
+            str::fromParts(qs.ptr, qs.len));
+        check(rq.isOk(), "quote-name reload ok");
+        check(scene5.findByName("we\"ird") == NIL,
+            "unrepresentable name not preserved");
+        u8[24] nbuf;
+        i32 nn = snprintf((cchar*)nbuf, 24u, C"Entity%u",
+            entityIndex(q.unwrap()));
+        str ename = str::fromParts(nbuf, (usize)nn);
+        check(scene5.findByName(ename) != NIL,
+            "generated fallback name resolves");
+    }
 
     suiteEnd();
 }

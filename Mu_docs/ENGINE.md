@@ -607,6 +607,15 @@ Deferred features, kept here so they are not forgotten:
   the import pipeline, and `assetGuid` exposes the resolved id. Covered
   by `assets_test` (persist → copy sidecar to a new path → same guid,
   malformed sidecar → hash fallback).
+- **Coverage increment** — prefab edge cases in `sceneload_test`
+  (use-before-def gets nothing, redefine replaces the template, unknown
+  prefab leaves a bare entity, unrepresentable names fall back to
+  `Entity<slot>` on save/reload) and physicslink edge cases in
+  `physics_test` (static collider without rigid_body, capsule skip,
+  character component → CharacterVirtual). Added
+  `components.crl::characterComponent` typed accessor; `sceneApplyPhysics`
+  uses it. Note: component stores are global slot tables shared across
+  test scenes — absence assertions need `onDestroy` cleanup first.
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),

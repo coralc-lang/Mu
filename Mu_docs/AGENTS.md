@@ -117,6 +117,12 @@ Done by agent 2: **assets lane — GUID sidecars** (`assets/registry.crl`):
 `assetGuidPersist` writes sidecars, `assetGuid`/`assetGuidResolve`
 expose ids. Covered by `assets_test`.
 
+Done by agent 2: **tests lane — coverage increment**: prefab edge cases
+(use-before-def, redefine, unknown prefab, unrepresentable-name save
+fallback) in `sceneload_test`; physicslink edges (static body, capsule
+skip, character spawn) in `physics_test`; `characterComponent` typed
+accessor in `scene/components.crl`.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.
