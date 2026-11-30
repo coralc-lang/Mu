@@ -1,0 +1,83 @@
+# Gaps — language, compiler, and library limitations
+
+Running log of capability gaps discovered while building the engine:
+things the Coral language, the `muc`/Mu compiler, vendored libraries, or
+the Coral std cannot do (or do only awkwardly), plus the workaround the
+engine currently uses. Agents must add an entry here whenever they hit
+one — see `AGENTS.md` §"Reporting gaps". Do **not** fix compiler/library
+bugs in place; this repo only records them (compiler fixes belong to the
+`coral`/`mulang` trees, owned by other agents).
+
+Format per entry:
+
+```
+## <short title> — <area: language | muc | std | thirdparty | engine ABI>
+- **Where:** file/symbol that works around it.
+- **Gap:** what is missing or wrong.
+- **Status:** open | workaround-in-place | upstream-fixed
+- **Notes:** repro, upstream issue, or removal condition.
+```
+
+---
+
+## Call arguments evaluate right-to-left — language
+
+- **Where:** everywhere; bit us in `engine/sceneload.crl` (parser reads
+  scrambled when passed as sibling args).
+- **Gap:** no sequenced evaluation guarantee; multiple side-effecting
+  arguments in one call produce silent order-dependent bugs.
+- **Status:** workaround-in-place — bind side-effecting args to locals
+  before the call. Documented in `AGENTS.md` and `TESTING.md`.
+- **Notes:** candidate for a language-level warning or left-to-right
+  guarantee upstream.
+
+## No nested functions / closures / static locals — language
+
+- **Where:** engine code uses file-scope fn tables and explicit context
+  pointers instead (e.g. `Loop` script/physics fn-ptr slots, callback
+  vtables in `render/bgfx.crl`).
+- **Not a Gap but the language design:** no first-class function values beyond plain fn pointers; no
+  way to capture context, so every callback needs a `rawptr ctx`.
+- **Status:** workaround-in-place — fn-ptr + ctx pattern throughout.
+- **Notes:** fine for now; revisit if the script host ever needs
+  per-binding closures.
+
+## `C"..."` cstr vs `"..."` str do not mix — language
+
+- **Where:** every bgfx/SDL extern call site (`C"uModel"`, `C"main"`).
+- **Gap:** extern signatures demand `cstr`; engine strings are `str`.
+  Conversion is manual and easy to get wrong.
+- **Status:** workaround-in-place — `C"..."` literals at extern
+  boundaries only.
+- **Notes:** a `str -> cstr` helper or implicit boundary conversion
+  would remove a whole class of mistakes.
+
+## No nested `[]` array literals; `T[N] name;` only — language
+
+- **Where:** all static tables (`MuDrawItems`, `MuCvars`, component
+  stores).
+- **Gap:** cannot write `{{1,2},{3,4}}`-style nested literals or
+  heap-resizable arrays in the language; fixed-capacity statics are the
+  only aggregate storage pattern.
+- **Status:** workaround-in-place — caller-owned static buffers passed
+  to constructors (`Scene::new`, `DrawList::new`).
+- **Notes:** matches the engine's no-hidden-allocation rule; probably
+  stays.
+
+## Braceless `if`/`else` takes exactly one statement — language
+
+- **Where:** style rule enforced everywhere.
+- **Not a Gap but a language design:** `if (c) a; b;` silently scopes only `a`; multi-statement. ti wouldnot make sense if it wereallowed
+  branches need `{}`.
+- **Status:** workaround-in-place — braces always used for clarity.
+- **Notes:** a lint/dangling-else warning upstream would help.
+
+## `.sc` uniform `num` field width vs packaged bgfx — thirdparty ABI
+
+- **Where:** `tools/cook_shaders.cpp` emits u8 `num`; upstream master
+  `readUniformNum` expects u16 at bin version 14.
+- **Gap:** packaged `libbgfx.a` predates the u16 widening; cooked
+  shaders written for upstream master crash `Shader::create`.
+- **Status:** workaround-in-place — cook tool matches the vendored ABI.
+  Revisit when `packaged/` libs are rebuilt per platform.
+- **Notes:** recorded in `ENGINE.md` §9 and the bgfx rebuild log entry.

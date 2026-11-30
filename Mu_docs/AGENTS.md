@@ -6,11 +6,17 @@ them literally; they exist because parallel work has collided before.
 Done by agent 1: **render lane — frustum culling in `extractDrawList`**
 (sphere-vs-frustum reject before submit). Committed `6b9d238`.
 
+Done by agent 1: **task board + gaps log** — `Mu_docs/GAPS.md` created;
+see "Reporting gaps" below.
+
 Current picked task by agent 2: **scene lane — entity id recycling with
 generations and dangling-handle safety** (`src/scene/`).
 
 Current picked task (next agent): **tests lane — wire `MU_TEST=1` into
 CI** (`.github/workflows/`, run the suite on every push).
+
+Done by agent 1: **engine lane — deterministic headless frame-step API**
+(`Loop::step(n)`; replay/frame-step entry point). Covered by `engine_test`.
 
 ## Repos and boundaries
 
@@ -46,6 +52,14 @@ Each lane's ordered backlog lives in `Mu_docs/ROADMAP.md` under the
 matching `## Lane: <name>` section — work it top-to-bottom, in series.
 Cross-lane milestones are under `## Programs` and unlock only when their
 dependency lanes are far enough along.
+
+## Reporting gaps
+
+Any language, compiler (`muc`/`mulang`), Coral std, or vendored-library
+limitation you hit while working belongs in **`Mu_docs/GAPS.md`** — add
+an entry in the format shown there in the same commit as the workaround.
+Never fix compiler/library bugs inside this repo; record them and move
+on.
 
 ## The increment protocol
 
