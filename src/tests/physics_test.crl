@@ -35,7 +35,7 @@ use physics::layers { setLayerMask };
 use physics::body {
     addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
     addKinematicBox, setLinearVelocity, setBodyMaterial, bodyIsAwake,
-    bodyWake, bodyExists, destroyBody
+    bodyWake, bodyExists, destroyBody, addCapsule
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -495,12 +495,17 @@ pub void runPhysics()
         psc->shape = COLLIDER_BOX;
         psc->halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
 
-        // capsule colliders skip until a capsule body API exists
+        // capsule collider -> capsule body (halfExtent.y = cylinder
+        // half height, radius = cap); parked clear of the ground slab
         Option<EntityId> pco = scene.create();
         EntityId pcap = pco.unwrap();
+        scene.entities[entityIndex(pcap)].local.position =
+            Vec3::new(8.0f, 3.0f, 8.0f);
         colliderStore()->add(pcap);
         Collider* pcc = (Collider*)colliderStore()->get(pcap).unwrap();
         pcc->shape = COLLIDER_CAPSULE;
+        pcc->halfExtent = Vec3::new(0.0f, 0.5f, 0.0f);
+        pcc->radius = 0.4f;
 
         // character component -> CharacterVirtual (no body record)
         Option<EntityId> pho = scene.create();
@@ -514,8 +519,9 @@ pub void runPhysics()
 
         u32 before = world.count;
         u32 made = sceneApplyPhysics(&scene, &world);
-        check(made >= 3, "bridge spawned bodies + character");
+        check(made >= 4, "bridge spawned bodies + character");
         check(world.count > before, "component bodies counted");
+        check(bodyExists(&world, pcap), "capsule collider spawned body");
 
         // re-apply must dedupe: every spawned entity already has a
         // body or character binding, so nothing new is created
@@ -749,6 +755,24 @@ pub void runPhysics()
     check(sly > 0.2f && sly < 2.5f, "sleeping box fell and settled");
     check(bodyWake(&world, sl1e) && bodyIsAwake(&world, sl1e),
         "bodyWake reactivates");
+
+    // capsule body: drops onto the slab and rests on its bottom cap —
+    // center height = halfHeight + radius = 0.9 for these dims
+    Option<EntityId> cape = scene.create();
+    check(cape.isSome(), "capsule entity");
+    EntityId capE = cape.unwrap();
+    scene.entities[entityIndex(capE)].local.position =
+        Vec3::new(12.0f, 4.0f, -12.0f);
+    check(addCapsule(&world, capE, 0.5f, 0.4f, true).isOk(),
+        "capsule body added");
+    for (i32 i = 0; i < 240; i++)
+    {
+        step(&world, 1.0f / 60.0f);
+        scene.update(1.0f / 60.0f);
+    }
+    f32 capy = scene.entities[entityIndex(capE)].local.position.y;
+    check(capy > 0.6f && capy < 1.3f,
+        "capsule rests at halfHeight + radius");
 
     contactListenerRemove(world.system);
     stop(&world);

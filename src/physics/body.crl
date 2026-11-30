@@ -23,7 +23,7 @@ use thirdparty::jolt {
     JoltC_BodyInterface_IsActive,
     JoltC_BodyInterface_ResetSleepTimer,
     JoltC_BodyCreationSettings_SetAllowSleeping,
-    JoltC_BoxShape_Create, JoltC_SphereShape_Create,
+    JoltC_BoxShape_Create, JoltC_SphereShape_Create, JoltC_CapsuleShape_Create,
     JoltC_Shape_Release
 };
 
@@ -118,6 +118,32 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
     if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_SphereShape_Create(radius);
     return _addShape(world, entity, shape, motion, layer, false, true, world->defaultFriction, world->defaultRestitution);
+}
+
+/// Capsule body: `halfHeight` is the cylinder portion's half height
+/// (total height = 2*(halfHeight + radius)), `radius` the cap radius.
+/// Vertical axis is Jolt's up.
+pub Result<u32, str> addCapsule(PhysicsWorld* world, EntityId entity, f32 halfHeight, f32 radius, bool dynamic)
+{
+    return addCapsuleOnLayer(world, entity, halfHeight, radius, dynamic, 0);
+}
+
+/// Capsule variant on a specific collision layer.
+pub Result<u32, str> addCapsuleOnLayer(PhysicsWorld* world, EntityId entity, f32 halfHeight, f32 radius, bool dynamic, u32 layer)
+{
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
+    Shape shape = JoltC_CapsuleShape_Create(halfHeight, radius);
+    return _addShape(world, entity, shape, motion, layer, false, true, world->defaultFriction, world->defaultRestitution);
+}
+
+/// Capsule variant of addBoxNoSleep.
+pub Result<u32, str> addCapsuleNoSleep(PhysicsWorld* world, EntityId entity, f32 halfHeight, f32 radius, bool dynamic)
+{
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
+    Shape shape = JoltC_CapsuleShape_Create(halfHeight, radius);
+    return _addShape(world, entity, shape, motion, 0, false, false, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Creates a static box trigger: it reports contacts but never collides.

@@ -6,8 +6,9 @@
 //
 // Component stores are slot-indexed, so entity handles are validated
 // through Scene::alive before any store lookup. Colliders map to box /
-// sphere shapes; capsule colliders and mass/kinematic tuning are not yet
-// expressible through the body API and are skipped with a warning.
+// sphere / capsule shapes (capsule uses halfExtent.y as the cylinder
+// half height and radius as the cap); mass/kinematic tuning is not yet
+// expressible through the body API.
 
 use scene::scene { Scene, EntityId, NIL, entityIndex };
 use scene::components {
@@ -18,8 +19,8 @@ use scene::components {
 use math::math { Vec3 };
 use physics::world { PhysicsWorld };
 use physics::body {
-    addBox, addSphere, setLinearVelocity, setBodyMaterial, bodyExists,
-    destroyBody
+    addBox, addSphere, addCapsule, setLinearVelocity, setBodyMaterial,
+    bodyExists, destroyBody
 };
 use physics::character { characterCreate, characterExists };
 import std::ios { println };
@@ -85,8 +86,10 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
             added = addSphere(world, id, col->radius, dynamic);
         else if (col->shape == COLLIDER_CAPSULE)
         {
-            println("[mu] physics: capsule collider on slot {} skipped (no capsule body yet)", entityIndex(id));
-            continue;
+            // halfExtent.y is the cylinder half height; radius the cap.
+            f32 ch = col->halfExtent.y > 0.0f ? col->halfExtent.y : 0.5f;
+            f32 cr = col->radius > 0.0f ? col->radius : 0.5f;
+            added = addCapsule(world, id, ch, cr, dynamic);
         }
         else
             continue;
