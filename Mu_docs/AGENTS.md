@@ -43,10 +43,11 @@ hinge, and slider joints with world-space anchors, enable/remove/subtype
 queries, and `PhysicsWorld` cleanup on `stop()`. Covered by `physics_test`.
 Remaining joint types (distance/spring/vehicle) stay on the roadmap.
 
-Current picked task by agent 3: **physics lane — Jolt character
-controller** (`physics/chars.crl` over JoltC `CharacterVirtual`; movement,
-jump, stairs/slopes, ground state; `Character` component fields already
-exist in scene).
+Current picked task by agent 3: **physics lane — six-task batch**:
+character controller (done, `85c3631`/`95a92fb`), distance+spring
+joints, hinge/slider live tuning, moving-platform carry, layer-mask
+audit, physics perf item. Also fixed a committed `render_test` mask bug
+(`MU_CULL_NONE & MASK` OR'd instead of clearing cull bits).
 
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.

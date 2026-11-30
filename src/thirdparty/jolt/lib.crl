@@ -237,6 +237,11 @@ pub const i32 CONSTRAINT_SUB_TYPE_FIXED = 0;
 pub const i32 CONSTRAINT_SUB_TYPE_POINT = 1;
 pub const i32 CONSTRAINT_SUB_TYPE_HINGE = 2;
 pub const i32 CONSTRAINT_SUB_TYPE_SLIDER = 3;
+pub const i32 CONSTRAINT_SUB_TYPE_DISTANCE = 4;
+
+pub const i32 SPRING_MODE_FREQUENCY_AND_DAMPING = 0;
+pub const i32 SPRING_MODE_STIFFNESS_AND_DAMPING = 1;
+pub const i32 SPRING_MODE_MASS_NORMALIZED_STIFFNESS_AND_DAMPING = 2;
 
 pub const i32 CONSTRAINT_SPACE_LOCAL_TO_BODY_COM = 0;
 pub const i32 CONSTRAINT_SPACE_WORLD_SPACE = 1;
@@ -292,6 +297,15 @@ pub struct HingeConstraintSettings {
     MotorSettings motorSettings;
 }
 
+pub struct DistanceConstraintSettings {
+    i32 space;
+    RVec3 point1;
+    RVec3 point2;
+    f32 minDistance;
+    f32 maxDistance;
+    SpringSettings limitsSpringSettings;
+}
+
 pub struct SliderConstraintSettings {
     i32 space;
     i32 autoDetectPoint;
@@ -324,7 +338,26 @@ pub extern Constraint JoltC_FixedConstraint_Create(PhysicsSystem system, BodyID 
 pub extern void JoltC_HingeConstraintSettings_Init(HingeConstraintSettings* settings);
 pub extern Constraint JoltC_HingeConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const HingeConstraintSettings* settings);
 pub extern f32 JoltC_HingeConstraint_GetCurrentAngle(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetLimits(Constraint constraint, f32 min, f32 max);
+pub extern f32 JoltC_HingeConstraint_GetLimitsMin(const Constraint constraint);
+pub extern f32 JoltC_HingeConstraint_GetLimitsMax(const Constraint constraint);
+pub extern CBool JoltC_HingeConstraint_HasLimits(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetMaxFrictionTorque(Constraint constraint, f32 torque);
+pub extern f32 JoltC_HingeConstraint_GetMaxFrictionTorque(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetMotorState(Constraint constraint, i32 state);
+pub extern i32 JoltC_HingeConstraint_GetMotorState(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetTargetAngularVelocity(Constraint constraint, f32 velocity);
+pub extern f32 JoltC_HingeConstraint_GetTargetAngularVelocity(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetTargetAngle(Constraint constraint, f32 angle);
+pub extern f32 JoltC_HingeConstraint_GetTargetAngle(const Constraint constraint);
+pub extern void JoltC_HingeConstraint_SetMotorSettings(Constraint constraint, MotorSettings settings);
 
 pub extern void JoltC_SliderConstraintSettings_Init(SliderConstraintSettings* settings);
 pub extern Constraint JoltC_SliderConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const SliderConstraintSettings* settings);
 pub extern f32 JoltC_SliderConstraint_GetCurrentPosition(const Constraint constraint);
+
+pub extern void JoltC_DistanceConstraintSettings_Init(DistanceConstraintSettings* settings);
+pub extern Constraint JoltC_DistanceConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const DistanceConstraintSettings* settings);
+pub extern void JoltC_DistanceConstraint_SetDistance(Constraint constraint, f32 minDist, f32 maxDist);
+pub extern f32 JoltC_DistanceConstraint_GetMinDistance(const Constraint constraint);
+pub extern f32 JoltC_DistanceConstraint_GetMaxDistance(const Constraint constraint);

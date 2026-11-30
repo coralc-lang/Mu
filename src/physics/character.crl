@@ -146,8 +146,10 @@ pub void characterMove(PhysicsWorld* world, Character* character, Vec3 horizonta
     if (world == null || character == null || character->handle == null) return;
     if (!world->started || dt <= 0.0f) return;
 
-    // Horizontal speed is caller-driven. Vertical is ours: cancel downward
-    // drift on the ground, otherwise integrate the world's gravity.
+    // Horizontal speed is caller-driven plus whatever the ground surface
+    // is doing (kinematic platforms carry the character). Vertical is
+    // ours: cancel downward drift on the ground, otherwise integrate the
+    // world's gravity.
     Vec3 current = JoltC_CharacterVirtual_GetLinearVelocity(character->handle);
     f32 vertical = current.y;
     if (character->grounded) {
@@ -156,9 +158,13 @@ pub void characterMove(PhysicsWorld* world, Character* character, Vec3 horizonta
     else {
         vertical = vertical + world->gravity.y * dt;
     }
+    Vec3 carry = Vec3::zero();
+    if (character->grounded)
+        carry = JoltC_CharacterVirtual_GetGroundVelocity(character->handle);
     JoltC_CharacterVirtual_SetLinearVelocity(
         character->handle,
-        Vec3::new(horizontalVelocity.x, vertical, horizontalVelocity.z));
+        Vec3::new(horizontalVelocity.x + carry.x, vertical,
+            horizontalVelocity.z + carry.z));
 
     LayerFilters filters = _characterFilters(world, character);
     ExtendedUpdateSettings update;

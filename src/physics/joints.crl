@@ -15,7 +15,9 @@ use thirdparty::jolt {
     BODY_ID_INVALID, CONSTRAINT_SPACE_WORLD_SPACE,
     PointConstraintSettings, FixedConstraintSettings,
     HingeConstraintSettings, SliderConstraintSettings,
-    MotorSettings,
+    DistanceConstraintSettings, MotorSettings,
+    MOTOR_STATE_OFF, MOTOR_STATE_POSITION_AND_VELOCITY,
+    SPRING_MODE_FREQUENCY_AND_DAMPING,
     JoltC_PhysicsSystem_AddConstraint, JoltC_PhysicsSystem_RemoveConstraint,
     JoltC_PhysicsSystem_GetBodyInterface,
     JoltC_BodyInterface_GetRotation,
@@ -24,7 +26,21 @@ use thirdparty::jolt {
     JoltC_PointConstraintSettings_Init, JoltC_PointConstraint_Create,
     JoltC_FixedConstraintSettings_Init, JoltC_FixedConstraint_Create,
     JoltC_HingeConstraintSettings_Init, JoltC_HingeConstraint_Create,
-    JoltC_SliderConstraintSettings_Init, JoltC_SliderConstraint_Create
+    JoltC_SliderConstraintSettings_Init, JoltC_SliderConstraint_Create,
+    JoltC_DistanceConstraintSettings_Init, JoltC_DistanceConstraint_Create,
+    JoltC_DistanceConstraint_SetDistance,
+    JoltC_DistanceConstraint_GetMinDistance,
+    JoltC_DistanceConstraint_GetMaxDistance,
+    JoltC_HingeConstraint_SetLimits, JoltC_HingeConstraint_GetLimitsMin,
+    JoltC_HingeConstraint_GetLimitsMax, JoltC_HingeConstraint_HasLimits,
+    JoltC_HingeConstraint_SetMaxFrictionTorque,
+    JoltC_HingeConstraint_GetMaxFrictionTorque,
+    JoltC_HingeConstraint_SetMotorState, JoltC_HingeConstraint_GetMotorState,
+    JoltC_HingeConstraint_SetTargetAngularVelocity,
+    JoltC_HingeConstraint_GetTargetAngularVelocity,
+    JoltC_HingeConstraint_SetTargetAngle,
+    JoltC_HingeConstraint_GetTargetAngle,
+    JoltC_HingeConstraint_GetCurrentAngle
 };
 
 /// Maps an entity to its Jolt body id through the world's record table.
@@ -161,6 +177,50 @@ pub Constraint jointAddHinge(PhysicsWorld* world, EntityId a, EntityId b,
     return _jointTrack(world, c);
 }
 
+/// Hinge joint with a velocity motor baked into the settings: the motor
+/// torque limits must exist at creation, so this variant takes the target
+/// speed and torque cap up front. state is MOTOR_STATE_*.
+pub Constraint jointAddHingeMotor(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB, Vec3 axis, i32 state, f32 velocity,
+    f32 maxTorque)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    if (state < MOTOR_STATE_OFF || state > MOTOR_STATE_POSITION_AND_VELOCITY)
+        return null;
+    if (maxTorque <= 0.0f) return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    Vec3 ax = axis.normalize();
+    Vec3 n = _jointPerp(ax);
+
+    HingeConstraintSettings s;
+    JoltC_HingeConstraintSettings_Init(&s);
+    _jointZeroMotor(&s.motorSettings);
+    s.motorSettings.minForceLimit = -maxTorque;
+    s.motorSettings.maxForceLimit = maxTorque;
+    s.motorSettings.minTorqueLimit = -maxTorque;
+    s.motorSettings.maxTorqueLimit = maxTorque;
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.hingeAxis1 = ax;
+    s.normalAxis1 = n;
+    s.hingeAxis2 = ax;
+    s.normalAxis2 = n;
+
+    Constraint c = JoltC_HingeConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    c = _jointTrack(world, c);
+    if (c == null) return null;
+    JoltC_HingeConstraint_SetMotorState(c, state);
+    JoltC_HingeConstraint_SetTargetAngularVelocity(c, velocity);
+    return c;
+}
+
 /// Slider joint: anchors coincide, bodies translate only along `axis`.
 pub Constraint jointAddSlider(PhysicsWorld* world, EntityId a, EntityId b,
     RVec3 pointA, RVec3 pointB, Vec3 axis)
@@ -190,6 +250,131 @@ pub Constraint jointAddSlider(PhysicsWorld* world, EntityId a, EntityId b,
     if (c == null) return null;
     JoltC_PhysicsSystem_AddConstraint(world->system, c);
     return _jointTrack(world, c);
+}
+
+/// Distance joint: keeps the world-space distance between the two anchor
+/// points inside [minDist, maxDist]. min == max makes a rigid link.
+pub Constraint jointAddDistance(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB, f32 minDist, f32 maxDist)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    if (minDist < 0.0f || maxDist < minDist) return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    DistanceConstraintSettings s;
+    JoltC_DistanceConstraintSettings_Init(&s);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.minDistance = minDist;
+    s.maxDistance = maxDist;
+
+    Constraint c = JoltC_DistanceConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Retunes a live distance joint's [min, max] range.
+pub bool jointSetDistance(PhysicsWorld* world, Constraint joint,
+    f32 minDist, f32 maxDist)
+{
+    if (world == null || joint == null) return false;
+    if (minDist < 0.0f || maxDist < minDist) return false;
+    if (!worldJointHas(world, joint)) return false;
+    JoltC_DistanceConstraint_SetDistance(joint, minDist, maxDist);
+    return true;
+}
+
+/// Current [min, max] range of a distance joint (zeros for other types).
+pub void jointDistanceRange(Constraint joint, f32* minOut, f32* maxOut)
+{
+    if (joint == null || minOut == null || maxOut == null) return;
+    *minOut = JoltC_DistanceConstraint_GetMinDistance(joint);
+    *maxOut = JoltC_DistanceConstraint_GetMaxDistance(joint);
+}
+
+/// Spring joint: a distance constraint at `restLength` whose limits are
+/// softened by a frequency/damping spring, so the anchors pull toward
+/// rest instead of locking rigidly.
+pub Constraint jointAddSpring(PhysicsWorld* world, EntityId a, EntityId b,
+    RVec3 pointA, RVec3 pointB, f32 restLength, f32 frequency, f32 damping)
+{
+    if (world == null || !world->started || world->system == null)
+        return null;
+    if (restLength <= 0.0f || frequency <= 0.0f || damping < 0.0f) return null;
+    BodyID b1 = _jointBodyId(world, a);
+    BodyID b2 = _jointBodyId(world, b);
+    if (b1 == BODY_ID_INVALID || b2 == BODY_ID_INVALID) return null;
+
+    DistanceConstraintSettings s;
+    JoltC_DistanceConstraintSettings_Init(&s);
+    s.space = CONSTRAINT_SPACE_WORLD_SPACE;
+    s.point1 = pointA;
+    s.point2 = pointB;
+    s.minDistance = restLength;
+    s.maxDistance = restLength;
+    s.limitsSpringSettings.mode = SPRING_MODE_FREQUENCY_AND_DAMPING;
+    s.limitsSpringSettings.frequencyOrStiffness = frequency;
+    s.limitsSpringSettings.damping = damping;
+
+    Constraint c = JoltC_DistanceConstraint_Create(world->system, b1, b2, &s);
+    if (c == null) return null;
+    JoltC_PhysicsSystem_AddConstraint(world->system, c);
+    return _jointTrack(world, c);
+}
+
+/// Current hinge angle in radians (meaningful for hinge constraints).
+pub f32 jointHingeAngle(Constraint joint)
+{
+    if (joint == null) return 0.0f;
+    return JoltC_HingeConstraint_GetCurrentAngle(joint);
+}
+
+/// Sets angular limits on a hinge joint (radians, min <= max).
+pub bool jointHingeSetLimits(PhysicsWorld* world, Constraint joint,
+    f32 minAngle, f32 maxAngle)
+{
+    if (world == null || joint == null) return false;
+    if (minAngle > maxAngle) return false;
+    if (!worldJointHas(world, joint)) return false;
+    JoltC_HingeConstraint_SetLimits(joint, minAngle, maxAngle);
+    return true;
+}
+
+/// True while the hinge enforces angular limits.
+pub bool jointHingeHasLimits(Constraint joint)
+{
+    if (joint == null) return false;
+    return JoltC_HingeConstraint_HasLimits(joint) != 0;
+}
+
+/// Friction torque cap opposing hinge motion.
+pub bool jointHingeSetFriction(PhysicsWorld* world, Constraint joint, f32 torque)
+{
+    if (world == null || joint == null || torque < 0.0f) return false;
+    if (!worldJointHas(world, joint)) return false;
+    JoltC_HingeConstraint_SetMaxFrictionTorque(joint, torque);
+    return true;
+}
+
+/// Sets a hinge motor's state and target angular velocity (rad/s for
+/// VELOCITY mode). Torque limits come from creation — use
+/// `jointAddHingeMotor` for a motor that can actually move bodies; on a
+/// plain hinge the zeroed limits make the motor a no-op.
+pub bool jointHingeMotor(PhysicsWorld* world, Constraint joint, i32 state,
+    f32 velocity)
+{
+    if (world == null || joint == null) return false;
+    if (state < MOTOR_STATE_OFF || state > MOTOR_STATE_POSITION_AND_VELOCITY)
+        return false;
+    if (!worldJointHas(world, joint)) return false;
+    JoltC_HingeConstraint_SetMotorState(joint, state);
+    JoltC_HingeConstraint_SetTargetAngularVelocity(joint, velocity);
+    return true;
 }
 
 /// Removes a joint from the physics system and destroys the handle.

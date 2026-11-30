@@ -8,7 +8,7 @@ use physics::world { BodyRecord, PhysicsWorld };
 use scene::scene { Entity, EntityId, NIL, entityIndex };
 use thirdparty::jolt {
     Shape, BodyCreationSettings, BodyID, ObjectLayer,
-    BODY_ID_INVALID, MOTION_STATIC, MOTION_DYNAMIC, ACTIVATE,
+    BODY_ID_INVALID, MOTION_STATIC, MOTION_DYNAMIC, MOTION_KINEMATIC, ACTIVATE,
     JoltC_BodyCreationSettings_Create3,
     JoltC_BodyCreationSettings_Destroy,
     JoltC_BodyCreationSettings_SetFriction,
@@ -21,7 +21,7 @@ use thirdparty::jolt {
     JoltC_Shape_Release
 };
 
-Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bool dynamic, u32 layer, bool sensor)
+Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i32 motion, u32 layer, bool sensor)
 {
     if (world == null || !world->started)
         return Result<u32, str>::Err { .error = "physics: world not started" };
@@ -45,8 +45,6 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bo
     Vec3 p = e->local.position;
     Quat q = e->local.rotation;
     RVec3 position = RVec3 { .x = p.x, .y = p.y, .z = p.z };
-    i32 motion = MOTION_STATIC;
-    if (dynamic) motion = MOTION_DYNAMIC;
 
     ObjectLayer objectLayer = objectLayerFor(&world->layers, layer);
     BodyCreationSettings settings = JoltC_BodyCreationSettings_Create3(
@@ -87,8 +85,18 @@ pub Result<u32, str> addBox(PhysicsWorld* world, EntityId entity, Vec3 halfExten
 /// Creates a box body on a specific collision layer.
 pub Result<u32, str> addBoxOnLayer(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, bool dynamic, u32 layer)
 {
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, dynamic, layer, false);
+    return _addShape(world, entity, shape, motion, layer, false);
+}
+
+/// Creates a kinematic box: moved only by setLinearVelocity, never by
+/// forces — the moving-platform primitive characters can ride.
+pub Result<u32, str> addKinematicBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent)
+{
+    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
+    return _addShape(world, entity, shape, MOTION_KINEMATIC, 0, false);
 }
 
 /// Creates a sphere body on layer 0.
@@ -100,8 +108,10 @@ pub Result<u32, str> addSphere(PhysicsWorld* world, EntityId entity, f32 radius,
 /// Creates a sphere body on a specific collision layer.
 pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 radius, bool dynamic, u32 layer)
 {
+    i32 motion = MOTION_STATIC;
+    if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, dynamic, layer, false);
+    return _addShape(world, entity, shape, motion, layer, false);
 }
 
 /// Creates a static box trigger: it reports contacts but never collides.
@@ -110,14 +120,14 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
 pub Result<u32, str> addTriggerBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, u32 layer)
 {
     Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, false, layer, true);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true);
 }
 
 /// Creates a static sphere trigger (see addTriggerBox).
 pub Result<u32, str> addTriggerSphere(PhysicsWorld* world, EntityId entity, f32 radius, u32 layer)
 {
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, false, layer, true);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true);
 }
 
 i32 _find(PhysicsWorld* world, EntityId entity)

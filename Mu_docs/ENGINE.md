@@ -458,6 +458,21 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Joints: distance/spring + live tuning + platform carry** —
+  `jointAddDistance`/`jointSetDistance`/`jointDistanceRange` wrap JoltC
+  `DistanceConstraint` (hard min/max, live-settable); `jointAddSpring`
+  reuses it with `limitsSpringSettings` in frequency/damping mode so
+  anchors pull to a rest length instead of locking. Hinge gained
+  `jointHingeAngle`/`SetLimits`/`HasLimits`/`Motor` and
+  `jointAddHingeMotor` — motor torque limits must exist at creation, so
+  the motor variant takes velocity+cap up front (`jointHingeMotor` alone
+  only flips state/target on an already-configured hinge). Slider gained
+  `jointSliderPosition`/`SetLimits`. `characterMove` now blends the
+  ground body's linear velocity into the requested motion so characters
+  ride moving platforms. `physics_test` covers all of it plus a 3-layer
+  collision-mask audit. Note: `JoltC_HingeConstraint_SetMotorSettings`
+  takes `MotorSettings` **by value** — avoided; configure via settings
+  at creation instead.
 - **Material alpha → draw path** — `materialDrawState(rec)` in
   `render/material.crl` is the single semantic-flags→bgfx-state
   translation (pure, headless-tested): depth test/write →

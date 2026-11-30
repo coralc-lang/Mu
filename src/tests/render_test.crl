@@ -130,8 +130,8 @@ pub void runRender()
     mrec.stateFlags = MU_STATE_DEFAULT & ~(u64)MU_STATE_DEPTH_WRITE;
     check((materialDrawState(&mrec) & BGFX_STATE_WRITE_Z) == 0,
         "depth write off clears WRITE_Z");
-    mrec.stateFlags = (MU_STATE_DEFAULT & ~(u64)MU_STATE_DEPTH_TEST) |
-        ((u64)MU_CULL_NONE & MU_STATE_CULL_MASK);
+    mrec.stateFlags = (MU_STATE_DEFAULT & ~(u64)MU_STATE_DEPTH_TEST &
+        ~MU_STATE_CULL_MASK);
     u64 noDepthTest = expectDefault & ~(u64)BGFX_STATE_DEPTH_TEST_LESS &
         ~(u64)BGFX_STATE_CULL_CW;
     check(materialDrawState(&mrec) == noDepthTest,

@@ -97,16 +97,20 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   Triggers via `addTriggerBox`/`addTriggerSphere` +
   `contactEventIsTrigger`. Remaining: contact-point data
   (normal/impulse) — blocked on JoltC exposing manifolds (GAPS.md)
-- [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider
-  via JoltC constraints, world-space anchors, enable/remove/subtype
-  queries; covered by `physics_test`. Remaining: distance/spring/
-  vehicle/misc constraint types, ragdolls, per-joint settings tuning
+- [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider/
+  distance/spring via JoltC constraints, world-space anchors,
+  enable/remove/subtype queries; per-joint live tuning (hinge angle/
+  limits/motor, slider position limits, distance min/max). Covered by
+  `physics_test` incl. a 3-layer mask audit (mutually masked-off layers
+  pass through each other, still land on shared ground). Remaining:
+  vehicle/misc constraint types, ragdolls
 - [~] Gameplay: Jolt character controller (`physics/character.crl` over
   CharacterVirtual) — create/move/jump/teleport/ground-state API;
   `physics_test` covers landing, walking, wall blocking, jump, stairs
-  (0.3 m risers via ExtendedUpdate walk-stairs), and ground-body/velocity
-  queries; engine `physicslink` wires the `Character` component.
-  Remaining: slope-angle tuning, moving-platform carry
+  (0.3 m risers via ExtendedUpdate walk-stairs), ground-body/velocity
+  queries, and moving-platform carry (ground velocity blended into
+  `characterMove`); engine `physicslink` wires the `Character` component.
+  Remaining: slope-angle tuning
 - [ ] Physics perf: sleeping-body tuning, broadphase layer audit, contact
   mutex → per-frame drain into scene arrays under heavy collision
 
