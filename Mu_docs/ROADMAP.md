@@ -193,9 +193,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [ ] Script: lifecycle hooks onLoad/onUpdate/onEvent/onUnload and
   per-entity instances via ScriptBindings
 - [ ] Script: expand Mu:: natives across log, timing, scene, render,
-  physics, input, audio (scene natives `__mu_scene_*`/`__mu_comp_*` and
-  physics natives `__mu_physics_*`/`__mu_body_*`/`__mu_character_*`
-  exist — see `Mu_docs/SCRIPT_API.md`)
+  physics, input, audio (dynsym surface exists for scene
+  `__mu_scene_*`/`__mu_comp_*`, physics `__mu_physics_*`/`__mu_body_*`/
+  `__mu_character_*`, and module `__mu_asset_*`/`__mu_input_*`/
+  `__mu_action_*`/`__mu_cvar_*` — see `Mu_docs/SCRIPT_API.md`; Mu::
+  binding-table names still pending)
 - [ ] Script: @component auto-registration and component get/set natives
 - [ ] Script: signals/events registry with queued deterministic dispatch
 - [ ] Script: game allocator integration, @drop handling, script hot reload

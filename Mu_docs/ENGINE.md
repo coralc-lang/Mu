@@ -490,6 +490,16 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Module script bridge** — new `src/script/moduleapi.crl` extends the
+  `__mu_*` surface beyond physics to the rest of the engine:
+  `__mu_asset_*` (registry find/register/acquire/release/guid/data/
+  dependency graph), `__mu_input_*` + `__mu_action_*` (keys, mouse,
+  wheel, text, named actions via `platformInput()`), and
+  `__mu_cvar_*` (count + typed get/set). Strings cross as `(ptr, len)`
+  pairs reconstructed with `str::fromParts`; string results use
+  caller out-buffers returning source length; floats as f32 bit
+  patterns. No bind step needed — all three modules are global
+  singletons. ~30 exports; documented in `Mu_docs/SCRIPT_API.md`.
 - **Physics script bridge** — new `src/script/physicsapi.crl` exposes the
   physics surface to scripts as `__mu_*` dynsyms (registered in
   `tools/dump_api.py`, declarations in `api/muengine_api.*`):

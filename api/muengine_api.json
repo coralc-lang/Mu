@@ -1825,6 +1825,491 @@
           "name": "charH"
         }
       ]
+    },
+    {
+      "name": "__mu_asset_count",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_asset_find",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_register",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "type_"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_acquire",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_release",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_guid",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_guid_for",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_data",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_dependency_count",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_dependency",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_quit",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_key_down",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "sc"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_key_pressed",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "sc"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_key_released",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "sc"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_mouse_down",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_mouse_pressed",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_mouse_released",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_input_mouse_x",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_mouse_y",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_mouse_dx",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_mouse_dy",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_wheel_x",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_wheel_y",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_input_text",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_count",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_action_down",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_pressed",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_released",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_count",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_cvar_get_bool",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_get_int",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_get_float",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_get_str",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_set",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "vp"
+        },
+        {
+          "type": "usize",
+          "name": "vl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_set_bool",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_set_int",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "v"
+        }
+      ]
+    },
+    {
+      "name": "__mu_cvar_set_float",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "bits"
+        }
+      ]
     }
   ]
 }

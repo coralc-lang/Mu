@@ -1,0 +1,309 @@
+// Module API bridge — __mu_asset_*/__mu_input_*/__mu_action_*/
+// __mu_cvar_* dynsym surface for Mu scripts and C-ABI consumers.
+// Follows sceneapi/physicsapi conventions: scalars cross as usize,
+// aggregates as pointers, strings as (ptr, len) pairs reconstructed
+// via str::fromParts, str returns via caller out-buffers.
+//
+// String-in convention: pass the byte pointer and length as two usize
+// args; the engine borrows them for the call duration only.
+// String-out convention: __mu_*_str/get_str/dependency take a
+// (bufPtr, bufLen) out-buffer and return the SOURCE length — if the
+// return exceeds bufLen the output was truncated.
+
+use assets::registry {
+    assetCount, assetFind, assetRegister, assetAcquire, assetRelease,
+    assetGuid, assetGuidFor, assetData, assetDependencyCount,
+    assetDependency
+};
+use core::cvar {
+    cvarCount, cvarGetBool, cvarGetInt, cvarGetFloat, cvarGetStr,
+    cvarSet, cvarSetBool, cvarSetInt, cvarSetFloat
+};
+use platform::platform { platformInput };
+use platform::input {
+    inputKeyDown, inputKeyPressed, inputKeyReleased,
+    inputMouseDown, inputMousePressed, inputMouseReleased, inputText,
+    InputState
+};
+use platform::actions {
+    actionCount, actionDown, actionPressed, actionReleased
+};
+
+str _parts(usize ptr, usize len)
+{
+    if (ptr == 0) return str::fromParts(null, 0);
+    return str::fromParts((u8*)ptr, len);
+}
+
+// Copies up to bufLen bytes into bufPtr; returns the source length so
+// callers can detect truncation.
+usize _strOut(str s, usize bufPtr, usize bufLen)
+{
+    usize total = (usize)s.len;
+    if (bufPtr == 0 || total == 0) return total;
+    usize n = total < bufLen ? total : bufLen;
+    u8* d = (u8*)bufPtr;
+    for (usize i = 0; i < n; i++) d[i] = s.ptr[i];
+    return total;
+}
+
+f32 _f32FromBits(usize bits)
+{
+    usize tmp = bits;
+    return *(f32*)&tmp;
+}
+
+usize _f32ToBits(f32 v)
+{
+    f32 tmp = v;
+    return *(usize*)&tmp;
+}
+
+InputState* _input()
+{
+    return platformInput();
+}
+
+// ---- assets ----
+
+[[no_mangle]]
+pub usize __mu_asset_count() { return (usize)assetCount(); }
+
+[[no_mangle]]
+pub usize __mu_asset_find(usize p, usize l)
+{
+    return (usize)(i64)assetFind(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_register(usize p, usize l, usize type_)
+{
+    return (usize)(i64)assetRegister(_parts(p, l), (u32)type_);
+}
+
+[[no_mangle]]
+pub usize __mu_asset_acquire(usize p, usize l)
+{
+    return (usize)(i64)assetAcquire(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_release(usize p, usize l)
+{
+    return (usize)(i64)assetRelease(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_guid(usize p, usize l)
+{
+    return (usize)assetGuid(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_guid_for(usize p, usize l)
+{
+    return (usize)assetGuidFor(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_data(usize p, usize l)
+{
+    return (usize)assetData(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_dependency_count(usize p, usize l)
+{
+    return (usize)assetDependencyCount(_parts(p, l));
+}
+
+[[no_mangle]]
+pub usize __mu_asset_dependency(
+    usize p, usize l, usize i, usize buf, usize bufLen)
+{
+    str dep = assetDependency(_parts(p, l), (u32)i);
+    if (dep.len == 0) return 0;
+    return _strOut(dep, buf, bufLen);
+}
+
+// ---- input ----
+
+[[no_mangle]]
+pub usize __mu_input_quit()
+{
+    InputState* in = _input();
+    return in != null && in->quit ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_key_down(usize sc)
+{
+    InputState* in = _input();
+    return in != null && inputKeyDown(in, (i32)sc) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_key_pressed(usize sc)
+{
+    InputState* in = _input();
+    return in != null && inputKeyPressed(in, (i32)sc) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_key_released(usize sc)
+{
+    InputState* in = _input();
+    return in != null && inputKeyReleased(in, (i32)sc) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_down(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputMouseDown(in, (i32)btn) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_pressed(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputMousePressed(in, (i32)btn) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_released(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputMouseReleased(in, (i32)btn) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_x()
+{
+    InputState* in = _input();
+    return in == null ? 0 : (usize)(i64)in->mouseX;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_y()
+{
+    InputState* in = _input();
+    return in == null ? 0 : (usize)(i64)in->mouseY;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_dx()
+{
+    InputState* in = _input();
+    return in == null ? 0 : (usize)(i64)in->mouseDeltaX;
+}
+
+[[no_mangle]]
+pub usize __mu_input_mouse_dy()
+{
+    InputState* in = _input();
+    return in == null ? 0 : (usize)(i64)in->mouseDeltaY;
+}
+
+// Wheel deltas cross as f32 bit patterns.
+[[no_mangle]]
+pub usize __mu_input_wheel_x()
+{
+    InputState* in = _input();
+    return in == null ? 0 : _f32ToBits(in->wheelX);
+}
+
+[[no_mangle]]
+pub usize __mu_input_wheel_y()
+{
+    InputState* in = _input();
+    return in == null ? 0 : _f32ToBits(in->wheelY);
+}
+
+[[no_mangle]]
+pub usize __mu_input_text(usize buf, usize bufLen)
+{
+    InputState* in = _input();
+    if (in == null) return 0;
+    return _strOut(inputText(in), buf, bufLen);
+}
+
+// ---- actions ----
+
+[[no_mangle]]
+pub usize __mu_action_count() { return (usize)actionCount(); }
+
+[[no_mangle]]
+pub usize __mu_action_down(usize p, usize l)
+{
+    InputState* in = _input();
+    return in != null && actionDown(_parts(p, l), in) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_action_pressed(usize p, usize l)
+{
+    InputState* in = _input();
+    return in != null && actionPressed(_parts(p, l), in) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_action_released(usize p, usize l)
+{
+    InputState* in = _input();
+    return in != null && actionReleased(_parts(p, l), in) ? 1 : 0;
+}
+
+// ---- cvars ----
+
+[[no_mangle]]
+pub usize __mu_cvar_count() { return (usize)cvarCount(); }
+
+[[no_mangle]]
+pub usize __mu_cvar_get_bool(usize p, usize l)
+{
+    return cvarGetBool(_parts(p, l)) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_get_int(usize p, usize l)
+{
+    return (usize)(i64)cvarGetInt(_parts(p, l));
+}
+
+// Float cvars cross as f32 bit patterns.
+[[no_mangle]]
+pub usize __mu_cvar_get_float(usize p, usize l)
+{
+    return _f32ToBits(cvarGetFloat(_parts(p, l)));
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_get_str(usize p, usize l, usize buf, usize bufLen)
+{
+    return _strOut(cvarGetStr(_parts(p, l)), buf, bufLen);
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_set(usize p, usize l, usize vp, usize vl)
+{
+    return cvarSet(_parts(p, l), _parts(vp, vl)) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_set_bool(usize p, usize l, usize v)
+{
+    return cvarSetBool(_parts(p, l), v != 0) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_set_int(usize p, usize l, usize v)
+{
+    return cvarSetInt(_parts(p, l), (i32)(i64)v) ? 1 : 0;
+}
+
+[[no_mangle]]
+pub usize __mu_cvar_set_float(usize p, usize l, usize bits)
+{
+    return cvarSetFloat(_parts(p, l), _f32FromBits(bits)) ? 1 : 0;
+}

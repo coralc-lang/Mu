@@ -135,6 +135,24 @@ Done by agent 2: **script lane — physics host bridge**
 destroy}` dynsyms + `physicsApiBind`; documented in
 `Mu_docs/SCRIPT_API.md`, api dump regenerated.
 
+Done by agent 2: **script lane — module host bridge**
+(`src/script/moduleapi.crl`): `__mu_asset_*`, `__mu_input_*`,
+`__mu_action_*`, `__mu_cvar_*` dynsyms (~30 exports) — strings cross
+as `(ptr,len)` pairs, str results via out-buffers; documented in
+`Mu_docs/SCRIPT_API.md`, api dump regenerated.
+
+## Script API rule
+
+When a module gains public API that gameplay scripts could use, the
+increment is not done until the function is reachable from scripts:
+expose it as a `__mu_*` dynsym in the matching `src/script/*api.crl`
+(usize ABI — aggregates as pointers, strings as `(ptr,len)` pairs,
+str results via out-buffers, floats as f32 bit patterns), add the file
+to `tools/dump_api.py`, regenerate `api/muengine_api.{h,json}`, and
+document it in `Mu_docs/SCRIPT_API.md`. Raw third-party bindings
+(JoltC/bgfx internals) stay engine-side — expose engine-level APIs,
+not binding-level ones.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

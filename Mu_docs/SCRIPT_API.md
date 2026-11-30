@@ -5,6 +5,11 @@ against `build/muengine`. Generated declarations live in
 `api/muengine_api.h` / `api/muengine_api.json` (regenerate with
 `python3 tools/dump_api.py` after adding exports).
 
+Sources: `src/script/sceneapi.crl` (scene + components),
+`src/script/physicsapi.crl` (physics world/bodies/characters),
+`src/script/moduleapi.crl` (assets, input, actions, cvars), plus the
+runtime bridges `mualloc`/`mustr`/`mulog`/`mucont`.
+
 ## Calling conventions
 
 - All args and results cross as `usize`/`uintptr_t`. There are no
@@ -85,6 +90,63 @@ Characters (drive `CharacterVirtual` controllers):
 - Physics queries on entities without bodies return `0`/`NIL`, never
   crash; `__mu_body_set_velocity`/`add_*` are no-ops on missing or
   duplicate entities (Jolt add is idempotent-guarded by `bodyExists`).
+
+## Assets / resource manager (`moduleapi.crl`)
+
+String args are `(ptr, len)` pairs; see "String conventions" below.
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_asset_count` | → u32 | registered entries |
+| `__mu_asset_find` | path ptr,len → i32 | index or -1 (all-ones usize) |
+| `__mu_asset_register` | path ptr,len, type → i32 | type: 0 unknown, 1 image, 2 texture |
+| `__mu_asset_acquire` / `__mu_asset_release` | path ptr,len → i32 | refcounted load/unload |
+| `__mu_asset_guid` | path ptr,len → u64 | resolved GUID (sidecar wins) |
+| `__mu_asset_guid_for` | path ptr,len → u64 | GUID without registering |
+| `__mu_asset_data` | path ptr,len → ptr | loaded payload, 0 if absent |
+| `__mu_asset_dependency_count` | path ptr,len → u32 | |
+| `__mu_asset_dependency` | path ptr,len, idx, buf ptr,len → len | dep path via out-buffer |
+
+## Input (`moduleapi.crl`)
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_input_quit` | → 0/1 | SDL quit requested |
+| `__mu_input_key_down/pressed/released` | scancode → 0/1 | SDL scancodes |
+| `__mu_input_mouse_down/pressed/released` | button → 0/1 | |
+| `__mu_input_mouse_x/y` | → i32 | position |
+| `__mu_input_mouse_dx/dy` | → i32 | per-frame delta |
+| `__mu_input_wheel_x/y` | → f32 bits | scroll deltas |
+| `__mu_input_text` | buf ptr,len → len | committed text, out-buffer |
+
+## Actions (`moduleapi.crl`)
+
+Named input actions (`platform/actions.crl`): `__mu_action_count`,
+`__mu_action_down`, `__mu_action_pressed`, `__mu_action_released` —
+all take `(namePtr, nameLen)`.
+
+## Cvars (`moduleapi.crl`)
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_cvar_count` | → u32 | |
+| `__mu_cvar_get_bool` | name ptr,len → 0/1 | |
+| `__mu_cvar_get_int` | name ptr,len → i32 | |
+| `__mu_cvar_get_float` | name ptr,len → f32 bits | |
+| `__mu_cvar_get_str` | name ptr,len, buf ptr,len → len | out-buffer |
+| `__mu_cvar_set` | name ptr,len, val ptr,len → 0/1 | generic string set |
+| `__mu_cvar_set_bool` | name ptr,len, v → 0/1 | |
+| `__mu_cvar_set_int` | name ptr,len, i32 → 0/1 | |
+| `__mu_cvar_set_float` | name ptr,len, f32 bits → 0/1 | |
+
+## String conventions (`moduleapi.crl`)
+
+- **In**: string args are two `usize` values — byte pointer, then
+  length. The engine borrows them for the call only; they need not be
+  NUL-terminated.
+- **Out**: functions returning text take a `(bufPtr, bufLen)`
+  out-buffer and return the *source* length. If the return exceeds
+  `bufLen`, the output was truncated — size the buffer to the return.
 
 ## Not yet exposed (deliberate)
 
