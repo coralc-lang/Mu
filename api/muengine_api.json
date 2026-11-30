@@ -2305,6 +2305,56 @@
       ]
     },
     {
+      "name": "__mu_pad_connected",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_pad_axis",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "axis"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pad_down",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pad_pressed",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_pad_released",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
       "name": "__mu_action_count",
       "module": "moduleapi",
       "returns": "usize",

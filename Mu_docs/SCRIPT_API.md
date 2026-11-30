@@ -132,6 +132,14 @@ String args are `(ptr, len)` pairs; see "String conventions" below.
 | `__mu_input_wheel_x/y` | → f32 bits | scroll deltas |
 | `__mu_input_text` | buf ptr,len → len | committed text, out-buffer |
 
+### Gamepad (primary pad only)
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_pad_connected` | → 0/1 | a gamepad is open |
+| `__mu_pad_axis` | axis idx → f32 bits | normalized [-1,1]; triggers [0,1]; SDL_GamepadAxis order |
+| `__mu_pad_down` / `__mu_pad_pressed` / `__mu_pad_released` | button idx → 0/1 | SDL_GamepadButton numbering |
+
 ## Actions (`moduleapi.crl`)
 
 Named input actions (`platform/actions.crl`): `__mu_action_count`,

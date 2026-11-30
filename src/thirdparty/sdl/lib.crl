@@ -4,3 +4,4 @@ pub mod keyboard = use keyboard;
 pub mod events = use events;
 pub mod audio = use audio;
 pub mod render = use render;
+pub mod gamepad = use gamepad;

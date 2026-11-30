@@ -23,7 +23,8 @@ use platform::platform { platformInput };
 use platform::input {
     inputKeyDown, inputKeyPressed, inputKeyReleased,
     inputMouseDown, inputMousePressed, inputMouseReleased, inputText,
-    InputState
+    inputPadConnected, inputPadAxis, inputPadDown, inputPadPressed,
+    inputPadReleased, InputState
 };
 use platform::actions {
     actionCount, actionDown, actionPressed, actionReleased,
@@ -242,6 +243,46 @@ pub usize __mu_input_text(usize buf, usize bufLen)
     InputState* in = _input();
     if (in == null) return 0;
     return _strOut(inputText(in), buf, bufLen);
+}
+
+// ---- gamepad ----
+// Primary pad only: axes normalized [-1,1] (triggers [0,1]) cross as f32
+// bit patterns; buttons use SDL_GamepadButton numbering.
+
+#[[no_mangle]]
+pub usize __mu_pad_connected()
+{
+    InputState* in = _input();
+    return in != null && inputPadConnected(in) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_pad_axis(usize axis)
+{
+    InputState* in = _input();
+    if (in == null) return 0;
+    return _f32ToBits(inputPadAxis(in, (i32)axis));
+}
+
+#[[no_mangle]]
+pub usize __mu_pad_down(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputPadDown(in, (i32)btn) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_pad_pressed(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputPadPressed(in, (i32)btn) ? 1 : 0;
+}
+
+#[[no_mangle]]
+pub usize __mu_pad_released(usize btn)
+{
+    InputState* in = _input();
+    return in != null && inputPadReleased(in, (i32)btn) ? 1 : 0;
 }
 
 // ---- actions ----

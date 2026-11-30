@@ -126,9 +126,52 @@ pub const u32 SDL_EVENT_MOUSE_BUTTON_UP        = 0x402;
 pub const u32 SDL_EVENT_MOUSE_WHEEL            = 0x403;
 pub const u32 SDL_EVENT_GAMEPAD_AXIS_MOTION    = 0x650;
 pub const u32 SDL_EVENT_GAMEPAD_BUTTON_DOWN    = 0x651;
+pub const u32 SDL_EVENT_GAMEPAD_BUTTON_UP      = 0x652;
+pub const u32 SDL_EVENT_GAMEPAD_ADDED          = 0x653;
+pub const u32 SDL_EVENT_GAMEPAD_REMOVED        = 0x654;
 
 pub extern u8 SDL_PollEvent(SDL_Event* event);
 pub extern u8 SDL_WaitEventTimeout(SDL_Event* event, i32 timeoutMS);
 pub extern void SDL_FlushEvent(u32 type);
 pub extern void SDL_FlushEvents(u32 minType, u32 maxType);
 pub extern void SDL_PumpEvents();
+
+// SDL_GamepadAxisEvent: axis motion. `value` is Sint16 (-32768..32767);
+// trigger axes report 0..32767. `which` is the SDL_JoystickID instance.
+pub struct SDL_GamepadAxisEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    u32 which;
+    u8 axis;
+    u8 padding1;
+    u8 padding2;
+    u8 padding3;
+    i16 value;
+    u16 padding4;
+}
+
+// SDL_GamepadButtonEvent: button transition; `down` mirrors the event
+// type (true on BUTTON_DOWN). Trailing fields unused by the input layer.
+pub struct SDL_GamepadButtonEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    u32 which;
+    u8 button;
+    u8 down;
+    u8 padding1;
+    u8 padding2;
+}
+
+// SDL_GamepadDeviceEvent: pad added/removed/ remapped. Only `which` is
+// consumed (instance id for SDL_OpenGamepad/SDL_CloseGamepad).
+pub struct SDL_GamepadDeviceEvent
+{
+    u32 type;
+    u32 reserved;
+    u64 timestamp;
+    u32 which;
+}

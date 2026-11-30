@@ -544,6 +544,15 @@ debug draw → GUID/deps → coverage → character registry)
   (KEYMAP_CHANGED) instead of 0x303, so real committed text never
   reached `InputState.text` — synthetic injection masked it.
   Covered by `input_test`.
+- **Gamepad input** — `SDL_INIT_GAMEPAD` in `platformInit`;
+  `src/thirdparty/sdl/gamepad.crl` binds the SDL3 gamepad API
+  (enumerate/open/close/axis/button) and `events.crl` gained the
+  `SDL_EVENT_GAMEPAD_*` range. `InputState` snapshots the primary pad:
+  `padConnected`, normalized `padAxis[6]` (triggers [0,1]),
+  `padDown`/`padPressed`/`padReleased` over `SDL_GamepadButton`
+  numbering, with `inputPad*` accessors and `__mu_pad_*` script
+  exports (regenerated `api/`). Covered by `input_test`; real-device
+  verification pending.
 - **Font metrics layer + scriptapi_test** — `assets/font.crl`: stbtt
   font handles over caller/registry-owned TTF bytes (256-byte opaque
   info slots, FONT_MAX=8): `fontLoad`/`fontMetrics`/`fontScale`/

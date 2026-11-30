@@ -5,13 +5,23 @@
 use sdl::events {
     SDL_Event, SDL_KeyboardEvent, SDL_MouseMotionEvent, SDL_MouseButtonEvent,
     SDL_MouseWheelEvent, SDL_TextInputEvent, SDL_TextEditingEvent,
+    SDL_GamepadAxisEvent, SDL_GamepadButtonEvent, SDL_GamepadDeviceEvent,
     SDL_PollEvent, SDL_EVENT_QUIT,
     SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
     SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_WHEEL,
-    SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_INPUT
+    SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_INPUT,
+    SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+    SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_EVENT_GAMEPAD_ADDED,
+    SDL_EVENT_GAMEPAD_REMOVED
+};
+use sdl::gamepad {
+    SDL_Gamepad, SDL_JoystickID, SDL_OpenGamepad, SDL_CloseGamepad,
+    SDL_GamepadConnected, SDL_GetGamepadAxis, SDL_GetGamepadButton,
+    SDL_GetGamepadNameForID
 };
 import std::ios { println };
+import core::cchar { cchar };
 
 /// SDL scancodes fit in this many slots; indexes outside are ignored.
 pub const i32 INPUT_KEY_COUNT = 512;
@@ -35,6 +45,11 @@ pub const i32 KEY_LALT = 226;
 /// Per-frame committed text cap; SDL delivers UTF-8, we keep raw bytes.
 pub const u32 INPUT_TEXT_MAX = 256;
 
+/// SDL_GamepadAxis count: LEFTX, LEFTY, RIGHTX, RIGHTY, LTRIGGER, RTRIGGER.
+pub const i32 INPUT_PAD_AXIS_MAX = 6;
+/// SDL_GamepadButton count (SDL_GAMEPAD_BUTTON_COUNT).
+pub const i32 INPUT_PAD_BUTTON_MAX = 25;
+
 /// Snapshot of keyboard/mouse state for the current frame.
 pub struct InputState
 {
@@ -57,6 +72,14 @@ pub struct InputState
        replaced by each TEXT_EDITING event, emptied on commit/cancel. */
     u32 imeLen;
     u8[INPUT_TEXT_MAX] ime;
+    /* Primary gamepad: axes normalized to [-1,1] (triggers [0,1]),
+       buttons as edge flags like the keyboard. padConnected persists;
+       pressed/released clear per frame. */
+    bool padConnected;
+    f32[INPUT_PAD_AXIS_MAX] padAxis;
+    bool[INPUT_PAD_BUTTON_MAX] padDown;
+    bool[INPUT_PAD_BUTTON_MAX] padPressed;
+    bool[INPUT_PAD_BUTTON_MAX] padReleased;
 }
 
 void _clearKeyboard(InputState* input)
@@ -84,6 +107,11 @@ void _beginFrame(InputState* input)
     input->wheelY = 0.0f;
     input->textLen = 0;
     if (input->textLen < INPUT_TEXT_MAX) input->text[input->textLen] = 0;
+    for (i32 i = 0; i < INPUT_PAD_BUTTON_MAX; i++)
+    {
+        input->padPressed[i] = false;
+        input->padReleased[i] = false;
+    }
 }
 
 void _keyEvent(InputState* input, SDL_Event* event)
@@ -195,6 +223,102 @@ void _textEditing(InputState* input, SDL_Event* event)
     _imeSet(input, str::fromParts((const u8*)edit->text, n));
 }
 
+// ---- gamepad ----
+// The first connected pad is tracked; additional pads are ignored until
+// it disconnects. Axis values arrive normalized [-1,1] (triggers [0,1]).
+
+SDL_Gamepad* MuPad = null;
+SDL_JoystickID MuPadId = 0;
+
+void _padClearState(InputState* input)
+{
+    input->padConnected = false;
+    for (i32 i = 0; i < INPUT_PAD_AXIS_MAX; i++) input->padAxis[i] = 0.0f;
+    for (i32 i = 0; i < INPUT_PAD_BUTTON_MAX; i++) input->padDown[i] = false;
+}
+
+f32 _padAxisNorm(i32 axis, i16 raw)
+{
+    // Triggers report 0..32767; sticks -32768..32767.
+    f32 v = (f32)raw / 32767.0f;
+    if (axis < 4 && v < -1.0f) v = -1.0f;
+    if (v > 1.0f) v = 1.0f;
+    return v;
+}
+
+// Seeds absolute state from the opened pad so events aren't required to
+// see the initial position of every axis/button.
+void _padSeed(InputState* input)
+{
+    for (i32 a = 0; a < INPUT_PAD_AXIS_MAX; a++)
+        input->padAxis[a] = _padAxisNorm(a, SDL_GetGamepadAxis(MuPad, a));
+    for (i32 b = 0; b < INPUT_PAD_BUTTON_MAX; b++)
+        input->padDown[b] = SDL_GetGamepadButton(MuPad, b) != 0;
+}
+
+// Opens `which` when no pad is tracked yet. Returns true when the event
+// belongs to the tracked pad.
+bool _padClaim(u32 which, InputState* input)
+{
+    if (MuPad == null)
+    {
+        SDL_Gamepad* pad = SDL_OpenGamepad(which);
+        if (pad == null) return false;
+        MuPad = pad;
+        MuPadId = which;
+        _padSeed(input);
+        input->padConnected = true;
+        const cchar* name = SDL_GetGamepadNameForID(which);
+        if (name != null)
+            println("[mu] input: gamepad connected ({})", name);
+        else
+            println("[mu] input: gamepad connected");
+        return true;
+    }
+    return which == MuPadId;
+}
+
+void _gamepadAxis(InputState* input, SDL_Event* event)
+{
+    SDL_GamepadAxisEvent* axis = (SDL_GamepadAxisEvent*)event;
+    if ((i32)axis->axis >= INPUT_PAD_AXIS_MAX) return;
+    if (!_padClaim(axis->which, input)) return;
+    i32 ax = (i32)axis->axis;
+    input->padAxis[ax] = _padAxisNorm(ax, axis->value);
+}
+
+void _gamepadButton(InputState* input, SDL_Event* event)
+{
+    SDL_GamepadButtonEvent* button = (SDL_GamepadButtonEvent*)event;
+    if ((i32)button->button >= INPUT_PAD_BUTTON_MAX) return;
+    if (!_padClaim(button->which, input)) return;
+    i32 btn = (i32)button->button;
+    bool down = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (down == input->padDown[btn]) return;
+    input->padDown[btn] = down;
+    if (down) input->padPressed[btn] = true;
+    else input->padReleased[btn] = true;
+}
+
+void _gamepadDevice(InputState* input, SDL_Event* event)
+{
+    SDL_GamepadDeviceEvent* device = (SDL_GamepadDeviceEvent*)event;
+    if (event->type == SDL_EVENT_GAMEPAD_ADDED)
+    {
+        _padClaim(device->which, input);
+        return;
+    }
+    if (event->type == SDL_EVENT_GAMEPAD_REMOVED &&
+        device->which == MuPadId)
+    {
+        SDL_CloseGamepad(MuPad);
+        MuPad = null;
+        MuPadId = 0;
+        _padClearState(input);
+        println("[mu] input: gamepad disconnected");
+    }
+}
+
 /// Clears one-frame edges, then drains every pending SDL event into `input`.
 pub void inputPump(InputState* input)
 {
@@ -240,6 +364,20 @@ pub void inputPump(InputState* input)
         else if (event.type == SDL_EVENT_TEXT_INPUT)
         {
             _textInput(input, &event);
+        }
+        else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION)
+        {
+            _gamepadAxis(input, &event);
+        }
+        else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                 event.type == SDL_EVENT_GAMEPAD_BUTTON_UP)
+        {
+            _gamepadButton(input, &event);
+        }
+        else if (event.type == SDL_EVENT_GAMEPAD_ADDED ||
+                 event.type == SDL_EVENT_GAMEPAD_REMOVED)
+        {
+            _gamepadDevice(input, &event);
         }
     }
 }
@@ -370,4 +508,45 @@ pub bool inputMouseReleased(InputState* input, i32 button)
 {
     if (input == null || button < 1 || button > 32) return false;
     return (input->mouseReleased & ((u32)1 << (u32)(button - 1))) != 0;
+}
+
+/// True while the tracked gamepad is connected.
+pub bool inputPadConnected(InputState* input)
+{
+    return input != null && input->padConnected;
+}
+
+/// Normalized axis value in [-1,1] (triggers [0,1]); 0 when out of range
+/// or no pad is tracked. `axis` uses SDL_GamepadAxis numbering:
+/// 0=LEFTX 1=LEFTY 2=RIGHTX 3=RIGHTY 4=LTRIGGER 5=RTRIGGER.
+pub f32 inputPadAxis(InputState* input, i32 axis)
+{
+    if (input == null || axis < 0 || axis >= INPUT_PAD_AXIS_MAX)
+        return 0.0f;
+    return input->padAxis[axis];
+}
+
+/// True while a gamepad button is held. `button` uses SDL_GamepadButton
+/// numbering (0=South/A, 1=East/B, 2=West/X, 3=North/Y, ...).
+pub bool inputPadDown(InputState* input, i32 button)
+{
+    if (input == null || button < 0 || button >= INPUT_PAD_BUTTON_MAX)
+        return false;
+    return input->padDown[button];
+}
+
+/// True only on the frame a gamepad button went down.
+pub bool inputPadPressed(InputState* input, i32 button)
+{
+    if (input == null || button < 0 || button >= INPUT_PAD_BUTTON_MAX)
+        return false;
+    return input->padPressed[button];
+}
+
+/// True only on the frame a gamepad button came up.
+pub bool inputPadReleased(InputState* input, i32 button)
+{
+    if (input == null || button < 0 || button >= INPUT_PAD_BUTTON_MAX)
+        return false;
+    return input->padReleased[button];
 }

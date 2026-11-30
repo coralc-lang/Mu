@@ -1,0 +1,18 @@
+/* SDL3 gamepad API bindings. Gamepads are opened by joystick instance id
+   (from SDL_EVENT_GAMEPAD_ADDED / axis / button events) and queried for
+   absolute axis/button state; the input layer tracks the first pad. */
+
+import core::cchar { cchar };
+
+/// Opaque SDL_Gamepad handle.
+pub typedef SDL_Gamepad = rawptr;
+
+/// SDL_JoystickID — Uint32 instance identifier carried by gamepad events.
+pub typedef SDL_JoystickID = u32;
+
+pub extern SDL_Gamepad* SDL_OpenGamepad(SDL_JoystickID instance_id);
+pub extern void SDL_CloseGamepad(SDL_Gamepad* gamepad);
+pub extern u8 SDL_GamepadConnected(SDL_Gamepad* gamepad);
+pub extern i16 SDL_GetGamepadAxis(SDL_Gamepad* gamepad, i32 axis);
+pub extern u8 SDL_GetGamepadButton(SDL_Gamepad* gamepad, i32 button);
+pub extern const cchar* SDL_GetGamepadNameForID(SDL_JoystickID instance_id);

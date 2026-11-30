@@ -70,8 +70,12 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   lands in `InputState.text`, `inputText`/`inputInjectText`), IME
   composition (`InputState.ime` persistent buffer, `inputImeText`/
   `inputInjectIme`; also fixed `SDL_EVENT_TEXT_INPUT` 0x304→0x303 — it
-  was aliasing KEYMAP_CHANGED, so real committed text never arrived).
-  Remaining: gamepad
+  was aliasing KEYMAP_CHANGED, so real committed text never arrived),
+  gamepad (`gamepadButtons`/`gamepadAxes` snapshots on InputState fed
+  by `SDL_EVENT_GAMEPAD_*` via new `sdl/gamepad.crl` bindings +
+  `SDL_INIT_GAMEPAD`; `inputPadConnected/Axis/Down/Pressed/Released`
+  primary-pad accessors, `__mu_pad_*` script exports; multi-pad and
+  hot-plug remapping not yet handled). Remaining: multi-pad slots
 - [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11;
   capture focus/visibility and present timing
 - [ ] Platform: Windows/macOS/Android build, packaging, CI matrix —

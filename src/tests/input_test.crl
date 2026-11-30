@@ -1,7 +1,10 @@
 use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { F32 };
 use platform::input {
     InputState, inputInjectKey, inputInjectMouse, inputInjectText,
     inputInjectIme, inputImeText,
+    inputPadConnected, inputPadAxis, inputPadDown, inputPadPressed,
+    inputPadReleased, INPUT_PAD_AXIS_MAX, INPUT_PAD_BUTTON_MAX,
     inputFrameBoundary, inputKeyDown, inputKeyPressed, inputKeyReleased,
     inputMouseDown, inputText
 };
@@ -132,6 +135,37 @@ pub void runInput()
     inputInjectText(&MuTestInput, "x");
     check(inputImeText(&MuTestInput).len == 0,
         "commit clears composition");
+
+    // gamepad snapshot: accessors read pad fields; edges clear per frame
+    // while axis/down/connected persist.
+    check(!inputPadConnected(&MuTestInput), "no pad initially");
+    MuTestInput.padConnected = true;
+    MuTestInput.padAxis[0] = 0.5f;
+    MuTestInput.padAxis[4] = 1.0f;
+    MuTestInput.padDown[0] = true;
+    MuTestInput.padPressed[0] = true;
+    check(inputPadConnected(&MuTestInput), "pad connected flag");
+    check(F32::abs(inputPadAxis(&MuTestInput, 0) - 0.5f) < 0.001f,
+        "pad axis value");
+    check(F32::abs(inputPadAxis(&MuTestInput, 4) - 1.0f) < 0.001f,
+        "trigger axis value");
+    check(inputPadDown(&MuTestInput, 0), "pad button down");
+    check(inputPadPressed(&MuTestInput, 0), "pad button pressed edge");
+    check(!inputPadReleased(&MuTestInput, 0), "pad button not released");
+    check(inputPadAxis(&MuTestInput, INPUT_PAD_AXIS_MAX) == 0.0f &&
+        inputPadAxis(&MuTestInput, -1) == 0.0f, "pad axis out of range");
+    check(!inputPadDown(&MuTestInput, INPUT_PAD_BUTTON_MAX),
+        "pad button out of range");
+    inputFrameBoundary(&MuTestInput);
+    check(inputPadDown(&MuTestInput, 0), "pad down persists");
+    check(F32::abs(inputPadAxis(&MuTestInput, 0) - 0.5f) < 0.001f,
+        "pad axis persists");
+    check(!inputPadPressed(&MuTestInput, 0) &&
+        !inputPadReleased(&MuTestInput, 0), "pad edges cleared");
+    MuTestInput.padConnected = false;
+    MuTestInput.padAxis[0] = 0.0f;
+    MuTestInput.padAxis[4] = 0.0f;
+    MuTestInput.padDown[0] = false;
 
     suiteEnd();
 }
