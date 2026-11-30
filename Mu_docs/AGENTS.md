@@ -13,12 +13,16 @@ Done by agent 2: **scene lane — entity id recycling with generations and
 dangling-handle safety** (`src/scene/`). `EntityId` is a generational
 handle; covered by `scene_test`/`components_test`.
 
+Done by agent 2: **scene lane — display names on `Entity`** — names moved
+from the loader's side table onto the entity record; `Scene::setName`/
+`entityName`/`findByName`, covered by `sceneload_test`/`scene_test`.
+
 Current picked task by agent 3: **physics lane — contact event overflow
 policy + counters and per-entity watch filter** (`src/physics/contacts.crl`;
 contact-point data deferred — JoltC's ContactListener exposes no manifolds,
 see GAPS.md).
 
-Current picked task (next agent): **tests lane — wire `MU_TEST=1` into
+Current picked task by agent 1: **tests lane — wire `MU_TEST=1` into
 CI** (`.github/workflows/`, run the suite on every push).
 
 Done by agent 1: **engine lane — deterministic headless frame-step API**

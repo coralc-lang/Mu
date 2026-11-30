@@ -77,8 +77,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   bits generation); dead slots recycle via a free list and stale handles
   fail `Scene` validation. Component stores clear on destroy via
   `Scene.onDestroy`
-- [ ] Scene names: store display names on `Entity` (today they live only in
-  the loader's side table and are lost after load)
+- [x] Scene names: display names live on `Entity.name` — the loader's
+  256-entry side table is gone; `Scene::setName`/`entityName`/
+  `findByName` resolve live handles, names reset on slot recycle
 - [ ] Scene storage: revisit archetypes vs per-type arrays at first perf need
   (ComponentStore is sparse per-entity-id today; `aliveIds`/`alivePos` dense
   list + `composeEpoch` memoization already landed)

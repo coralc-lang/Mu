@@ -67,5 +67,13 @@ pub void runSceneLoad()
     check(dx < 0.001f && dy < 0.001f && dz < 0.001f,
         "crate world = sun + local");
 
+    // names live on the entity now: findable after load, unknown -> NIL
+    check(scene.findByName("Sun") == 0, "findByName Sun");
+    check(scene.findByName("Crate") == 1, "findByName Crate");
+    check(scene.findByName("Missing") == NIL, "findByName unknown NIL");
+    check(scene.findByName("") == NIL, "findByName empty NIL");
+    str floorName = scene.entityName(2);
+    check(floorName.len == 5 && floorName.ptr[0] == 'F', "entityName Floor");
+
     suiteEnd();
 }

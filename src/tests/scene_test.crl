@@ -107,5 +107,25 @@ pub void runScene()
     check(scene.aliveCount == 64, "all slots alive at capacity");
     check(scene.create().isNone(), "create fails when full");
 
+    // names: set/get/find on live handles, rejected on stale ones
+    check(scene.setName(er, "Hero"), "setName live entity");
+    check(scene.entityName(er).len == 4, "entityName len");
+    check(scene.findByName("Hero") == er, "findByName returns handle");
+    check(scene.findByName("") == NIL, "empty name never matches");
+    check(!scene.setName(ea, "Ghost"), "setName stale rejected");
+    check(scene.entityName(ea).len == 0, "stale entityName empty");
+
+    // recycling clears the display name with the rest of the slot state
+    scene.destroy(er);
+    Option<EntityId> again = scene.create();
+    check(again.isSome(), "name-test slot recycled");
+    EntityId e3 = again.unwrap();
+    check(entityIndex(e3) == entityIndex(er) &&
+        entityGeneration(e3) == entityGeneration(er) + 1,
+        "name-test generation bumped");
+    check(scene.entityName(e3).len == 0, "recycled name cleared");
+    check(scene.findByName("Hero") == NIL, "old name not found");
+    check(scene.aliveCount == 64, "aliveCount restored after name recycle");
+
     suiteEnd();
 }

@@ -185,9 +185,6 @@ Tok _nextTok(Lexer* lx)
 Lexer MuSceneLexer;
 Tok MuSceneTok;
 bool MuSceneHasTok = false;
-str[256] MuSceneNames;
-EntityId[256] MuSceneIds;
-u32 MuSceneNameCount = 0;
 
 Tok _peekTok()
 {
@@ -459,30 +456,6 @@ void _readCollider(EntityId id)
 
 // --- entity + document ---
 
-void _registerName(str name, EntityId id)
-{
-    if (MuSceneNameCount >= 256) return;
-    MuSceneNames[MuSceneNameCount] = name;
-    MuSceneIds[MuSceneNameCount] = id;
-    MuSceneNameCount = MuSceneNameCount + 1;
-}
-
-EntityId _findName(str name)
-{
-    for (u32 i = 0; i < MuSceneNameCount; i++)
-    {
-        str n = MuSceneNames[i];
-        if (n.len == name.len)
-        {
-            bool same = true;
-            for (usize k = 0; k < n.len; k++)
-                if (n.ptr[k] != name.ptr[k]) { same = false; break; }
-            if (same) return MuSceneIds[i];
-        }
-    }
-    return NIL;
-}
-
 u32 _readEntity(Scene* scene)
 {
     // `entity "Name" { ... }` — name token already known to be 'entity'
@@ -492,7 +465,7 @@ u32 _readEntity(Scene* scene)
     Option<EntityId> created = scene->create();
     if (!created.isSome()) return 0;
     EntityId id = created.unwrap();
-    _registerName(name, id);
+    scene->setName(id, name);
 
     // optional leading `parent = "Name"` or bare keys until first '{'
     EntityId parent = NIL;
@@ -504,7 +477,7 @@ u32 _readEntity(Scene* scene)
         Tok v = _takeTok();
         if (v.kind == TK_STRING)
         {
-            parent = _findName(v.text);
+            parent = scene->findByName(v.text);
             if (parent == NIL)
             {
                 // forward reference: parents must precede children in v1
@@ -556,7 +529,6 @@ pub Result<u32, str> sceneLoadText(Scene* scene, str text)
     if (scene == null) return Result<u32, str>::Err { .error = "scene: null scene" };
     MuSceneLexer = Lexer { .src = text, .pos = 0 };
     MuSceneHasTok = false;
-    MuSceneNameCount = 0;
 
     // header: `scene "Name" version=N` — header keys are optional
     Tok first = _takeTok();

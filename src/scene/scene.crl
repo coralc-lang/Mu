@@ -60,6 +60,7 @@ pub struct Entity
     EntityId id;
     bool alive;
     EntityId parent;
+    str name;           // borrows the scene source text; "" when unnamed
     u32 generation;      // current handle generation for this slot
     u32 nextFree;        // free-list link while the slot is dead
     u32 worldEpoch;      // compose epoch this entity's world was built in
@@ -96,6 +97,7 @@ pub struct Scene
             e->id = NIL;
             e->alive = false;
             e->parent = NIL;
+            e->name = "";
             e->generation = 0;
             e->nextFree = i + 1 < limit ? i + 1 : NIL;
             e->worldEpoch = 0;
@@ -186,6 +188,7 @@ pub struct Scene
         e->id = id;
         e->alive = true;
         e->parent = NIL;
+        e->name = "";
         e->local = Transform::zero();
         e->world = Transform::zero();
         e->worldEpoch = 0;
@@ -253,6 +256,39 @@ pub struct Scene
         if (!self.entities[slot].alive) return false;
         *out = self.entities[slot].world;
         return true;
+    }
+
+    /// Sets the display name on a live entity; false for dead/invalid ids.
+    /// The str borrows caller storage — it must outlive the entity.
+    bool setName(EntityId id, str name)
+    {
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return false;
+        if (!self.entities[slot].alive) return false;
+        self.entities[slot].name = name;
+        return true;
+    }
+
+    /// Display name of a live entity; "" for dead, invalid, or unnamed ids.
+    str entityName(EntityId id)
+    {
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return "";
+        if (!self.entities[slot].alive) return "";
+        return self.entities[slot].name;
+    }
+
+    /// First live entity with this display name, or NIL. Empty names never
+    /// match — every unnamed entity would collide.
+    EntityId findByName(str name)
+    {
+        if (name.len == 0) return NIL;
+        for (u32 i = 0; i < self.count; i++)
+        {
+            Entity* e = &self.entities[i];
+            if (e->alive && _nameEq(e->name, name)) return e->id;
+        }
+        return NIL;
     }
 
     // parent = NIL roots the child. Rejects cycles (parent is a descendant).

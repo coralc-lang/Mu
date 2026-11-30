@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Entity display names** — `Entity` gained `name` (a `str` borrowing the
+  scene source text). `Scene::setName`/`entityName`/`findByName` validate
+  the generational handle and only match live entities; `create()` resets
+  the name so recycled slots don't leak the previous entity's identity.
+  `sceneload` dropped its `MuSceneNames`/`MuSceneIds` side table — parent
+  resolution and post-load lookup both go through `findByName`. Covered by
+  `sceneload_test` (Sun/Crate/Floor lookups) and `scene_test` (stale-handle
+  rejection, name cleared on recycle).
 - **Generational entity ids** — `EntityId` is now a handle: low 16 bits
   storage slot, high 16 bits slot generation (`entityIndex`/
   `entityGeneration`/`entityHandle` in `scene/scene.crl`). `Scene` keeps a
