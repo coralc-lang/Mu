@@ -508,6 +508,14 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Physics query visualizers** — `physicsdebug.crl` gained
+  `physicsDebugRay`/`physicsDebugSphereCast`/`physicsDebugOverlap`:
+  each runs the real narrow-phase query and draws the result
+  immediate-mode (green to impact + axes marker on hit, red full
+  sweep on miss; sphere wireframes via the extracted `_sphereWire`
+  helper shared with collider debug). First consumer: the TPS
+  spring-arm boom ray in `flycam` draws when `debug.physics` is on.
+  Render-path only — headless smoke clean, windowed verify pending.
 - **Contact board (per-step fan-out)** — `engine/contactboard.crl`:
   `enginePhysicsStep` now calls `contactBoardUpdate()` after every
   `physicsSystem` tick, draining both contact rings into a stable

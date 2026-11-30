@@ -11,11 +11,14 @@ use scene::scene { Scene, EntityId, Transform };
 use scene::components {
     colliderStore, Collider, COLLIDER_BOX, COLLIDER_SPHERE
 };
-use math::math { Vec3, Vec4, Mat4, F32 };
+use math::math { Vec3, Vec4, Mat4, Quat, F32 };
 use physics::world { PhysicsWorld };
 use physics::contacts { ContactEvent, CONTACT_ADDED };
+use physics::queries {
+    raycast, sphereCast, overlapSphere, RayHit, ShapeCastHit, OverlapHit
+};
 use engine::contactboard { contactBoardPairCount, contactBoardPairAt };
-use render::debug_draw { debugLine };
+use render::debug_draw { debugLine, debugAxes };
 const f32 DEBUG_TWO_PI = 6.2831853f;
 const f32 DEBUG_PI_4 = 0.7853982f;
 
@@ -46,20 +49,9 @@ void _debugBox(Scene* scene, EntityId id, Collider* col, Vec4 color)
                   m.transformPoint(c[edges[i * 2 + 1]]), color);
 }
 
-void _debugSphere(Scene* scene, EntityId id, Collider* col, Vec4 color)
+/// Three orthogonal 8-segment rings approximating a sphere wireframe.
+void _sphereWire(Vec3 ctr, f32 r, Vec4 color)
 {
-    Transform wt;
-    if (!scene->worldTransform(id, &wt)) return;
-    // spheres are rotation-invariant; scale by the largest axis so
-    // non-uniform entity scale still reads correctly
-    f32 r = col->radius;
-    f32 sx = F32::abs(wt.scale.x);
-    f32 sy = F32::abs(wt.scale.y);
-    f32 sz = F32::abs(wt.scale.z);
-    f32 s = sx > sy ? sx : sy;
-    if (sz > s) s = sz;
-    r = r * s;
-    Vec3 ctr = wt.position;
     // three orthogonal rings, 8 segments each
     for (u32 ring = 0; ring < 3; ring++)
     {
@@ -89,6 +81,21 @@ void _debugSphere(Scene* scene, EntityId id, Collider* col, Vec4 color)
             debugLine(p0, p1, color);
         }
     }
+}
+
+void _debugSphere(Scene* scene, EntityId id, Collider* col, Vec4 color)
+{
+    Transform wt;
+    if (!scene->worldTransform(id, &wt)) return;
+    // spheres are rotation-invariant; scale by the largest axis so
+    // non-uniform entity scale still reads correctly
+    f32 r = col->radius;
+    f32 sx = F32::abs(wt.scale.x);
+    f32 sy = F32::abs(wt.scale.y);
+    f32 sz = F32::abs(wt.scale.z);
+    f32 s = sx > sy ? sx : sy;
+    if (sz > s) s = sz;
+    _sphereWire(wt.position, r * s, color);
 }
 
 /// Draws collider wireframes for every live entity plus a flash line
@@ -124,4 +131,78 @@ pub void physicsDebugDraw(Scene* scene)
         if (!scene->worldTransform(ev->b, &wb)) continue;
         debugLine(wa.position, wb.position, contactColor);
     }
+}
+
+// --- query visualizers ---
+// Each runs the real physics query and draws its result through
+// debug_draw: hit = green to the impact point + axes marker, miss =
+// red along the full direction. Call during the frame (after the sim
+// step, before debugDrawFlush) — they are immediate-mode, nothing is
+// stored.
+
+/// Raycast viz. `direction` is the full sweep vector (not normalized);
+/// returns the hit fraction or -1.0 on miss.
+pub f32 physicsDebugRay(PhysicsWorld* world, Vec3 origin, Vec3 direction)
+{
+    if (world == null) return -1.0f;
+    Option<RayHit> hit = raycast(world, origin, direction);
+    if (hit.isSome())
+    {
+        RayHit h = hit.unwrap();
+        debugLine(origin, h.point, Vec4::new(0.2f, 1.0f, 0.4f, 1.0f));
+        debugAxes(h.point, 0.3f);
+        return h.fraction;
+    }
+    debugLine(origin, origin.add(direction),
+        Vec4::new(1.0f, 0.3f, 0.2f, 1.0f));
+    return -1.0f;
+}
+
+/// Sphere-sweep viz at `radius`; draws the path to the contact point
+/// and a wireframe sphere there. Returns penetration depth on hit,
+/// -1.0 on miss.
+pub f32 physicsDebugSphereCast(PhysicsWorld* world, f32 radius,
+    Vec3 origin, Vec3 direction)
+{
+    if (world == null) return -1.0f;
+    Option<ShapeCastHit> hit = sphereCast(world, radius, origin,
+        Quat::identity(), direction);
+    Vec3 end = origin.add(direction);
+    if (hit.isSome())
+    {
+        ShapeCastHit h = hit.unwrap();
+        end = h.contactPoint;
+        debugLine(origin, h.contactPoint,
+            Vec4::new(0.2f, 1.0f, 0.4f, 1.0f));
+        _sphereWire(h.contactPoint, radius,
+            Vec4::new(0.2f, 1.0f, 0.4f, 1.0f));
+        return h.penetrationDepth;
+    }
+    debugLine(origin, end, Vec4::new(1.0f, 0.3f, 0.2f, 1.0f));
+    _sphereWire(end, radius, Vec4::new(1.0f, 0.3f, 0.2f, 1.0f));
+    return -1.0f;
+}
+
+const u32 OVERLAP_VIZ_CAP = 16;
+
+/// Overlap-sphere viz: wireframe at `center` plus a line from center to
+/// each overlapped entity's world position. Returns total overlaps
+/// found (may exceed the drawn cap).
+pub u32 physicsDebugOverlap(Scene* scene, PhysicsWorld* world,
+    Vec3 center, f32 radius)
+{
+    if (scene == null || world == null) return 0;
+    OverlapHit[OVERLAP_VIZ_CAP] hits;
+    u32 total = overlapSphere(world, radius, center, &hits[0],
+        OVERLAP_VIZ_CAP);
+    _sphereWire(center, radius, Vec4::new(0.4f, 0.8f, 1.0f, 1.0f));
+    u32 shown = total < OVERLAP_VIZ_CAP ? total : OVERLAP_VIZ_CAP;
+    for (u32 i = 0; i < shown; i++)
+    {
+        Transform wt;
+        if (!scene->worldTransform(hits[i].entity, &wt)) continue;
+        debugLine(center, wt.position,
+            Vec4::new(1.0f, 0.7f, 0.2f, 1.0f));
+    }
+    return total;
 }

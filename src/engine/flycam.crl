@@ -15,7 +15,8 @@ use render::camera { Camera };
 use scene::scene { Scene, EntityId, Transform, NIL };
 use physics::world { PhysicsWorld };
 use physics::queries { raycast, RayHit };
-use core::cvar { cvarGetFloat, cvarFind };
+use core::cvar { cvarGetFloat, cvarFind, cvarGetBool };
+use engine::physicsdebug { physicsDebugRay };
 
 /// Look sensitivity in radians per pixel of mouse delta.
 pub const f32 FLYCAM_LOOK_SENS = 0.0026f;
@@ -365,6 +366,9 @@ pub void flyCamUpdate(InputState* input, f32 dt)
             Vec3 boom = forward.scale(-MuFlyCam.orbitDist);
             Option<RayHit> hit = raycast(
                 MuFlyCam.physics, MuFlyCam.orbitTarget, boom);
+            if (cvarGetBool("debug.physics"))
+                physicsDebugRay(MuFlyCam.physics, MuFlyCam.orbitTarget,
+                    boom);
             if (hit.isSome())
             {
                 f32 hitDist = hit.unwrap().fraction * MuFlyCam.orbitDist;

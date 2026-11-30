@@ -172,8 +172,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Debug draw (`render/debug_draw.crl`): `debugLine`/`debugBox`/
   `debugAxes`/`debugGrid` via transient buffers + own cooked shader.
   Collider wireframes + new-contact flashes shipped via
-  `engine/physicsdebug.crl` behind the `debug.physics` cvar. Remaining:
-  query visualizers
+  `engine/physicsdebug.crl` behind the `debug.physics` cvar, plus
+  query visualizers (`physicsDebugRay`/`SphereCast`/`Overlap` — run the
+  real query, draw hit/miss through debug_draw; the TPS spring-arm ray
+  is drawn when the cvar is on). Windowed verify pending
 - [x] Render: frustum culling in `extractDrawList` (sphere-vs-frustum reject
   before submit — biggest available render win) — windowed verify pending
 - [ ] Render: directional shadow maps with PCF, then cascaded shadows
