@@ -40,8 +40,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 ## Lane: core / debug — `src/core/` + console/overlay (foundation+)
 
 - [~] CVars (`core/cvar.crl`): typed registry, `MU_CVAR_*` env overrides,
-  `MU_CVARS=1` dump. Remaining: console command binding (`cvar set` from the
-  debug console once it exists), per-frame change callbacks
+  `MU_CVARS=1` dump, `cvarWatch` change callbacks (fire on every
+  successful set, case-insensitive, ≤32 watchers). Remaining: console
+  command binding (`cvar set` from the debug console once it exists)
 - [~] Profiler (`core/profiler.crl`): named CPU zones gated by
   `prof.enabled`, teardown dump. Remaining: GPU zones, frame-time plot data,
   per-zone call graphs

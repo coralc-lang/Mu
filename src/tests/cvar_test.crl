@@ -3,8 +3,18 @@ use core::cvar {
     cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr,
     cvarGetBool, cvarGetInt, cvarGetFloat, cvarGetStr,
     cvarSet, cvarSetBool, cvarSetInt, cvarSetFloat, cvarSetStr,
-    cvarFind, cvarCount, CVAR_BOOL, CVAR_INT, CVAR_FLOAT, CVAR_STR
+    cvarFind, cvarCount, cvarWatch,
+    CVAR_BOOL, CVAR_INT, CVAR_FLOAT, CVAR_STR
 };
+
+u32 MuCvarWatchCalls = 0;
+str MuCvarWatchLastName = "";
+
+void _countWatch(rawptr ctx, str name)
+{
+    MuCvarWatchCalls = MuCvarWatchCalls + 1;
+    MuCvarWatchLastName = name;
+}
 
 pub void runCvar()
 {
@@ -65,6 +75,23 @@ pub void runCvar()
     // compile-time — just ensure they are distinct
     check(CVAR_BOOL != CVAR_INT && CVAR_INT != CVAR_FLOAT &&
         CVAR_FLOAT != CVAR_STR, "kind consts distinct");
+
+    // change watchers: fire on every successful set path, stay silent on
+    // rejected sets and unrelated cvars
+    check(!cvarWatch("missing.cvar", null, _countWatch),
+        "watch on unknown name rejected");
+    check(cvarWatch("test.num", null, _countWatch), "watch registered");
+    MuCvarWatchCalls = 0;
+    check(cvarSetInt("test.num", 1), "watched setInt");
+    check(MuCvarWatchCalls == 1, "watcher fired once");
+    check(cvarSet("TEST.NUM", "2") && MuCvarWatchCalls == 2,
+        "watcher fires case-insensitively");
+    check(cvarSetFloat("test.num", 1.0f) == false &&
+        MuCvarWatchCalls == 2, "kind-mismatch set does not notify");
+    check(cvarSet("no.such", "1") == false && MuCvarWatchCalls == 2,
+        "unknown cvar does not notify");
+    check(cvarSetStr("test.name", "x") && MuCvarWatchCalls == 2,
+        "unwatched cvar silent");
 
     suiteEnd();
 }

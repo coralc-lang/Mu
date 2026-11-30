@@ -67,8 +67,11 @@ deterministic FNV-1a state hash for replay comparison; covered by
 Done by agent 1: **engine lane — deterministic headless frame-step API**
 (`Loop::step(n)`; replay/frame-step entry point). Covered by `engine_test`.
 
+Done by agent 1: **core lane — cvar change watchers** — `cvarWatch`
+callback table fired on every successful set; covered by `cvar_test`.
+
 Current picked task by agent 1: **platform lane — mouse capture/clip**
-(SDL relative mouse mode + flycam auto-engage).
+(SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 
 ## Repos and boundaries
 

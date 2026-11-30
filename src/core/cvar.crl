@@ -34,6 +34,21 @@ pub struct Cvar
 Cvar[CVAR_MAX] MuCvars;
 u32 MuCvarCount = 0;
 
+/// Change watchers: fired synchronously after any successful set on the
+/// named cvar. Watchers exist so per-frame systems (renderer state,
+/// gameplay tuning) can react without polling every cvar every frame.
+pub const u32 CVAR_WATCH_MAX = 32;
+
+pub struct CvarWatch
+{
+    str name;
+    rawptr ctx;
+    void(rawptr, str) fn;
+}
+
+CvarWatch[CVAR_WATCH_MAX] MuCvarWatches;
+u32 MuCvarWatchCount = 0;
+
 /// Case-insensitive lookup; -1 when absent.
 pub i32 cvarFind(str name)
 {
@@ -222,6 +237,30 @@ pub bool cvarAddStr(str name, str def)
     return true;
 }
 
+/// Registers a change watcher on an existing cvar; the callback receives
+/// the watcher ctx and the cvar name. False on unknown name or a full
+/// table. Fires on every successful set, including sets to the same value.
+pub bool cvarWatch(str name, rawptr ctx, void(rawptr, str) fn)
+{
+    if (MuCvarWatchCount >= CVAR_WATCH_MAX || cvarFind(name) < 0)
+        return false;
+    MuCvarWatches[MuCvarWatchCount] = CvarWatch {
+        .name = _dupStr(name), .ctx = ctx, .fn = fn
+    };
+    MuCvarWatchCount = MuCvarWatchCount + 1;
+    return true;
+}
+
+/// Fires every watcher registered on `name` (case-insensitive).
+void _cvarNotify(str name)
+{
+    for (u32 k = 0; k < MuCvarWatchCount; k++)
+    {
+        if (equalsIgnoreCase(MuCvarWatches[k].name, name))
+            MuCvarWatches[k].fn(MuCvarWatches[k].ctx, name);
+    }
+}
+
 /// Sets a cvar from a string, parsed per its kind. False when unknown.
 pub bool cvarSet(str name, str value)
 {
@@ -232,6 +271,7 @@ pub bool cvarSet(str name, str value)
     else if (c->kind == CVAR_INT) c->i = _parseI32(value);
     else if (c->kind == CVAR_FLOAT) c->f = _parseF32(value);
     else if (c->kind == CVAR_STR) c->s = _dupStr(trim(value));
+    _cvarNotify(name);
     return true;
 }
 
@@ -241,6 +281,7 @@ pub bool cvarSetBool(str name, bool v)
     i32 k = cvarFind(name);
     if (k < 0 || MuCvars[k].kind != CVAR_BOOL) return false;
     MuCvars[k].b = v;
+    _cvarNotify(name);
     return true;
 }
 
@@ -249,6 +290,7 @@ pub bool cvarSetInt(str name, i32 v)
     i32 k = cvarFind(name);
     if (k < 0 || MuCvars[k].kind != CVAR_INT) return false;
     MuCvars[k].i = v;
+    _cvarNotify(name);
     return true;
 }
 
@@ -257,6 +299,7 @@ pub bool cvarSetFloat(str name, f32 v)
     i32 k = cvarFind(name);
     if (k < 0 || MuCvars[k].kind != CVAR_FLOAT) return false;
     MuCvars[k].f = v;
+    _cvarNotify(name);
     return true;
 }
 
@@ -265,6 +308,7 @@ pub bool cvarSetStr(str name, str v)
     i32 k = cvarFind(name);
     if (k < 0 || MuCvars[k].kind != CVAR_STR) return false;
     MuCvars[k].s = _dupStr(v);
+    _cvarNotify(name);
     return true;
 }
 

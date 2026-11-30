@@ -458,6 +458,13 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Cvar change watchers** — `cvarWatch(name, ctx, fn)` registers a
+  `void(rawptr, str)` callback (≤32, fixed table) fired synchronously
+  after every successful `cvarSet*` on that name, case-insensitive.
+  Kind-mismatch and unknown-name sets stay silent; env overrides at
+  registration don't notify (no watchers can exist yet). Gives
+  per-frame systems a push path instead of polling the whole table.
+  Covered by `cvar_test`.
 - **Character controller coverage** — `physics/character.crl` (CharacterVirtual
   capsule) gained `characterGroundVelocity` / `characterGroundBody` for
   moving-platform queries, and `physics_test` now exercises the full loop:
