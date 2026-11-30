@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Deterministic frame-step API** — `Loop::step(n)` advances exactly n
+  fixed sim+present pairs with no wall-clock reads, accumulator, or
+  platform pump; `run()`/`frame()` remain the interactive paths. This is
+  the entry point replay tests and frame-step debugging build on.
+  Covered by `engine_test`.
+- **Gaps log** — `Mu_docs/GAPS.md` records language/compiler/library
+  limitations and their workarounds; `AGENTS.md` requires an entry per
+  discovery.
 - **Frustum culling** — `extractDrawList` rejects draw items whose mesh
   bounds sphere misses the camera frustum. `MeshRecord` gained
   `boundsCenter`/`boundsRadius` (radius < 0 = unbounded, always drawn);

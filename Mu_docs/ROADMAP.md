@@ -120,8 +120,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Gameplay cameras (`engine/flycam.crl`): fly + FPS modes + orbit +
   third-person follow (`flyCamFollow`), `camera.controller` cvar.
   Remaining: editor camera, camera shake/spring arm polish
-- [ ] Engine loop: deterministic headless frame-step API for replays/tests
-  (fixed-timestep accumulator exists; needs a step-N-frames entry point)
+- [x] Engine loop: deterministic headless frame-step API for replays/tests
+  — `Loop::step(n)` runs n fixed sim+present pairs with no wall-clock or
+  platform pump; covered by `engine_test`
 - [ ] Engine: scene writer round-trip integration (depends on scene lane)
 
 ## Lane: assets — `src/assets/` (active, M5)

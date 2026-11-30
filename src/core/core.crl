@@ -193,6 +193,21 @@ pub struct Loop
         self.running = false;
     }
 
+    /// Advances exactly `frames` fixed steps, each followed by a present.
+    /// No wall-clock reads, no platform pump, no accumulator — the
+    /// deterministic entry point for replays, frame-step debugging, and
+    /// headless tests. `run()` remains the interactive path.
+    void step(u64 frames)
+    {
+        u64 i = 0;
+        while (i < frames)
+        {
+            self._simulate(self.dt);
+            self._present();
+            i++;
+        }
+    }
+
     /// Runs until the platform or a script asks the engine to quit.
     void runUntilQuit()
     {

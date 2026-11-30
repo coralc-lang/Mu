@@ -72,3 +72,4 @@ with descriptive labels over few big ones.
 | `physics_test` | Jolt world lifecycle, gravity integration, contacts, sensors |
 | `profiler_test` | zone begin/end nesting, call counts, dump |
 | `render_test` | `Frustum::intersectsSphere`, `extractDrawList` culling, unbounded meshes |
+| `engine_test` | `Loop::step(n)` deterministic frame stepping, tick/present counts |

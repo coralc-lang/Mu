@@ -1,0 +1,66 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3 };
+use scene::scene { Scene, Entity, EntityId, Transform };
+use render::render { Renderer, nullRenderer };
+use core::core { Loop };
+
+Entity[8] MuEngineEntities;
+EntityId[8] MuEngineAliveIds;
+u32[8] MuEngineAlivePos;
+
+u64 MuEngineTestPhysicsCalls = 0;
+
+void _countPhysics(rawptr ctx, f32 dt)
+{
+    MuEngineTestPhysicsCalls = MuEngineTestPhysicsCalls + 1;
+}
+
+pub void runEngine()
+{
+    suiteBegin("engine");
+
+    Scene scene = Scene::new(MuEngineEntities, MuEngineAliveIds,
+        MuEngineAlivePos, 8);
+    Option<EntityId> created = scene.create();
+    check(created.isSome(), "engine test entity created");
+    EntityId e = created.unwrap();
+    Transform t = Transform::zero();
+    t.position = Vec3::new(1.0f, 2.0f, 3.0f);
+    scene.setLocal(e, t);
+
+    MuEngineTestPhysicsCalls = 0;
+    Renderer renderer = nullRenderer();
+    Loop sim = Loop::new(&scene, &renderer, null, _countPhysics);
+
+    // step() runs fixed sim+present pairs with no clock or platform pump.
+    sim.step(5);
+    check(sim.simTicks == 5, "step ran 5 sim ticks");
+    check(sim.frameCount == 5, "step ran 5 presents");
+    check(MuEngineTestPhysicsCalls == 5, "physics stepped once per tick");
+    check(sim.accumulator == 0.0, "step leaves accumulator untouched");
+
+    // The sim half really ran: world transforms were composed by update().
+    Transform world;
+    check(scene.worldTransform(e, &world), "world transform available");
+    check(world.position.x == 1.0f && world.position.z == 3.0f,
+        "step composed entity transform");
+
+    // Zero frames is a no-op; counts do not move.
+    sim.step(0);
+    check(sim.simTicks == 5 && sim.frameCount == 5,
+        "step(0) is a no-op");
+
+    // A second loop stepped identically lands on identical counters —
+    // the API carries no hidden wall-clock state between loops.
+    Scene scene2 = Scene::new(MuEngineEntities, MuEngineAliveIds,
+        MuEngineAlivePos, 8);
+    Renderer renderer2 = nullRenderer();
+    Loop sim2 = Loop::new(&scene2, &renderer2, null, _countPhysics);
+    u64 callsBefore = MuEngineTestPhysicsCalls;
+    sim2.step(3);
+    check(sim2.simTicks == 3 && sim2.frameCount == 3
+        && MuEngineTestPhysicsCalls == callsBefore + 3,
+        "second loop steps independently");
+
+    suiteEnd();
+}
