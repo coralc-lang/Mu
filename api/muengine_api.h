@@ -43,6 +43,14 @@ typedef struct MuBitsetRet
     uintptr_t nbits;
 } MuBitsetRet;
 
+typedef struct ScriptEvent
+{
+    uint64_t nameHash;
+    uint64_t payload;
+    uint64_t frame;
+    int used;
+} ScriptEvent;
+
 /* ---- mualloc: allocator bridge, traps ---- */
 uintptr_t __mu_alloc(uintptr_t size);
 uintptr_t __mu_realloc(uintptr_t ptr, uintptr_t size);
@@ -222,6 +230,11 @@ uintptr_t __mu_render_ready(void);
 uintptr_t __mu_debug_line(uintptr_t aPtr, uintptr_t bPtr, uintptr_t colorPtr);
 uintptr_t __mu_debug_grid(uintptr_t centerPtr, uintptr_t sizeBits, uintptr_t stepBits, uintptr_t colorPtr);
 uintptr_t __mu_debug_axes(uintptr_t posPtr, uintptr_t scaleBits);
+/* ---- events:  ---- */
+uintptr_t __mu_event_emit(uintptr_t p, uintptr_t l, uintptr_t payload);
+uintptr_t __mu_event_poll(uintptr_t out);
+uintptr_t __mu_event_pending(void);
+uintptr_t __mu_event_clear(void);
 
 #ifdef __cplusplus
 }

@@ -169,6 +169,19 @@ init (verts accumulate unflushed, bounded).
 | `__mu_debug_grid` | `Vec3*` center, size f32 bits, step f32 bits, `Vec4*` color → 0/1 | XZ ground grid |
 | `__mu_debug_axes` | `Vec3*` pos, scale f32 bits → 0/1 | RGB axis triad |
 
+## Events (`events.crl`)
+
+Named event ring, FIFO, capacity 64, drop-oldest on overflow. Engine
+emitters pass `Loop::frameCount` via `eventEmit`; scripts emit with
+frame 0.
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_event_emit` | name ptr,len, payload u64 → 0/1 | name hashed FNV-1a-64 |
+| `__mu_event_poll` | out ptr → 0/1 | copies `{u64 nameHash, u64 payload, u64 frame, u64 used}` (32 bytes), oldest first |
+| `__mu_event_pending` | → count | |
+| `__mu_event_clear` | → 0 | drains the ring |
+
 ## String conventions (`moduleapi.crl`)
 
 - **In**: string args are two `usize` values — byte pointer, then

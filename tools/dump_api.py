@@ -30,6 +30,7 @@ API_FILES = [
     "physicsapi.crl",  # physics world / body / character access
     "moduleapi.crl",   # assets / input / actions / cvars access
     "renderapi.crl",   # debug draw + renderer state
+    "events.crl",      # script event ring + dynsyms
 ]
 
 # Coral scalar -> C type. Everything pointer-sized crosses as uintptr_t.

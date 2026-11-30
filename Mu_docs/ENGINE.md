@@ -508,6 +508,15 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Script events + asset eviction** — `script/events.crl`: 64-slot
+  named-event ring (FNV name hash + u64 payload + frame stamp),
+  drop-oldest overflow, `eventEmit`/`eventEmitHash`/`eventPeek`/
+  `eventPoll`/`eventPending`/`eventClear` plus `__mu_event_{emit,poll,
+  pending,clear}` dynsyms; `eventsInit` wired in `scriptBoot`. Assets:
+  registry dead slots now recycle — `AssetEntry.freeNext` +
+  `MuAssetFreeHead` free list fed by `assetRelease`-to-zero, and new
+  `assetEvictIdle()` sweeps refcount-0 entries that aren't anyone's
+  dependency (unload hook runs, slot freed). Covered by `assets_test`.
 - **Frame limiter** — `render.maxFps` cvar (float, 0 = unlimited)
   drives `Loop.maxFps`; `frame()` paces itself to the frame budget via
   `_paceUntil` (SDL_Delay for whole ms through new

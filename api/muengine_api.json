@@ -82,6 +82,27 @@
           "name": "nbits"
         }
       ]
+    },
+    {
+      "name": "ScriptEvent",
+      "fields": [
+        {
+          "type": "u64",
+          "name": "nameHash"
+        },
+        {
+          "type": "u64",
+          "name": "payload"
+        },
+        {
+          "type": "u64",
+          "name": "frame"
+        },
+        {
+          "type": "bool",
+          "name": "used"
+        }
+      ]
     }
   ],
   "functions": [
@@ -2618,6 +2639,48 @@
           "name": "scaleBits"
         }
       ]
+    },
+    {
+      "name": "__mu_event_emit",
+      "module": "events",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "payload"
+        }
+      ]
+    },
+    {
+      "name": "__mu_event_poll",
+      "module": "events",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_event_pending",
+      "module": "events",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_event_clear",
+      "module": "events",
+      "returns": "usize",
+      "params": []
     }
   ]
 }

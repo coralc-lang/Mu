@@ -11,6 +11,7 @@
 // scriptLoadConfigured() for the load attempt, wires scriptSystem onto
 // the Loop via scriptContext(), and calls scriptShutdown() on teardown.
 
+use script::events { eventsInit };
 use script::sceneapi { sceneApiBind, _sceneCreate, _sceneAlive, _sceneCount, _sceneDestroy, _sceneSetParent,
     __mu_scene_create, __mu_scene_alive, __mu_scene_count, __mu_scene_destroy,
     __mu_scene_set_parent, __mu_scene_get_transform, __mu_scene_set_transform,
@@ -113,6 +114,7 @@ pub void scriptBoot(Scene* scene)
     MuBindings.addFunction(hashStr("__mu_memset"),  Native::MemSetFn  { .f = __mu_memset });
     MuBindings.addFunction(hashStr("__mu_trap"),    Native::TrapFn    { .f = __mu_trap });
     sceneApiBind(scene);
+    eventsInit();
     MuBindings.addFunction(hashStr("scene.create"),     Native::IdFn     { .f = _sceneCreate });
     MuBindings.addFunction(hashStr("scene.alive"),      Native::IdPredFn { .f = _sceneAlive });
     MuBindings.addFunction(hashStr("scene.count"),      Native::CountFn  { .f = _sceneCount });

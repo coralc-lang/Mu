@@ -38,10 +38,12 @@ pub struct AssetEntry
     bool alive;
     u32 depCount;             // live entries in `deps`
     str[ASSET_DEP_CAP] deps;  // canonical paths this asset depends on
+    i32 freeNext;             // next dead slot on the free list, -1 end
 }
 
 AssetEntry[ASSET_MAX] MuAssets;
 u32 MuAssetCount = 0;
+i32 MuAssetFreeHead = -1;
 
 str _emptyStr()
 {
@@ -149,11 +151,21 @@ pub i32 assetFind(str key)
 /// full or `path` is empty. Re-registering is a no-op returning the index.
 pub i32 assetRegister(str path, AssetType type)
 {
-    if (path.len == 0 || MuAssetCount >= ASSET_MAX) return -1;
     i32 existing = assetFind(path);
     if (existing >= 0) return existing;
 
-    u32 i = MuAssetCount;
+    u32 i;
+    if (MuAssetFreeHead >= 0)
+    {
+        i = (u32)MuAssetFreeHead;
+        MuAssetFreeHead = MuAssets[i].freeNext;
+    }
+    else
+    {
+        if (MuAssetCount >= ASSET_MAX) return -1;
+        i = MuAssetCount;
+        MuAssetCount = MuAssetCount + 1;
+    }
     MuAssets[i].path = path;
     MuAssets[i].alias = _emptyStr();
     MuAssets[i].guid = assetGuidResolve(path);
@@ -164,7 +176,7 @@ pub i32 assetRegister(str path, AssetType type)
     MuAssets[i].loaded = false;
     MuAssets[i].alive = true;
     MuAssets[i].depCount = 0;
-    MuAssetCount = MuAssetCount + 1;
+    MuAssets[i].freeNext = -1;
     return (i32)i;
 }
 
@@ -212,6 +224,9 @@ pub i32 assetRelease(str key)
         MuAssets[idx].loaded = false;
         MuAssets[idx].data = null;
         MuAssets[idx].unload = null;
+        // slot goes on the free list for assetRegister to reuse
+        MuAssets[idx].freeNext = MuAssetFreeHead;
+        MuAssetFreeHead = idx;
     }
     return (i32)MuAssets[idx].refcount;
 }
@@ -294,4 +309,43 @@ pub u32 assetCount()
     for (u32 i = 0; i < MuAssetCount; i++)
         if (MuAssets[i].alive) n++;
     return n;
+}
+
+/// True when any live entry lists `path` (canonical) as a dependency.
+bool _isDepTarget(str canon)
+{
+    for (u32 i = 0; i < MuAssetCount; i++)
+    {
+        if (!MuAssets[i].alive) continue;
+        for (u32 d = 0; d < MuAssets[i].depCount; d++)
+            if (MuAssets[i].deps[d].equals(canon)) return true;
+    }
+    return false;
+}
+
+/// Evicts live entries nobody references: refcount 0, and not listed as
+/// a dependency by any other live entry. Runs the unload hook when set.
+/// Returns the number evicted. Dependent edges pointing at an evicted
+/// path simply stop resolving (assetFind misses), same as a path that
+/// was never registered.
+pub u32 assetEvictIdle()
+{
+    u32 evicted = 0;
+    for (u32 i = 0; i < MuAssetCount; i++)
+    {
+        if (!MuAssets[i].alive || MuAssets[i].refcount != 0) continue;
+        if (_isDepTarget(MuAssets[i].path)) continue;
+        void(rawptr) unloadFn = MuAssets[i].unload;
+        rawptr payload = MuAssets[i].data;
+        if (unloadFn != null) unloadFn(payload);
+        MuAssets[i].alive = false;
+        MuAssets[i].loaded = false;
+        MuAssets[i].data = null;
+        MuAssets[i].unload = null;
+        MuAssets[i].depCount = 0;
+        MuAssets[i].freeNext = MuAssetFreeHead;
+        MuAssetFreeHead = (i32)i;
+        evicted++;
+    }
+    return evicted;
 }

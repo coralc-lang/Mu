@@ -1,0 +1,123 @@
+// Script events — named, payload-carrying event ring with deterministic
+// FIFO dispatch. Scripts emit via __mu_event_emit and drain via
+// __mu_event_poll; engine systems can subscribe by draining the same
+// ring on their own cadence. Fixed capacity, drop-oldest on overflow —
+// same policy as the contact ring.
+
+use core::hash { hashStr };
+
+pub const u32 EVENT_CAPACITY = 64;
+
+pub struct ScriptEvent
+{
+    u64 nameHash;    // FNV-1a-64 of the event name (canonical symbol)
+    u64 payload;     // caller-defined bits (entity id, flags, ...)
+    u64 frame;       // Loop frameCount at emit time (0 before loop)
+    bool used;
+}
+
+ScriptEvent[EVENT_CAPACITY] MuEvents;
+u32 MuEventHead = 0;
+u32 MuEventCount = 0;
+
+pub void eventsInit()
+{
+    for (u32 i = 0; i < EVENT_CAPACITY; i++) MuEvents[i].used = false;
+    MuEventHead = 0;
+    MuEventCount = 0;
+}
+
+/// Emits `name` with `payload`. Name is hashed once per call — callers
+/// on hot paths should cache the hash and use eventEmitHash.
+bool eventEmit(str name, u64 payload, u64 frame)
+{
+    return eventEmitHash(hashStr(name), payload, frame);
+}
+
+bool eventEmitHash(u64 nameHash, u64 payload, u64 frame)
+{
+    if (MuEventCount >= EVENT_CAPACITY)
+    {
+        // drop oldest: advance head, reuse its slot
+        MuEvents[MuEventHead].used = false;
+        MuEventHead = (MuEventHead + 1) % EVENT_CAPACITY;
+        MuEventCount = MuEventCount - 1;
+    }
+    u32 slot = (MuEventHead + MuEventCount) % EVENT_CAPACITY;
+    MuEvents[slot].nameHash = nameHash;
+    MuEvents[slot].payload = payload;
+    MuEvents[slot].frame = frame;
+    MuEvents[slot].used = true;
+    MuEventCount = MuEventCount + 1;
+    return true;
+}
+
+/// Oldest-first peek without removing. Index 0 = next to dispatch.
+bool eventPeek(u32 index, ScriptEvent* out)
+{
+    if (index >= MuEventCount) return false;
+    u32 slot = (MuEventHead + index) % EVENT_CAPACITY;
+    *out = MuEvents[slot];
+    return true;
+}
+
+/// Removes and returns the oldest event; false when empty.
+bool eventPoll(ScriptEvent* out)
+{
+    if (MuEventCount == 0) return false;
+    *out = MuEvents[MuEventHead];
+    MuEvents[MuEventHead].used = false;
+    MuEventHead = (MuEventHead + 1) % EVENT_CAPACITY;
+    MuEventCount = MuEventCount - 1;
+    return true;
+}
+
+u32 eventPending() { return MuEventCount; }
+
+void eventClear()
+{
+    for (u32 i = 0; i < EVENT_CAPACITY; i++) MuEvents[i].used = false;
+    MuEventHead = 0;
+    MuEventCount = 0;
+}
+
+// ---- __mu_* dynsym surface ----
+
+str _evtStr(usize ptr, usize len)
+{
+    if (ptr == 0) return str::fromParts(null, 0);
+    return str::fromParts((u8*)ptr, len);
+}
+
+// name ptr,len + u64 payload -> 1 emitted / 0 bad args. Frame stamps 0;
+// engine-side emitters pass Loop::frameCount via eventEmit.
+#[[no_mangle]]
+pub usize __mu_event_emit(usize p, usize l, usize payload)
+{
+    if (p == 0) return 0;
+    return eventEmit(_evtStr(p, l), (u64)payload, 0) ? 1 : 0;
+}
+
+// Copies the oldest ScriptEvent into out (32-byte struct:
+// u64 nameHash, u64 payload, u64 frame, u64 used) -> 1/0.
+#[[no_mangle]]
+pub usize __mu_event_poll(usize out)
+{
+    if (out == 0) return 0;
+    ScriptEvent ev;
+    if (!eventPoll(&ev)) return 0;
+    u64* d = (u64*)out;
+    d[0] = ev.nameHash; d[1] = ev.payload; d[2] = ev.frame;
+    d[3] = ev.used ? 1 : 0;
+    return 1;
+}
+
+#[[no_mangle]]
+pub usize __mu_event_pending() { return (usize)MuEventCount; }
+
+#[[no_mangle]]
+pub usize __mu_event_clear()
+{
+    eventClear();
+    return 0;
+}
