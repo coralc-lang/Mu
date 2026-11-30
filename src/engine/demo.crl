@@ -1,7 +1,8 @@
 /* First playable demo scene: cooked lit shader, primitive meshes, materials,
- * two MeshRenderer entities, and an orbiting camera. It owns only the demo
- * uniform plumbing (view/projection/light); generic per-draw uniforms live in
- * render/bgfx.crl. Started after bgfx is up; safe to skip headless. */
+ * Jolt-driven cube/ground bodies, scene lighting, and a fly camera. It owns
+ * only the demo uniform plumbing (view/projection/light); generic per-draw
+ * uniforms live in render/bgfx.crl. Started after bgfx is up; safe to skip
+ * headless. */
 
 use math::math { Vec3, Vec4, Quat, Mat4, F32 };
 use scene::scene { Scene, EntityId, Transform, NIL };
@@ -10,6 +11,8 @@ use scene::components {
     LIGHT_DIRECTIONAL, LIGHT_POINT
 };
 use platform::platform { platformWidth, platformHeight, platformInput };
+use engine::state { MuPhysics };
+use physics::body { addBox };
 use engine::flycam {
     flyCamAttach, flyCamUpdate, flyCamDetach, flyCamSetMode,
     FLYCAM_MODE_FPS, FLYCAM_MODE_ORBIT
@@ -160,17 +163,32 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
     materialSetBaseColor(cubeMaterial, Vec4::new(1.0f, 0.55f, 0.2f, 1.0f));
     materialSetBaseColor(groundMaterial, Vec4::new(0.25f, 0.28f, 0.34f, 1.0f));
 
-    if (_demoSpawn(scene, INVALID_MESH, PRIM_CUBE, cubeMaterial,
-            Vec3::new(0.0f, 0.8f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f)) == NIL)
+    EntityId cubeId = _demoSpawn(scene, INVALID_MESH, PRIM_CUBE, cubeMaterial,
+        Vec3::new(0.0f, 3.0f, 0.0f), Vec3::new(0.8f, 0.8f, 0.8f));
+    if (cubeId == NIL)
     {
         println("[mu:error] demo: cube entity failed");
         return false;
     }
-    if (_demoSpawn(scene, INVALID_MESH, PRIM_CUBE, groundMaterial,
-            Vec3::new(0.0f, -0.25f, 0.0f), Vec3::new(6.0f, 0.25f, 6.0f)) == NIL)
+    EntityId groundId = _demoSpawn(scene, INVALID_MESH, PRIM_CUBE, groundMaterial,
+        Vec3::new(0.0f, -0.25f, 0.0f), Vec3::new(6.0f, 0.25f, 6.0f));
+    if (groundId == NIL)
     {
         println("[mu:error] demo: ground entity failed");
         return false;
+    }
+
+    // Jolt mirrors the render meshes: static ground slab, dynamic cube
+    // dropped from above. physicsSystem writes simulated transforms back
+    // into the scene each tick, so extract sees the settled pose.
+    if (MuPhysics.started)
+    {
+        bool bodiesOk = addBox(&MuPhysics, groundId,
+            Vec3::new(3.0f, 0.125f, 3.0f), false).isOk();
+        bodiesOk = addBox(&MuPhysics, cubeId,
+            Vec3::new(0.4f, 0.4f, 0.4f), true).isOk() && bodiesOk;
+        if (!bodiesOk)
+            println("[mu:error] demo: physics body creation failed");
     }
 
     // Scene-driven lighting: a warm directional sun plus one point light.
@@ -221,7 +239,7 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
 
     DemoReady = true;
     demoUpdate(null, 0.0f);
-    println("[mu] demo: lit cube on ground, view=0 (RMB+mouse look, WASD, Space/Ctrl, wheel=speed)");
+    println("[mu] demo: lit cube drops onto Jolt ground, view=0 (RMB+mouse look, WASD, Space/Ctrl, wheel=speed)");
     return true;
 }
 

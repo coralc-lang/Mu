@@ -123,9 +123,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: engine — `src/engine/` (active)
 
-- [ ] 3D demo: lit cube on the Jolt ground with movable camera — validate
-  physics↔render sync end-to-end (demo exists; needs the playable loop
-  below to be real)
+- [~] 3D demo: lit cube dropped onto the Jolt ground with movable camera —
+  `addBox` bodies under the demo meshes, physics step writes transforms
+  back for extract. Windowed verify of the visible drop/settle pending
 - [~] Gameplay cameras (`engine/flycam.crl`): fly + FPS modes + orbit +
   third-person follow (`flyCamFollow`), `camera.controller` cvar.
   Remaining: editor camera, camera shake/spring arm polish
@@ -250,7 +250,8 @@ lane should ride along with every other lane per AGENTS.md):
    shadow maps.
 3. **physics**: joints, then the Jolt character controller (contact-point
    data stays blocked on JoltC manifolds).
-4. **engine**: playable 3D demo loop.
+4. **engine**: windowed verify of the demo drop/settle, then gameplay
+   depth on the loop.
 5. **tests**: coverage gaps per lane as subsystems land.
 6. **assets**: next loader (cgltf glTF) and GUID sidecars; windowed verify
    for the stb texture path.

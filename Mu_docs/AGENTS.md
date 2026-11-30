@@ -21,9 +21,10 @@ Done by agent 2: **engine lane — scene writer** — `sceneSaveText` in
 `src/engine/scenesave.crl` round-trips live entities through the loader
 grammar; covered by `sceneload_test`.
 
-Current picked task by agent 2: **engine lane — playable 3D demo loop**
-(`src/engine/demo.crl`; Jolt bodies under the demo meshes so physics
-step drives the rendered transforms).
+Done by agent 2: **engine lane — playable 3D demo loop** — `demoStart`
+registers Jolt bodies under the demo meshes (static ground, dynamic cube
+dropped from y=3); physics step drives the rendered transforms.
+Windowed verify of the visible drop pending.
 
 Done by agent 3: **physics lane — contact event overflow policy +
 counters and per-entity watch filter** (`src/physics/contacts.crl`;

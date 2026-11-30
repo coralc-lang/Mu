@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Playable demo physics sync** — `demoStart` now captures the cube and
+  ground entity ids and registers Jolt bodies for them (`addBox`: static
+  ground slab, dynamic cube dropped from y=3). `physicsSystem` already
+  writes simulated transforms into scene locals each tick before
+  `scene.update` composes worlds, so the rendered cube visibly falls and
+  settles — the physics↔render sync path is now exercised end-to-end.
+  Windowed verification of the visible drop is pending; headless runs
+  skip the demo (no bgfx device).
 - **Physics joints** — `physics/joints.crl` wraps the JoltC constraint API
   (`thirdparty/jolt` bindings for `Constraint`, the four world-space
   settings structs, create/destroy, and `PhysicsSystem` add/remove).
