@@ -1,10 +1,18 @@
 use tests::harness { suiteBegin, suiteEnd, check };
 use math::math { Vec3, Quat };
-use scene::scene { Scene, Entity, EntityId, Transform, NIL };
+use scene::scene { Scene, Entity, EntityId, Transform, NIL, entityIndex, entityGeneration };
 
 Entity[64] MuTestEntities;
 EntityId[64] MuTestAliveIds;
 u32[64] MuTestAlivePos;
+bool MuSceneDestroyHookCalled = false;
+EntityId MuSceneDestroyHookId = NIL;
+
+void _sceneDestroyHook(EntityId id)
+{
+    MuSceneDestroyHookCalled = true;
+    MuSceneDestroyHookId = id;
+}
 
 pub void runScene()
 {
@@ -12,6 +20,7 @@ pub void runScene()
 
     Scene scene = Scene::new(MuTestEntities, MuTestAliveIds,
         MuTestAlivePos, 64);
+    scene.onDestroy = _sceneDestroyHook;
 
     check(scene.count == 0 && scene.aliveCount == 0, "fresh scene empty");
 
@@ -23,6 +32,8 @@ pub void runScene()
     EntityId eb = b.unwrap();
     EntityId ec = c.unwrap();
     check(ea == 0 && eb == 1 && ec == 2, "ids sequential");
+    check(entityIndex(ea) == 0 && entityGeneration(ea) == 0,
+        "first-generation handle layout");
     check(scene.aliveCount == 3, "aliveCount 3");
     check(scene.alive(ea) && !scene.alive(999), "alive bounds");
 
@@ -61,7 +72,7 @@ pub void runScene()
     scene.destroy(ea);
     check(!scene.alive(ea), "destroyed not alive");
     check(scene.aliveCount == 2, "aliveCount 2 after destroy");
-    check(scene.entities[ec].parent == NIL, "child detached to root");
+    check(scene.entities[entityIndex(ec)].parent == NIL, "child detached to root");
     scene.update(0.016f);
     check(scene.worldTransform(ec, &out), "orphan still transforms");
     check(out.position.x == 1.0f, "orphan world = local");
@@ -70,11 +81,30 @@ pub void runScene()
     scene.destroy(ea);
     scene.destroy(9999);
     check(scene.aliveCount == 2, "idempotent destroy");
+    check(MuSceneDestroyHookCalled && MuSceneDestroyHookId == ea,
+        "destroy hook saw handle");
 
-    // capacity: fill to 64
-    u32 made = 3;
-    while (scene.create().isSome()) made++;
-    check(made == 64, "capacity reached at 64");
+    // recycling: slot 0 returns under generation 1; the old handle is stale
+    Option<EntityId> recycled = scene.create();
+    check(recycled.isSome(), "recycled slot created");
+    EntityId er = recycled.unwrap();
+    check(entityIndex(er) == entityIndex(ea), "recycled slot reused");
+    check(entityGeneration(er) == entityGeneration(ea) + 1,
+        "recycled generation bumped");
+    check(er != ea, "recycled handle differs");
+    check(!scene.alive(ea) && scene.alive(er), "stale handle rejected");
+    check(!scene.setLocal(ea, t), "stale setLocal rejected");
+    check(!scene.worldTransform(ea, &out), "stale worldTransform rejected");
+    check(scene.setParent(ea, er).isErr(), "stale child rejected");
+    check(scene.setParent(er, ea).isErr(), "stale parent rejected");
+    check(scene.aliveCount == 3, "aliveCount restored after recycle");
+
+    // capacity: three live entities + 61 fresh slots fills all 64 slots
+    u32 fills = 0;
+    while (scene.create().isSome()) fills++;
+    check(fills == 61, "capacity fills remaining slots");
+    check(scene.entityCount() == 64, "slot high-water at capacity");
+    check(scene.aliveCount == 64, "all slots alive at capacity");
     check(scene.create().isNone(), "create fails when full");
 
     suiteEnd();

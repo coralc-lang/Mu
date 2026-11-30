@@ -1,7 +1,10 @@
-// Scene model (ENGINE.md §4): entity records (stable u32 id, alive flag),
-// transform hierarchy (parent pointers, composed top-down each update),
-// per-type component storage appended by entity id.
-// No id recycling yet (open item) - ids bump, destroy only clears alive.
+// Scene model (ENGINE.md §4): entity records, transform hierarchy
+// (parent pointers, composed top-down each update), and per-type component
+// storage indexed by entity slot.
+// EntityId is a generational handle: low 16 bits are the storage slot,
+// high 16 bits are the slot generation. First-use slots keep generation 0,
+// so initial ids still look like plain indices; recycled slots get a new
+// handle and stale ids fail Scene validation.
 // Operations are methods on Scene/ComponentStore; compose chains the math
 // layer: pos.add(parentRot.rotate(localPos.componentMul(parentScale))).
 // The ComponentRegistry (bottom) names the per-type stores so @component
@@ -14,6 +17,27 @@ use math::math { Vec3, Quat };
 pub typedef EntityId = u32;
 
 pub const u32 NIL = 0xFFFFFFFF;
+pub const u32 ENTITY_INDEX_MASK = 0x0000FFFF;
+pub const u32 ENTITY_GEN_MASK = 0x0000FFFF;
+pub const u32 ENTITY_INDEX_LIMIT = 0x0000FFFF;
+
+/// Storage slot carried by an entity handle.
+pub u32 entityIndex(EntityId id)
+{
+    return id & ENTITY_INDEX_MASK;
+}
+
+/// Generation carried by an entity handle.
+pub u32 entityGeneration(EntityId id)
+{
+    return (id >> 16) & ENTITY_GEN_MASK;
+}
+
+/// Packs a slot and generation into the public entity handle.
+pub EntityId entityHandle(u32 index, u32 generation)
+{
+    return ((generation & ENTITY_GEN_MASK) << 16) | (index & ENTITY_INDEX_MASK);
+}
 
 pub struct Transform
 {
@@ -36,6 +60,8 @@ pub struct Entity
     EntityId id;
     bool alive;
     EntityId parent;
+    u32 generation;      // current handle generation for this slot
+    u32 nextFree;        // free-list link while the slot is dead
     u32 worldEpoch;      // compose epoch this entity's world was built in
     Transform local;
     Transform world;
@@ -43,30 +69,62 @@ pub struct Entity
 
 pub struct Scene
 {
-    Entity* entities;    // caller-provided storage, indexed by id
-    EntityId* aliveIds;  // dense list of live ids (swap-remove on destroy)
-    u32* alivePos;       // entity id -> slot in aliveIds
-    u32 capacity;
-    u32 count;           // bump cursor: ids 0..count-1 have been created
+    Entity* entities;    // caller-provided storage, indexed by slot
+    EntityId* aliveIds;  // dense list of live handles (swap-remove on destroy)
+    u32* alivePos;       // entity slot -> position in aliveIds
+    u32 capacity;        // usable slots (capped by the 16-bit index field)
+    u32 count;           // high-water slot count: slots 0..count-1 were used
     u32 aliveCount;      // live entities; aliveIds[0..aliveCount)
     u32 composeEpoch;    // bumped once per update; memoizes world compose
+    u32 freeHead;        // first recyclable slot, or NIL
+    void(EntityId) onDestroy;
 
     Scene new(Entity* storage, EntityId* aliveIds, u32* alivePos, u32 capacity)
     {
         println("[mu] scene: created capacity={}", capacity);
-        return Scene {
+        u32 limit = capacity > ENTITY_INDEX_LIMIT ? ENTITY_INDEX_LIMIT : capacity;
+        var scene = Scene {
             .entities = storage, .aliveIds = aliveIds, .alivePos = alivePos,
-            .capacity = capacity, .count = 0, .aliveCount = 0,
-            .composeEpoch = 0
+            .capacity = limit, .count = 0, .aliveCount = 0,
+            .composeEpoch = 0, .freeHead = NIL, .onDestroy = null
         };
+
+        Transform empty = Transform::zero();
+        for (u32 i = 0; i < limit; i++)
+        {
+            Entity* e = &scene.entities[i];
+            e->id = NIL;
+            e->alive = false;
+            e->parent = NIL;
+            e->generation = 0;
+            e->nextFree = i + 1 < limit ? i + 1 : NIL;
+            e->worldEpoch = 0;
+            e->local = empty;
+            e->world = empty;
+        }
+        if (limit > 0) scene.freeHead = 0;
+        return scene;
+    }
+
+    // Resolves a public handle to its storage slot. The stored id must match
+    // exactly, so stale generations and never-issued handles both fail here.
+    u32 _slotForHandle(EntityId id)
+    {
+        u32 slot = entityIndex(id);
+        if (slot >= self.count) return NIL;
+        if (self.entities[slot].id != id) return NIL;
+        return slot;
     }
 
     void _aliveRemove(EntityId id)
     {
-        u32 slot = self.alivePos[id];
-        u32 last = self.aliveIds[self.aliveCount - 1];
-        self.aliveIds[slot] = last;
-        self.alivePos[last] = slot;
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return;
+        u32 position = self.alivePos[slot];
+        EntityId last = self.aliveIds[self.aliveCount - 1];
+        u32 lastSlot = entityIndex(last);
+        self.aliveIds[position] = last;
+        self.alivePos[lastSlot] = position;
         self.aliveCount = self.aliveCount - 1;
     }
 
@@ -75,10 +133,12 @@ pub struct Scene
     {
         EntityId cur = candidate;
         u32 guard = 0;
-        while (cur != NIL && cur < self.count && guard <= self.count)
+        while (cur != NIL && guard <= self.count)
         {
             if (cur == child) return true;
-            cur = self.entities[cur].parent;
+            u32 slot = self._slotForHandle(cur);
+            if (slot == NIL) return false;
+            cur = self.entities[slot].parent;
             guard = guard + 1;
         }
         return false;
@@ -86,18 +146,22 @@ pub struct Scene
 
     void _composeWorld(EntityId id)
     {
-        Entity* e = &self.entities[id];
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return;
+        Entity* e = &self.entities[slot];
         // Each entity composes at most once per update epoch; ancestors
         // shared by many descendants are not recomposed per child.
         if (e->worldEpoch == self.composeEpoch) return;
         e->worldEpoch = self.composeEpoch;
-        if (e->parent == NIL)
+
+        u32 parentSlot = self._slotForHandle(e->parent);
+        if (e->parent == NIL || parentSlot == NIL)
         {
             e->world = e->local;
             return;
         }
         self._composeWorld(e->parent);
-        Entity* p = &self.entities[e->parent];
+        Entity* p = &self.entities[parentSlot];
 
         // world = parentWorld ∘ local (uniform-scale exact; non-uniform
         // scale under rotation is intentionally unsupported at M0)
@@ -107,22 +171,25 @@ pub struct Scene
         e->world.scale = p->world.scale.componentMul(e->local.scale);
     }
 
-    // None when storage is full - no id to hand out (ENGINE.md §3 error
+    // None when storage is full - no handle to hand out (ENGINE.md §3 error
     // convention: absence has no message, so Option).
     Option<EntityId> create()
     {
-        if (self.count >= self.capacity) return Option<EntityId>::None;
-        EntityId id = self.count;
-        self.count = self.count + 1;
+        u32 slot = self.freeHead;
+        if (slot == NIL) return Option<EntityId>::None;
+        self.freeHead = self.entities[slot].nextFree;
+        if (slot >= self.count) self.count = slot + 1;
 
-        Entity* e = &self.entities[id];
+        u32 generation = self.entities[slot].generation & ENTITY_GEN_MASK;
+        EntityId id = entityHandle(slot, generation);
+        Entity* e = &self.entities[slot];
         e->id = id;
         e->alive = true;
         e->parent = NIL;
         e->local = Transform::zero();
         e->world = Transform::zero();
         e->worldEpoch = 0;
-        self.alivePos[id] = self.aliveCount;
+        self.alivePos[slot] = self.aliveCount;
         self.aliveIds[self.aliveCount] = id;
         self.aliveCount = self.aliveCount + 1;
         return Option<EntityId>::Some { .value = id };
@@ -131,35 +198,47 @@ pub struct Scene
     /// Replaces an entity's local transform; false for dead or invalid ids.
     bool setLocal(EntityId id, Transform transform)
     {
-        if (id >= self.count) return false;
-        if (!self.entities[id].alive) return false;
-        self.entities[id].local = transform;
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return false;
+        if (!self.entities[slot].alive) return false;
+        self.entities[slot].local = transform;
         return true;
     }
 
-    // Mark dead, drop from the alive list, and detach children (they
-    // become roots). Ids are not recycled.
+    // Mark dead, drop from the alive list, detach children (they become
+    // roots), notify the destroy hook, then recycle the slot with a new
+    // generation. Stale handles no longer match entities[slot].id.
     void destroy(EntityId id)
     {
-        if (id >= self.count) return;
-        if (!self.entities[id].alive) return;
-        self.entities[id].alive = false;
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return;
+        if (!self.entities[slot].alive) return;
+        self.entities[slot].alive = false;
         self._aliveRemove(id);
         for (u32 i = 0; i < self.aliveCount; i++)
         {
             EntityId child = self.aliveIds[i];
-            if (self.entities[child].parent == id)
-                self.entities[child].parent = NIL;
+            u32 childSlot = self._slotForHandle(child);
+            if (childSlot != NIL && self.entities[childSlot].parent == id)
+                self.entities[childSlot].parent = NIL;
         }
+        if (self.onDestroy != null) self.onDestroy(id);
+
+        self.entities[slot].parent = NIL;
+        self.entities[slot].generation =
+            (self.entities[slot].generation + 1) & ENTITY_GEN_MASK;
+        self.entities[slot].nextFree = self.freeHead;
+        self.freeHead = slot;
     }
 
     bool alive(EntityId id)
     {
-        if (id >= self.count) return false;
-        return self.entities[id].alive;
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return false;
+        return self.entities[slot].alive;
     }
 
-    /// Number of entity ids allocated so far, including dead entities.
+    /// Number of entity slots ever allocated, including dead entities.
     u32 entityCount()
     {
         return self.count;
@@ -169,29 +248,32 @@ pub struct Scene
     bool worldTransform(EntityId id, Transform* out)
     {
         if (out == null) return false;
-        if (id >= self.count) return false;
-        if (!self.entities[id].alive) return false;
-        *out = self.entities[id].world;
+        u32 slot = self._slotForHandle(id);
+        if (slot == NIL) return false;
+        if (!self.entities[slot].alive) return false;
+        *out = self.entities[slot].world;
         return true;
     }
 
     // parent = NIL roots the child. Rejects cycles (parent is a descendant).
-    // Ok carries the child id; Err carries why the reparent was rejected -
+    // Ok carries the child handle; Err carries why the reparent was rejected -
     // the caller may log it (ENGINE.md §3 error convention).
     Result<u32, str> setParent(EntityId child, EntityId parent)
     {
-        if (child >= self.count || !self.entities[child].alive)
+        u32 childSlot = self._slotForHandle(child);
+        if (childSlot == NIL || !self.entities[childSlot].alive)
             return Result<u32, str>::Err { .error = "setParent: child is dead or invalid" };
         if (parent != NIL)
         {
-            if (parent >= self.count || !self.entities[parent].alive)
+            u32 parentSlot = self._slotForHandle(parent);
+            if (parentSlot == NIL || !self.entities[parentSlot].alive)
                 return Result<u32, str>::Err { .error = "setParent: parent is dead or invalid" };
             if (parent == child)
                 return Result<u32, str>::Err { .error = "setParent: an entity cannot be its own parent" };
             if (self._ancestorOf(parent, child))
                 return Result<u32, str>::Err { .error = "setParent: cycle rejected - parent is a descendant of child" };
         }
-        self.entities[child].parent = parent;
+        self.entities[childSlot].parent = parent;
         return Result<u32, str>::Ok { .value = child };
     }
 
@@ -208,12 +290,12 @@ pub struct Scene
     }
 }
 
-// --- per-type component storage (sparse slot per entity id) ---
+// --- per-type component storage (sparse slot per entity slot) ---
 
 pub struct ComponentStore
 {
-    rawptr data;         // stride * capacity bytes, slot indexed by entity id
-    u8* present;         // per-entity flag
+    rawptr data;         // stride * capacity bytes, slot indexed by entity slot
+    u8* present;         // per-slot flag
     u32 stride;
     u32 capacity;
     u32 used;
@@ -234,39 +316,44 @@ pub struct ComponentStore
         return store;
     }
 
-    // Ok carries the id; Err when out of range or the slot is taken.
+    // Handles reduce to their slot here; generation checks belong to Scene.
+    // Ok carries the slot; Err when out of range or the slot is taken.
     Result<u32, str> add(EntityId id)
     {
-        if (id >= self.capacity)
+        u32 slot = entityIndex(id);
+        if (slot >= self.capacity)
             return Result<u32, str>::Err { .error = "component add: entity id out of range" };
-        if (self.present[id] != 0)
+        if (self.present[slot] != 0)
             return Result<u32, str>::Err { .error = "component add: slot already used" };
-        self.present[id] = 1;
+        self.present[slot] = 1;
         self.used = self.used + 1;
-        return Result<u32, str>::Ok { .value = id };
+        return Result<u32, str>::Ok { .value = slot };
     }
 
     void remove(EntityId id)
     {
-        if (id >= self.capacity) return;
-        if (self.present[id] == 0) return;
-        self.present[id] = 0;
+        u32 slot = entityIndex(id);
+        if (slot >= self.capacity) return;
+        if (self.present[slot] == 0) return;
+        self.present[slot] = 0;
         self.used = self.used - 1;
     }
 
     bool has(EntityId id)
     {
-        if (id >= self.capacity) return false;
-        return self.present[id] != 0;
+        u32 slot = entityIndex(id);
+        if (slot >= self.capacity) return false;
+        return self.present[slot] != 0;
     }
 
     // None when absent (lookup miss is data, not a failure - Option).
     // Caller casts to its component type.
     Option<rawptr> get(EntityId id)
     {
-        if (id >= self.capacity) return Option<rawptr>::None;
-        if (self.present[id] == 0) return Option<rawptr>::None;
-        return Option<rawptr>::Some { .value = (rawptr)((u8*)self.data + (id * self.stride)) };
+        u32 slot = entityIndex(id);
+        if (slot >= self.capacity) return Option<rawptr>::None;
+        if (self.present[slot] == 0) return Option<rawptr>::None;
+        return Option<rawptr>::Some { .value = (rawptr)((u8*)self.data + (slot * self.stride)) };
     }
 }
 

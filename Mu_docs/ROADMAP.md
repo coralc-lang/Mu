@@ -72,8 +72,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   versioned header, named parents, typed component blocks — verified by
   `sceneload_test`. Remaining: scene **writer** (serialize live scene back
   to text), prefab-instance overrides
-- [ ] Scene identity: entity id recycling with generations, dangling-handle
-  safety (ids are currently bump-allocated and never reused)
+- [x] Scene identity: entity id recycling with generations, dangling-handle
+  safety — `EntityId` is a generational handle (low 16 bits slot, high 16
+  bits generation); dead slots recycle via a free list and stale handles
+  fail `Scene` validation. Component stores clear on destroy via
+  `Scene.onDestroy`
 - [ ] Scene names: store display names on `Entity` (today they live only in
   the loader's side table and are lost after load)
 - [ ] Scene storage: revisit archetypes vs per-type arrays at first perf need

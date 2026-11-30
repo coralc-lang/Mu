@@ -458,6 +458,20 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Generational entity ids** — `EntityId` is now a handle: low 16 bits
+  storage slot, high 16 bits slot generation (`entityIndex`/
+  `entityGeneration`/`entityHandle` in `scene/scene.crl`). `Scene` keeps a
+  free list of dead slots; `create()` recycles LIFO and `destroy()` bumps
+  the slot generation, detaches children, then fires `onDestroy`.
+  `componentsDestroyEntity` clears every component store before recycle.
+  All scene ops resolve handle→slot and require an exact `entities[slot].id`
+  match, so stale ids fail `alive`/`setLocal`/`worldTransform`/`setParent`/
+  `destroy`. Direct `entities[]` indexing in physics/tests goes through
+  `entityIndex()`; script `__mu_comp_*`/`__mu_*_get/set` validate the live
+  handle before touching slot-indexed stores. `Scene.count` is now a
+  high-water slot count (sceneload counts loaded entities explicitly).
+  Covered by `scene_test` (recycle + stale-handle checks) and
+  `components_test` (destroy-hook clearing).
 - **Deterministic frame-step API** — `Loop::step(n)` advances exactly n
   fixed sim+present pairs with no wall-clock reads, accumulator, or
   platform pump; `run()`/`frame()` remain the interactive paths. This is

@@ -10,7 +10,7 @@ use physics::layers {
     CollisionLayers, MAX_LAYERS, collisionLayers,
     layerObjectFilter, layerBroadPhase, layerBroadPhaseFilter
 };
-use scene::scene { Scene, Entity, EntityId, NIL };
+use scene::scene { Scene, Entity, EntityId, NIL, entityIndex };
 use thirdparty::jolt {
     PhysicsSystem, BodyInterface, TempAllocator, JobSystem,
     ObjectLayerPairFilter, BroadPhaseLayerInterface,
@@ -237,11 +237,11 @@ pub u32 step(PhysicsWorld* world, f32 dt)
     {
         EntityId entity = world->records[i].entity;
         if (!world->scene->alive(entity)) continue;
-        if (world->scene->entities[entity].parent != NIL) continue;
+        if (world->scene->entities[entityIndex(entity)].parent != NIL) continue;
 
         RVec3 p = JoltC_BodyInterface_GetPosition(world->bodies, world->records[i].body);
         Quat q = JoltC_BodyInterface_GetRotation(world->bodies, world->records[i].body);
-        Entity* e = &world->scene->entities[entity];
+        Entity* e = &world->scene->entities[entityIndex(entity)];
         e->local.position = Vec3::new(p.x, p.y, p.z);
         e->local.rotation = Quat::new(q.x, q.y, q.z, q.w);
     }

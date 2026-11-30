@@ -14,7 +14,7 @@ use physics::queries {
     boxCast, overlapBox, overlapSphere, overlapSphereOnLayer, raycast, sphereCast
 };
 use physics::world { PhysicsWorld, step };
-use scene::scene { Scene, EntityId };
+use scene::scene { Scene, EntityId, entityIndex };
 use thirdparty::jolt {
     JoltC_PhysicsSystem_GetNumBodies,
     JoltC_PhysicsSystem_GetNumActiveBodies,
@@ -43,11 +43,11 @@ pub bool runProbe(PhysicsWorld* world, Scene* scene)
     EntityId ghost = ghostSlot.unwrap();
     EntityId characterEntity = characterSlot.unwrap();
 
-    scene->entities[ground].local.position = Vec3::new(0.0f, -0.5f, 0.0f);
-    scene->entities[box].local.position = Vec3::new(0.0f, 6.0f, 0.0f);
-    scene->entities[sphere].local.position = Vec3::new(3.0f, 8.0f, 0.0f);
-    scene->entities[ghost].local.position = Vec3::new(6.0f, 6.0f, 0.0f);
-    scene->entities[characterEntity].local.position = Vec3::new(9.0f, 2.0f, 0.0f);
+    scene->entities[entityIndex(ground)].local.position = Vec3::new(0.0f, -0.5f, 0.0f);
+    scene->entities[entityIndex(box)].local.position = Vec3::new(0.0f, 6.0f, 0.0f);
+    scene->entities[entityIndex(sphere)].local.position = Vec3::new(3.0f, 8.0f, 0.0f);
+    scene->entities[entityIndex(ghost)].local.position = Vec3::new(6.0f, 6.0f, 0.0f);
+    scene->entities[entityIndex(characterEntity)].local.position = Vec3::new(9.0f, 2.0f, 0.0f);
 
     setLayerMask(&world->layers, 2, 0x04);
 
@@ -73,9 +73,9 @@ pub bool runProbe(PhysicsWorld* world, Scene* scene)
     for (u32 i = 0; i < frames; i++)
         step(world, 1.0f / 60.0f);
 
-    f32 boxY = scene->entities[box].local.position.y;
-    f32 sphereY = scene->entities[sphere].local.position.y;
-    f32 ghostY = scene->entities[ghost].local.position.y;
+    f32 boxY = scene->entities[entityIndex(box)].local.position.y;
+    f32 sphereY = scene->entities[entityIndex(sphere)].local.position.y;
+    f32 ghostY = scene->entities[entityIndex(ghost)].local.position.y;
     println("[mu] physics probe: box y={} sphere y={} ghost y={}", boxY, sphereY, ghostY);
 
     bool landed = boxY > 0.0f && boxY < 1.5f && sphereY > 0.0f && sphereY < 1.5f;
@@ -116,7 +116,7 @@ pub bool runProbe(PhysicsWorld* world, Scene* scene)
         Vec3::new(0.0f, 10.0f, 0.0f), Quat::identity(), overlaps, 8);
     if (emptyCount != 0) queriesOk = false;
 
-    Vec3 ghostPosition = scene->entities[ghost].local.position;
+    Vec3 ghostPosition = scene->entities[entityIndex(ghost)].local.position;
     u32 hiddenCount = overlapSphereOnLayer(
         world, 0.75f, 1, ghostPosition, overlaps, 8);
     if (hiddenCount != 0) queriesOk = false;

@@ -3,7 +3,7 @@
    controller responsive and lets gameplay own the velocity. */
 
 use math::math { Vec3, Quat, RVec3 };
-use scene::scene { Entity, EntityId, NIL };
+use scene::scene { Entity, EntityId, NIL, entityIndex };
 use physics::world { PhysicsWorld };
 use physics::layers {
     hasLayer, objectLayerFor, LayerFilters,
@@ -77,7 +77,7 @@ pub void characterSync(PhysicsWorld* world, Character* character)
 
     RVec3 p = JoltC_CharacterVirtual_GetPosition(character->handle);
     Quat q = JoltC_CharacterVirtual_GetRotation(character->handle);
-    Entity* entity = &world->scene->entities[character->entity];
+    Entity* entity = &world->scene->entities[entityIndex(character->entity)];
     entity->local.position = Vec3::new(p.x, p.y, p.z);
     entity->local.rotation = Quat::new(q.x, q.y, q.z, q.w);
 }
@@ -92,7 +92,7 @@ pub Result<Character, str> characterCreate(PhysicsWorld* world, EntityId entity,
         return Result<Character, str>::Err { .error = "character: no scene bound" };
     if (!world->scene->alive(entity))
         return Result<Character, str>::Err { .error = "character: entity is dead or invalid" };
-    if (world->scene->entities[entity].parent != NIL)
+    if (world->scene->entities[entityIndex(entity)].parent != NIL)
         return Result<Character, str>::Err { .error = "character: entity must be a root" };
     if (config.radius <= 0.0f || config.halfHeight <= 0.0f)
         return Result<Character, str>::Err { .error = "character: invalid capsule size" };
@@ -116,7 +116,7 @@ pub Result<Character, str> characterCreate(PhysicsWorld* world, EntityId entity,
     settings.mass = config.mass;
     settings.maxStrength = config.maxStrength;
 
-    Entity* source = &world->scene->entities[entity];
+    Entity* source = &world->scene->entities[entityIndex(entity)];
     CharacterVirtual handle = JoltC_CharacterVirtual_Create(
         &settings, _rvec(source->local.position), source->local.rotation,
         (u64)entity, world->system);

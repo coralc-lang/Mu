@@ -5,7 +5,7 @@
 use math::math { Vec3, Quat, RVec3 };
 use physics::layers { hasLayer, objectLayerFor };
 use physics::world { BodyRecord, PhysicsWorld };
-use scene::scene { Entity, EntityId, NIL };
+use scene::scene { Entity, EntityId, NIL, entityIndex };
 use thirdparty::jolt {
     Shape, BodyCreationSettings, BodyID, ObjectLayer,
     BODY_ID_INVALID, MOTION_STATIC, MOTION_DYNAMIC, ACTIVATE,
@@ -29,7 +29,7 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bo
         return Result<u32, str>::Err { .error = "physics: no scene bound" };
     if (!world->scene->alive(entity))
         return Result<u32, str>::Err { .error = "physics: entity is dead or invalid" };
-    if (world->scene->entities[entity].parent != NIL)
+    if (world->scene->entities[entityIndex(entity)].parent != NIL)
         return Result<u32, str>::Err { .error = "physics: body entity must be a root" };
     if (world->count >= world->capacity)
         return Result<u32, str>::Err { .error = "physics: body table full" };
@@ -41,7 +41,7 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, bo
         return Result<u32, str>::Err { .error = "physics: layer out of range" };
     }
 
-    Entity* e = &world->scene->entities[entity];
+    Entity* e = &world->scene->entities[entityIndex(entity)];
     Vec3 p = e->local.position;
     Quat q = e->local.rotation;
     RVec3 position = RVec3 { .x = p.x, .y = p.y, .z = p.z };

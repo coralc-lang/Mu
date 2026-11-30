@@ -1,6 +1,6 @@
 import std::ios { println };
 
-use scene::scene { ComponentRegistry, ComponentStore, ComponentType };
+use scene::scene { ComponentRegistry, ComponentStore, ComponentType, EntityId };
 use math::math { Vec3 };
 
 pub const i32 LIGHT_DIRECTIONAL = 0;
@@ -132,3 +132,15 @@ pub ComponentStore* lightStore() { return &MuLightStore; }
 pub ComponentStore* rigidBodyStore() { return &MuBodyStore; }
 pub ComponentStore* colliderStore() { return &MuColliderStore; }
 pub ComponentStore* characterStore() { return &MuCharacterStore; }
+
+/// Scene destroy hook: clears the entity slot from every registered store
+/// before the slot can be recycled under a new generation.
+pub void componentsDestroyEntity(EntityId id)
+{
+    if (!MuComponentsReady) return;
+    for (u32 i = 0; i < MuRegistry.count; i++)
+    {
+        ComponentStore* store = MuRegistry.types[i].store;
+        if (store != null) store->remove(id);
+    }
+}

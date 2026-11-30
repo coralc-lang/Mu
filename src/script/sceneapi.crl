@@ -2,7 +2,7 @@
 // the BindingTable exposes to scripts (ENGINE.md §4/§5). Aggregate values
 // (Transform, Vec3) stay engine-side for now; scripts see ids and counts.
 
-use scene::scene { Scene, EntityId, NIL };
+use scene::scene { Scene, EntityId, NIL, entityIndex };
 import std::ios { println };
 
 Scene* MuSceneApi;
@@ -10,6 +10,15 @@ Scene* MuSceneApi;
 pub void sceneApiBind(Scene* scene)
 {
     MuSceneApi = scene;
+}
+
+// Component stores are slot-indexed; scripts must present a live handle.
+u32 _sceneComponentSlot(usize id)
+{
+    if (MuSceneApi == null) return NIL;
+    EntityId entity = (EntityId)id;
+    if (!MuSceneApi->alive(entity)) return NIL;
+    return entityIndex(entity);
 }
 
 pub EntityId _sceneCreate()
@@ -114,7 +123,7 @@ pub usize __mu_comp_add(usize id, usize typeIdx)
     if (reg == null || typeIdx >= (usize)reg->count) return 0;
     ComponentStore* st = reg->types[typeIdx].store;
     if (st == null) return 0;
-    Result<u32, str> r = st->add((EntityId)id);
+    Result<u32, str> r = st->add(_sceneComponentSlot(id));
     return r.isOk() ? 1 : 0;
 }
 
@@ -125,7 +134,7 @@ pub usize __mu_comp_has(usize id, usize typeIdx)
     if (reg == null || typeIdx >= (usize)reg->count) return 0;
     ComponentStore* st = reg->types[typeIdx].store;
     if (st == null) return 0;
-    return st->has((EntityId)id) ? 1 : 0;
+    return st->has(_sceneComponentSlot(id)) ? 1 : 0;
 }
 
 #[[no_mangle]]
@@ -135,7 +144,7 @@ pub usize __mu_comp_remove(usize id, usize typeIdx)
     if (reg == null || typeIdx >= (usize)reg->count) return 0;
     ComponentStore* st = reg->types[typeIdx].store;
     if (st == null) return 0;
-    st->remove((EntityId)id);
+    st->remove(_sceneComponentSlot(id));
     return 0;
 }
 
@@ -146,7 +155,7 @@ pub usize __mu_comp_get(usize id, usize typeIdx, usize out)
     if (reg == null || typeIdx >= (usize)reg->count || out == 0) return 0;
     ComponentStore* st = reg->types[typeIdx].store;
     if (st == null) return 0;
-    Option<rawptr> r = st->get((EntityId)id);
+    Option<rawptr> r = st->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* src = (u8*)r.unwrap();
     u8* dst = (u8*)out;
@@ -162,7 +171,7 @@ pub usize __mu_comp_set(usize id, usize typeIdx, usize in_)
     if (reg == null || typeIdx >= (usize)reg->count || in_ == 0) return 0;
     ComponentStore* st = reg->types[typeIdx].store;
     if (st == null) return 0;
-    Option<rawptr> r = st->get((EntityId)id);
+    Option<rawptr> r = st->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* dst = (u8*)r.unwrap();
     u8* src = (u8*)in_;
@@ -190,7 +199,7 @@ use scene::components {
 pub usize __mu_camera_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = cameraStore()->get((EntityId)id);
+    Option<rawptr> r = cameraStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(Camera); i++) d[i] = s[i];
@@ -200,7 +209,7 @@ pub usize __mu_camera_get(usize id, usize out)
 pub usize __mu_camera_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = cameraStore()->get((EntityId)id);
+    Option<rawptr> r = cameraStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(Camera); i++) d[i] = s[i];
@@ -211,7 +220,7 @@ pub usize __mu_camera_set(usize id, usize in_)
 pub usize __mu_mesh_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = meshRendererStore()->get((EntityId)id);
+    Option<rawptr> r = meshRendererStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(MeshRenderer); i++) d[i] = s[i];
@@ -221,7 +230,7 @@ pub usize __mu_mesh_get(usize id, usize out)
 pub usize __mu_mesh_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = meshRendererStore()->get((EntityId)id);
+    Option<rawptr> r = meshRendererStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(MeshRenderer); i++) d[i] = s[i];
@@ -232,7 +241,7 @@ pub usize __mu_mesh_set(usize id, usize in_)
 pub usize __mu_light_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = lightStore()->get((EntityId)id);
+    Option<rawptr> r = lightStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(Light); i++) d[i] = s[i];
@@ -242,7 +251,7 @@ pub usize __mu_light_get(usize id, usize out)
 pub usize __mu_light_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = lightStore()->get((EntityId)id);
+    Option<rawptr> r = lightStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(Light); i++) d[i] = s[i];
@@ -253,7 +262,7 @@ pub usize __mu_light_set(usize id, usize in_)
 pub usize __mu_body_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = rigidBodyStore()->get((EntityId)id);
+    Option<rawptr> r = rigidBodyStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(RigidBody); i++) d[i] = s[i];
@@ -263,7 +272,7 @@ pub usize __mu_body_get(usize id, usize out)
 pub usize __mu_body_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = rigidBodyStore()->get((EntityId)id);
+    Option<rawptr> r = rigidBodyStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(RigidBody); i++) d[i] = s[i];
@@ -274,7 +283,7 @@ pub usize __mu_body_set(usize id, usize in_)
 pub usize __mu_collider_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = colliderStore()->get((EntityId)id);
+    Option<rawptr> r = colliderStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(Collider); i++) d[i] = s[i];
@@ -284,7 +293,7 @@ pub usize __mu_collider_get(usize id, usize out)
 pub usize __mu_collider_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = colliderStore()->get((EntityId)id);
+    Option<rawptr> r = colliderStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(Collider); i++) d[i] = s[i];
@@ -295,7 +304,7 @@ pub usize __mu_collider_set(usize id, usize in_)
 pub usize __mu_character_get(usize id, usize out)
 {
     if (out == 0) return 0;
-    Option<rawptr> r = characterStore()->get((EntityId)id);
+    Option<rawptr> r = characterStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)out; u8* s = (u8*)r.unwrap();
     for (usize i = 0; i < (usize)@sizeof(Character); i++) d[i] = s[i];
@@ -305,7 +314,7 @@ pub usize __mu_character_get(usize id, usize out)
 pub usize __mu_character_set(usize id, usize in_)
 {
     if (in_ == 0) return 0;
-    Option<rawptr> r = characterStore()->get((EntityId)id);
+    Option<rawptr> r = characterStore()->get(_sceneComponentSlot(id));
     if (!r.isSome()) return 0;
     u8* d = (u8*)r.unwrap(); u8* s = (u8*)in_;
     for (usize i = 0; i < (usize)@sizeof(Character); i++) d[i] = s[i];

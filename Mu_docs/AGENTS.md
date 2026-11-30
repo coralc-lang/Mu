@@ -9,8 +9,14 @@ Done by agent 1: **render lane — frustum culling in `extractDrawList`**
 Done by agent 1: **task board + gaps log** — `Mu_docs/GAPS.md` created;
 see "Reporting gaps" below.
 
-Current picked task by agent 2: **scene lane — entity id recycling with
-generations and dangling-handle safety** (`src/scene/`).
+Done by agent 2: **scene lane — entity id recycling with generations and
+dangling-handle safety** (`src/scene/`). `EntityId` is a generational
+handle; covered by `scene_test`/`components_test`.
+
+Current picked task by agent 3: **physics lane — contact event overflow
+policy + counters and per-entity watch filter** (`src/physics/contacts.crl`;
+contact-point data deferred — JoltC's ContactListener exposes no manifolds,
+see GAPS.md).
 
 Current picked task (next agent): **tests lane — wire `MU_TEST=1` into
 CI** (`.github/workflows/`, run the suite on every push).

@@ -1,8 +1,9 @@
 use tests::harness { suiteBegin, suiteEnd, check };
 use math::math { Vec3 };
-use scene::scene { Scene, EntityId, ComponentStore, Transform };
+use scene::scene { Scene, EntityId, ComponentStore, Transform, entityIndex, entityGeneration };
 use scene::components {
-    componentsInit, componentsRegistry, cameraStore, meshRendererStore,
+    componentsInit, componentsRegistry, componentsDestroyEntity,
+    cameraStore, meshRendererStore,
     lightStore, rigidBodyStore, colliderStore, characterStore,
     Camera, MeshRenderer, Light, RigidBody, Collider, Character,
     LIGHT_DIRECTIONAL, LIGHT_POINT, BODY_DYNAMIC, COLLIDER_SPHERE
@@ -19,6 +20,7 @@ pub void runComponents()
 
     Scene scene = Scene::new(MuCompEntities, MuCompAliveIds,
         MuCompAlivePos, 16);
+    scene.onDestroy = componentsDestroyEntity;
     EntityId e = scene.create().unwrap();
 
     // registry lookups by name
@@ -80,6 +82,19 @@ pub void runComponents()
 
     // LIGHT_DIRECTIONAL constant sanity
     check(LIGHT_DIRECTIONAL == 0 && LIGHT_POINT == 1, "light kind consts");
+
+    // destroy hook clears every store before the slot is recycled
+    scene.destroy(e);
+    check(!meshRendererStore()->has(e), "destroy clears mesh slot");
+    check(!cameraStore()->has(e), "destroy clears camera slot");
+    Option<EntityId> recycled = scene.create();
+    check(recycled.isSome(), "component entity recycled");
+    EntityId e2 = recycled.unwrap();
+    check(entityIndex(e2) == entityIndex(e) &&
+        entityGeneration(e2) == entityGeneration(e) + 1,
+        "recycled component handle generation");
+    check(!meshRendererStore()->has(e2), "recycled entity has no mesh");
+    check(!lightStore()->has(e2), "recycled entity has no light");
 
     suiteEnd();
 }

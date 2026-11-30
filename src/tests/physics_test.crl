@@ -13,7 +13,7 @@ use physics::contacts {
     contactEventIsTrigger, contactEntityIsSensor,
     ContactEvent
 };
-use scene::scene { Scene, Entity, EntityId };
+use scene::scene { Scene, Entity, EntityId, entityIndex };
 import std::ios { println };
 
 BodyRecord[256] MuPhysRecords;
@@ -43,9 +43,9 @@ pub void runPhysics()
     EntityId be = b.unwrap();
     EntityId te = t.unwrap();
 
-    scene.entities[ge].local.position = Vec3::new(0.0f, -0.5f, 0.0f);
-    scene.entities[be].local.position = Vec3::new(0.0f, 4.0f, 0.0f);
-    scene.entities[te].local.position = Vec3::new(0.0f, 0.2f, 0.0f);
+    scene.entities[entityIndex(ge)].local.position = Vec3::new(0.0f, -0.5f, 0.0f);
+    scene.entities[entityIndex(be)].local.position = Vec3::new(0.0f, 4.0f, 0.0f);
+    scene.entities[entityIndex(te)].local.position = Vec3::new(0.0f, 0.2f, 0.0f);
 
     check(addBox(&world, ge, Vec3::new(20.0f, 0.5f, 20.0f), false).isOk(),
         "ground body");
@@ -64,7 +64,7 @@ pub void runPhysics()
     }
     // read back through the scene transform (step copies root transforms)
     // find the box entity's composed local position
-    boxY = scene.entities[be].local.position.y;
+    boxY = scene.entities[entityIndex(be)].local.position.y;
     check(boxY < 1.5f && boxY > 0.0f, "box fell onto ground");
     check(boxY < 3.9f, "box actually moved down");
 

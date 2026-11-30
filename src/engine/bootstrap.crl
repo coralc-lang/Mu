@@ -50,7 +50,7 @@ use engine::state {
 };
 use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
 use scene::scene { Scene };
-use scene::components { componentsInit };
+use scene::components { componentsInit, componentsDestroyEntity };
 use script::bootstrap {
     scriptBoot, scriptLoadConfigured, scriptContext, scriptUpdate, scriptShutdown
 };
@@ -68,6 +68,7 @@ pub void engineInitCore()
         MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, ENGINE_SCENE_CAPACITY);
     println("[mu] scene: capacity={} entities={}", MuScene.capacity, MuScene.count);
     componentsInit();
+    MuScene.onDestroy = componentsDestroyEntity;
     renderResourcesInit();
     vertexLayoutInit(DEFAULT_LAYOUT_CAPACITY);
     cameraInitDefault();

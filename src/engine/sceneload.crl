@@ -483,14 +483,14 @@ EntityId _findName(str name)
     return NIL;
 }
 
-void _readEntity(Scene* scene)
+u32 _readEntity(Scene* scene)
 {
     // `entity "Name" { ... }` — name token already known to be 'entity'
     Tok nameTok = _takeTok();
     str name = nameTok.text;
 
     Option<EntityId> created = scene->create();
-    if (!created.isSome()) return;
+    if (!created.isSome()) return 0;
     EntityId id = created.unwrap();
     _registerName(name, id);
 
@@ -546,6 +546,7 @@ void _readEntity(Scene* scene)
         }
     }
     _accept(TK_RBRACE);
+    return 1;
 }
 
 /// Parses scene text into `scene`. Returns the number of entities created,
@@ -562,14 +563,14 @@ pub Result<u32, str> sceneLoadText(Scene* scene, str text)
     if (first.kind != TK_IDENT || first.text.len < 5 || first.text.ptr[0] != 's')
         return Result<u32, str>::Err { .error = "scene: missing 'scene' header" };
 
-    u32 before = scene->count;
+    u32 loaded = 0;
     while (_peekTok().kind != TK_EOF)
     {
         Tok t = _peekTok();
         if (t.kind == TK_IDENT && t.text.len >= 6 && t.text.ptr[0] == 'e')
         {
             _takeTok();
-            _readEntity(scene);
+            loaded = loaded + _readEntity(scene);
         }
         else
         {
@@ -577,5 +578,5 @@ pub Result<u32, str> sceneLoadText(Scene* scene, str text)
             _takeTok();
         }
     }
-    return Result<u32, str>::Ok { .value = scene->count - before };
+    return Result<u32, str>::Ok { .value = loaded };
 }
