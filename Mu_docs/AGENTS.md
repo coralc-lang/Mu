@@ -172,6 +172,19 @@ Done by agent 1: **core lane — on-screen overlay model**
 `overlay.enabled` cvar, fed by `Loop._present`; rasterization remains
 for the UI lane. Covered by `overlay_test`.
 
+Picked batch by agent 1 (10 items, quiet lanes only — physics/script/
+scene/mulang left to their owners):
+1. core — profiler per-zone call graph (parent→child stats)
+2. core — `render.maxFps` frame limiter cvar in `Loop`
+3. engine — flycam camera shake (impulse + damped decay)
+4. engine — TPS spring-arm collision pull-in via `physics::raycast`
+5. platform — `window.width`/`window.height` cvars
+6. platform — IME composition events → `InputState`
+7. platform — gamepad state (SDL gamepad bindings)
+8. assets — registry eviction policy for idle entries
+9. render — PBR baseline: metallic/roughness factors into lit shader
+10. thirdparty — bgfx binding drift audit doc
+
 ## Script API rule
 
 When a module gains public API that gameplay scripts could use, the

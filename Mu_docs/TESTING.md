@@ -102,6 +102,6 @@ with descriptive labels over few big ones.
 | `assets_test` | registry acquire/release, aliases, GUIDs |
 | `sceneload_test` | text grammar: transforms, lights, parenting, bad parents |
 | `physics_test` | Jolt world lifecycle, gravity integration, contacts, sensors |
-| `profiler_test` | zone begin/end nesting, call counts, dump |
+| `profiler_test` | zone begin/end nesting, call counts, dump, parent→child call-graph edges |
 | `render_test` | `Frustum::intersectsSphere`, `extractDrawList` culling, unbounded meshes |
 | `engine_test` | `Loop::step(n)` deterministic frame stepping, `tickHook` per-tick callback, `fingerprint()` replay hash |

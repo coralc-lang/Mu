@@ -508,6 +508,11 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Profiler call graph** — `core/profiler.crl` gained a parent→child
+  edge table (`ProfEdgeStat`, 64 pairs): `profEnd` records the zone
+  still on the stack as parent, `profEdgeCount`/`profEdgeCalls` expose
+  it, `profDump` prints the edges, `profReset` clears them. Covered by
+  `profiler_test`.
 - **Overlay model** — `core/overlay.crl`: fixed line buffer for the
   future on-screen overlay. `overlayFrame(ticks, frames, entities)`
   rebuilds a 5-line stats header (fps + frame-ms avg/max from the

@@ -46,7 +46,8 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Profiler (`core/profiler.crl`): named CPU zones gated by
   `prof.enabled`, teardown dump, frame-time history ring
   (`profFramePush`/`profFrameAt`/`profFrameStats`, 240 samples fed by
-  `Loop._present`). Remaining: GPU zones, per-zone call graphs
+  `Loop._present`). Remaining: GPU zones (per-zone call graphs done —
+  parent→child edge table + `profEdgeCalls`, dumped by `profDump`)
 - [~] Debug console: `core/console.crl` model — command registry, exec
   dispatch, 64-entry history ring, settable output sink, builtins
   (`help`/`echo`/`cvar list|get|set`/`history`) — covered by

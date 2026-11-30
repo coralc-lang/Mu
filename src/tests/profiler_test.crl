@@ -2,7 +2,8 @@ use tests::harness { suiteBegin, suiteEnd, check };
 use core::cvar { cvarAddBool, cvarSetBool, cvarGetBool };
 use core::profiler {
     profBegin, profEnd, profReset, profDump,
-    profFramePush, profFrameCount, profFrameAt, profFrameStats
+    profFramePush, profFrameCount, profFrameAt, profFrameStats,
+    profEdgeCount, profEdgeCalls
 };
 
 pub void runProfiler()
@@ -39,6 +40,28 @@ pub void runProfiler()
     }
     profDump();
     profReset();
+    cvarSetBool("prof.enabled", false);
+
+    // call graph: nested zones record parent->child edges, roots don't
+    cvarSetBool("prof.enabled", true);
+    profBegin("cg.outer");
+    profBegin("cg.inner");
+    profEnd();
+    profEnd();
+    profBegin("cg.inner");
+    profEnd();   // root this time: no edge
+    profBegin("cg.outer");
+    profBegin("cg.inner");
+    profEnd();
+    profEnd();
+    check(profEdgeCalls("cg.outer", "cg.inner") == 2,
+        "nested edge counted twice");
+    check(profEdgeCalls("cg.inner", "cg.outer") == 0,
+        "reverse edge absent");
+    check(profEdgeCount() >= 1, "edge table populated");
+    profDump();
+    profReset();
+    check(profEdgeCount() == 0, "reset clears edges");
     cvarSetBool("prof.enabled", false);
 
     // frame-time plot ring: pushes land oldest->newest, stats cover them
