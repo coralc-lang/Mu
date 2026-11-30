@@ -102,6 +102,11 @@ lines behind the `debug.physics` cvar via `enginePhysicsStep`. Windowed
 verify pending. Cross-lane touch declared: consumes debug_draw/contacts
 APIs only.
 
+Done by agent 2: **assets lane — GUID sidecars** (`assets/registry.crl`):
+`<path>.guid` hex sidecar wins over the FNV path hash on register;
+`assetGuidPersist` writes sidecars, `assetGuid`/`assetGuidResolve`
+expose ids. Covered by `assets_test`.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

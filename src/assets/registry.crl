@@ -1,11 +1,13 @@
 /* Asset registry (ROADMAP M5): canonical path -> handle table with
    aliases, refcounted acquire/release, and a dependency slot. Loaders plug
    in later; this file owns identity, lookup, and lifetime bookkeeping only.
-   GUIDs are FNV-1a of the canonical path for now — real `.guid` sidecars
-   land with the import pipeline. */
+   GUIDs resolve from a `<path>.guid` sidecar when present (stable across
+   renames/moves) and fall back to FNV-1a of the canonical path. */
 
 use core::hash { hashStr };
 use std::strutil { equalsIgnoreCase };
+use std::fs { readFileToString, writeFileFromString, IoError };
+use std::string { String };
 import std::ios { println };
 
 pub const u32 ASSET_MAX = 1024;
@@ -54,6 +56,79 @@ pub u64 assetGuidFor(str path)
     return hashStr(path);
 }
 
+u64 _hexVal(u8 c)
+{
+    if (c >= '0' && c <= '9') return (u64)(c - '0');
+    if (c >= 'a' && c <= 'f') return (u64)(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F') return (u64)(c - 'A' + 10);
+    return 16;
+}
+
+/// Parses up to 16 hex digits (whitespace tolerated); 0 when absent or
+/// malformed — guid 0 is never a valid sidecar value.
+u64 _parseGuidHex(str text)
+{
+    u64 v = 0;
+    bool seen = false;
+    for (usize i = 0; i < text.len; i++)
+    {
+        u8 c = text.ptr[i];
+        if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
+        u64 d = _hexVal(c);
+        if (d > 15) return 0;
+        v = (v << 4) | d;
+        seen = true;
+    }
+    return seen ? v : 0;
+}
+
+/// Reads `<path>.guid`; 0 when the sidecar is missing or malformed.
+u64 _guidFromSidecar(str path)
+{
+    String sp = String::new();
+    sp.appendView(path);
+    sp.appendView(".guid");
+    str sidecar = str::fromParts(sp.ptr, sp.len);
+    Result<String, IoError> text = readFileToString(sidecar);
+    if (!text.isOk()) return 0;
+    String body = text.unwrap();
+    return _parseGuidHex(str::fromParts(body.ptr, body.len));
+}
+
+/// GUID resolution order: `.guid` sidecar next to the asset wins (the
+/// identity survives renames), else the deterministic path hash.
+pub u64 assetGuidResolve(str path)
+{
+    u64 sidecar = _guidFromSidecar(path);
+    return sidecar != 0 ? sidecar : assetGuidFor(path);
+}
+
+/// Writes `<path>.guid` with the entry's guid as 16 lowercase hex digits
+/// plus a newline. Import tooling calls this once per source asset;
+/// re-running rewrites the same value. False when `path` is unregistered.
+pub bool assetGuidPersist(str path)
+{
+    i32 idx = assetFind(path);
+    if (idx < 0) return false;
+    u64 g = MuAssets[idx].guid;
+    u8[17] hexbuf;
+    for (u32 i = 0; i < 16; i++)
+    {
+        u64 sh = ((u64)(15 - i)) * 4;
+        u64 d = (g >> sh) & 15;
+        hexbuf[i] = d < 10 ? (u8)('0' + d) : (u8)('a' + (d - 10));
+    }
+    hexbuf[16] = '\n';
+    String sp = String::new();
+    sp.appendView(path);
+    sp.appendView(".guid");
+    str sidecar = str::fromParts(sp.ptr, sp.len);
+    String body = String::new();
+    body.appendView(str::fromParts(hexbuf, 17));
+    Result<bool, IoError> wr = writeFileFromString(sidecar, &body);
+    return wr.isOk() && wr.unwrap();
+}
+
 /// Index of an entry by canonical path or alias (case-insensitive alias,
 /// case-sensitive path). -1 when absent.
 pub i32 assetFind(str key)
@@ -80,7 +155,7 @@ pub i32 assetRegister(str path, AssetType type)
     u32 i = MuAssetCount;
     MuAssets[i].path = path;
     MuAssets[i].alias = _emptyStr();
-    MuAssets[i].guid = assetGuidFor(path);
+    MuAssets[i].guid = assetGuidResolve(path);
     MuAssets[i].type = type;
     MuAssets[i].refcount = 0;
     MuAssets[i].data = null;
@@ -165,6 +240,14 @@ pub rawptr assetData(str key)
     i32 idx = assetFind(key);
     if (idx < 0 || !MuAssets[idx].loaded) return null;
     return MuAssets[idx].data;
+}
+
+/// Guid of a registered entry (path or alias); 0 when unknown.
+pub u64 assetGuid(str key)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return 0;
+    return MuAssets[idx].guid;
 }
 
 /// Live (registered, not fully released) entry count.

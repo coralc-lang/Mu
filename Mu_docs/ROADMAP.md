@@ -164,9 +164,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: assets — `src/assets/` (active, M5)
 
-- [~] Registry (`assets/registry.crl`): path/alias lookup, FNV GUIDs,
-  refcounted acquire/release, loader data slots, unload hooks. Remaining:
-  GUID sidecars, dependency graph, eviction
+- [~] Registry (`assets/registry.crl`): path/alias lookup, GUIDs
+  (`.guid` sidecar wins over the FNV path hash; `assetGuidPersist` writes
+  sidecars), refcounted acquire/release, loader data slots, unload hooks.
+  Remaining: dependency graph, eviction
 - [~] Assets: loaders — stb image decode → registry payload → RGBA8 bgfx
   texture (`assets/texture.crl` + `render/texture.crl`); decode, dedup,
   refcount/unload and failure paths covered by `assets_test`, windowed
@@ -277,5 +278,5 @@ lane should ride along with every other lane per AGENTS.md):
 4. **engine**: windowed verify of the demo drop/settle, then gameplay
    depth on the loop.
 5. **tests**: coverage gaps per lane as subsystems land.
-6. **assets**: next loader (cgltf glTF) and GUID sidecars; windowed verify
+6. **assets**: next loader (cgltf glTF); windowed verify
    for the stb texture path.

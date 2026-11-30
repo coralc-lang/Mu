@@ -577,6 +577,13 @@ Deferred features, kept here so they are not forgotten:
   `enginePhysicsStep`, the loop's sim callback wrapper, gated by the
   `debug.physics` cvar; it is the contact queue's only engine-side
   consumer today. Windowed verify pending.
+- **Asset GUID sidecars** — `assets/registry.crl` resolves entry GUIDs via
+  `assetGuidResolve`: a `<path>.guid` file (16 hex digits, whitespace
+  tolerated, 0/malformed falls back) wins over the FNV-1a path hash, so
+  identity survives renames; `assetGuidPersist` writes the sidecar for
+  the import pipeline, and `assetGuid` exposes the resolved id. Covered
+  by `assets_test` (persist → copy sidecar to a new path → same guid,
+  malformed sidecar → hash fallback).
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),

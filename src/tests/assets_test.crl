@@ -2,10 +2,12 @@ use tests::harness { suiteBegin, suiteEnd, check };
 use assets::registry {
     assetRegister, assetAlias, assetAcquire, assetRelease,
     assetSetData, assetData, assetFind, assetCount, assetGuidFor,
+    assetGuid, assetGuidPersist, assetGuidResolve,
     ASSET_MAX
 };
 use assets::texture { ImageAsset, assetLoadImage, assetLoadTexture, assetImage };
 use render::resources { TextureHandle };
+use std::fs { readFileToString, writeFileFromString, IoError };
 import std::string { String };
 
 pub void runAssets()
@@ -86,6 +88,42 @@ pub void runAssets()
 
     check(assetLoadImage("assets/textures/missing.png").isErr(), "missing image errors");
     check(assetFind("assets/textures/missing.png") < 0, "failed load not registered");
+
+    // GUID sidecars: <path>.guid wins over the path hash so identity
+    // survives renames; malformed sidecars fall back to the hash.
+    str pathA = "/tmp/mu_sidecar_a.bin";
+    str pathB = "/tmp/mu_sidecar_b.bin";
+    str pathC = "/tmp/mu_sidecar_c.bin";
+    assetRegister(pathA, 1);
+    u64 guidA = assetGuid(pathA);
+    check(guidA == assetGuidFor(pathA), "no sidecar -> path hash guid");
+    check(assetGuidPersist(pathA), "guid sidecar written");
+
+    String sp = String::new();
+    sp.appendView(pathA);
+    sp.appendView(".guid");
+    Result<String, IoError> sidecar = readFileToString(
+        str::fromParts(sp.ptr, sp.len));
+    check(sidecar.isOk(), "sidecar file readable");
+    if (sidecar.isOk())
+    {
+        String ga = sidecar.unwrap();
+        String spB = String::new();
+        spB.appendView(pathB);
+        spB.appendView(".guid");
+        writeFileFromString(str::fromParts(spB.ptr, spB.len), &ga);
+    }
+    assetRegister(pathB, 1);
+    check(assetGuid(pathB) == guidA, "renamed asset keeps sidecar guid");
+    check(assetGuidResolve(pathB) == guidA, "resolve prefers sidecar");
+
+    String spC = String::new();
+    spC.appendView(pathC);
+    spC.appendView(".guid");
+    String bad = String::from("not-hex!!");
+    writeFileFromString(str::fromParts(spC.ptr, spC.len), &bad);
+    assetRegister(pathC, 1);
+    check(assetGuid(pathC) == assetGuidFor(pathC), "malformed sidecar -> hash");
 
     Result<TextureHandle, String> texR = assetLoadTexture(imgPath);
     check(texR.isErr(), "texture upload needs a bgfx device");
