@@ -51,7 +51,10 @@ void main() {
     vec3 N = normalize(v_normal);
     vec3 V = normalize(u.uViewPos.xyz - v_world);
     vec3 L = normalize(u.uLightDir.xyz);
-    vec3 light = albedo() * u.uLightColor.rgb * 0.10;
+    // Ambient: sun-tinted fill plus a small constant sky term so shadowed
+    // sides stay readable; the PBR diffuse/spec terms add on top.
+    vec3 ambient = u.uLightColor.rgb * 0.35 + vec3(0.05);
+    vec3 light = albedo() * ambient * 0.6;
     light += shade(N, V, L, u.uLightColor.rgb, 1.0);
     for (int i = 0; i < 4; i++) {
         if (u.uPointPos[i].w <= 0.0) continue;
@@ -61,7 +64,10 @@ void main() {
         float att = u.uPointPos[i].w / (1.0 + 0.08 * d * d);
         light += shade(N, V, ld, u.uPointColor[i].rgb, att);
     }
-    vec4 col = vec4(light, u.uBaseColor.a);
+    // Linear -> display: exposure then gamma encode (swapchain is not
+    // sRGB-aware, so encode manually or mids crush to black).
+    vec3 ldr = pow(light * 1.3, vec3(0.4545));
+    vec4 col = vec4(ldr, u.uBaseColor.a);
     // uAlphaState.x: 0 opaque, 1 mask, 2 blend. MASK discards below y.
     if (u.uAlphaState.x > 0.5 && u.uAlphaState.x < 1.5 &&
         col.a < u.uAlphaState.y)

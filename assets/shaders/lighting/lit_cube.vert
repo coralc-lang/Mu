@@ -12,7 +12,9 @@ layout(std140, binding = 0) uniform U {
 } u;
 void main() {
     vec4 pos = u.uModel * vec4(a_position, 1.0);
-    v_normal = mat3(u.uModel) * a_normal;
+    // Inverse-transpose keeps normals perpendicular under non-uniform
+    // scale; normalize in the fragment shader after interpolation.
+    v_normal = mat3(transpose(inverse(u.uModel))) * a_normal;
     v_texcoord0 = a_texcoord0;
     v_world = pos.xyz;
     gl_Position = u.uProj * u.uView * pos;
