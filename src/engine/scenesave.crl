@@ -1,0 +1,254 @@
+// Scene writer — serializes live scene entities back into the
+// sceneLoadText grammar so a scene round-trips through text. Only the
+// component blocks the loader understands are emitted; local transforms
+// plus parent names reproduce world transforms on reload. The Character
+// component has no scene-file block, so it is not written.
+
+import std::string { String };
+import std::math { F64 };
+import platform::libc { snprintf };
+use math::math { Vec3, Quat };
+use scene::scene {
+    Scene, EntityId, NIL, Transform, ComponentStore, entityIndex
+};
+use scene::components {
+    cameraStore, meshRendererStore, lightStore, rigidBodyStore, colliderStore,
+    Camera, MeshRenderer, Light, RigidBody, Collider,
+    LIGHT_POINT,
+    BODY_DYNAMIC, BODY_KINEMATIC,
+    COLLIDER_SPHERE, COLLIDER_CAPSULE
+};
+use render::primitives { PRIM_NONE, PRIM_PLANE, PRIM_SPHERE, PRIM_CAPSULE };
+
+void _pad(String* out, u32 depth)
+{
+    for (u32 i = 0; i < depth; i++) out->appendView("    ");
+}
+
+// %.9g is the shortest precision that round-trips every f32; non-finite
+// values would lex as idents, so they collapse to 0.
+void _f32(String* out, f32 v)
+{
+    if (!F64::isFinite((f64)v)) v = 0.0f;
+    u8[64] buf;
+    i32 n = snprintf((cchar*)buf, 64u, C"%.9g", (f64)v);
+    if (n > 0) out->appendView(str::fromParts(buf, (usize)n));
+}
+
+void _u32(String* out, u32 v)
+{
+    u8[16] buf;
+    i32 n = snprintf((cchar*)buf, 16u, C"%u", v);
+    if (n > 0) out->appendView(str::fromParts(buf, (usize)n));
+}
+
+void _vec3(String* out, Vec3 v)
+{
+    _f32(out, v.x); out->appendView(" ");
+    _f32(out, v.y); out->appendView(" ");
+    _f32(out, v.z);
+}
+
+void _quat(String* out, Quat q)
+{
+    _f32(out, q.x); out->appendView(" ");
+    _f32(out, q.y); out->appendView(" ");
+    _f32(out, q.z); out->appendView(" ");
+    _f32(out, q.w);
+}
+
+// Emits "name". Unnamed entities — and names containing characters the
+// grammar can't represent — fall back to a generated Entity<slot> name.
+// The fallback is deterministic per slot, so a child's parent="..."
+// reference resolves to the same text the parent's own header emits.
+void _name(String* out, Scene* scene, EntityId id)
+{
+    str n = scene->entityName(id);
+    bool ok = n.len > 0;
+    if (ok)
+    {
+        for (usize i = 0; i < n.len; i++)
+        {
+            u8 c = n.ptr[i];
+            if (c == '"' || c == '\n' || c == '\r') { ok = false; break; }
+        }
+    }
+    out->appendView("\"");
+    if (ok) out->appendView(n);
+    else
+    {
+        u8[24] buf;
+        i32 len = snprintf((cchar*)buf, 24u, C"Entity%u", entityIndex(id));
+        if (len > 0) out->appendView(str::fromParts(buf, (usize)len));
+    }
+    out->appendView("\"");
+}
+
+void _kvF32(String* out, str key, f32 v)
+{
+    _pad(out, 2);
+    out->appendView(key);
+    out->appendView(" = ");
+    _f32(out, v);
+    out->appendView("\n");
+}
+
+void _kvU32(String* out, str key, u32 v)
+{
+    _pad(out, 2);
+    out->appendView(key);
+    out->appendView(" = ");
+    _u32(out, v);
+    out->appendView("\n");
+}
+
+void _kvVec3(String* out, str key, Vec3 v)
+{
+    _pad(out, 2);
+    out->appendView(key);
+    out->appendView(" = ");
+    _vec3(out, v);
+    out->appendView("\n");
+}
+
+void _writeTransform(String* out, Scene* scene, EntityId id)
+{
+    Transform* t = &scene->entities[entityIndex(id)].local;
+    _pad(out, 1);
+    out->appendView("transform {\n");
+    _kvVec3(out, "position", t->position);
+    _pad(out, 2);
+    out->appendView("rotation = ");
+    _quat(out, t->rotation);
+    out->appendView("\n");
+    _kvVec3(out, "scale", t->scale);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeLight(String* out, EntityId id)
+{
+    ComponentStore* store = lightStore();
+    if (!store->has(id)) return;
+    Light* l = (Light*)store->get(id).unwrap();
+    _pad(out, 1);
+    out->appendView("light {\n");
+    _pad(out, 2);
+    out->appendView("kind = ");
+    out->appendView(l->kind == LIGHT_POINT ? "point" : "directional");
+    out->appendView("\n");
+    _kvVec3(out, "color", l->color);
+    _kvF32(out, "intensity", l->intensity);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeMeshRenderer(String* out, EntityId id)
+{
+    ComponentStore* store = meshRendererStore();
+    if (!store->has(id)) return;
+    MeshRenderer* m = (MeshRenderer*)store->get(id).unwrap();
+    _pad(out, 1);
+    out->appendView("mesh_renderer {\n");
+    if (m->prim != PRIM_NONE)
+    {
+        _pad(out, 2);
+        out->appendView("prim = ");
+        if (m->prim == PRIM_PLANE) out->appendView("plane");
+        else if (m->prim == PRIM_SPHERE) out->appendView("sphere");
+        else if (m->prim == PRIM_CAPSULE) out->appendView("capsule");
+        else out->appendView("cube");
+        out->appendView("\n");
+    }
+    _kvU32(out, "mesh", m->mesh);
+    _kvU32(out, "material", m->material);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeCamera(String* out, EntityId id)
+{
+    ComponentStore* store = cameraStore();
+    if (!store->has(id)) return;
+    Camera* c = (Camera*)store->get(id).unwrap();
+    _pad(out, 1);
+    out->appendView("camera {\n");
+    // the loader reads fov in degrees and stores radians
+    _kvF32(out, "fov", c->fovYRadians * 57.29577951308232f);
+    _kvF32(out, "far", c->far);
+    _kvF32(out, "near", c->near);
+    _kvF32(out, "aspect", c->aspect);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeRigidBody(String* out, EntityId id)
+{
+    ComponentStore* store = rigidBodyStore();
+    if (!store->has(id)) return;
+    RigidBody* b = (RigidBody*)store->get(id).unwrap();
+    _pad(out, 1);
+    out->appendView("rigid_body {\n");
+    _pad(out, 2);
+    out->appendView("motion = ");
+    if (b->motionType == BODY_DYNAMIC) out->appendView("dynamic");
+    else if (b->motionType == BODY_KINEMATIC) out->appendView("kinematic");
+    else out->appendView("static");
+    out->appendView("\n");
+    _kvF32(out, "mass", b->mass);
+    _kvVec3(out, "velocity", b->linearVelocity);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeCollider(String* out, EntityId id)
+{
+    ComponentStore* store = colliderStore();
+    if (!store->has(id)) return;
+    Collider* c = (Collider*)store->get(id).unwrap();
+    _pad(out, 1);
+    out->appendView("collider {\n");
+    _pad(out, 2);
+    out->appendView("shape = ");
+    if (c->shape == COLLIDER_SPHERE) out->appendView("sphere");
+    else if (c->shape == COLLIDER_CAPSULE) out->appendView("capsule");
+    else out->appendView("box");
+    out->appendView("\n");
+    _kvVec3(out, "half_extent", c->halfExtent);
+    _kvF32(out, "radius", c->radius);
+    _pad(out, 1);
+    out->appendView("}\n");
+}
+
+void _writeEntity(String* out, Scene* scene, EntityId id)
+{
+    _pad(out, 0);
+    out->appendView("entity ");
+    _name(out, scene, id);
+    EntityId parent = scene->entities[entityIndex(id)].parent;
+    if (parent != NIL)
+    {
+        out->appendView(" parent=");
+        _name(out, scene, parent);
+    }
+    out->appendView(" {\n");
+    _writeTransform(out, scene, id);
+    _writeLight(out, id);
+    _writeMeshRenderer(out, id);
+    _writeCamera(out, id);
+    _writeRigidBody(out, id);
+    _writeCollider(out, id);
+    _pad(out, 0);
+    out->appendView("}\n");
+}
+
+/// Serializes every live entity to scene text. Iterate order is the dense
+/// alive list, so output order is stable for a given scene state.
+pub String sceneSaveText(Scene* scene)
+{
+    String out = String::new();
+    out.appendView("scene \"Saved\" version=1\n");
+    for (u32 i = 0; i < scene->aliveCount; i++)
+        _writeEntity(&out, scene, scene->aliveIds[i]);
+    return out;
+}

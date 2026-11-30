@@ -3,4 +3,5 @@ pub mod bootstrap = use bootstrap;
 pub mod demo = use demo;
 pub mod flycam = use flycam;
 pub mod sceneload = use sceneload;
+pub mod scenesave = use scenesave;
 pub mod main = use main;

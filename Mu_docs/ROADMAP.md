@@ -68,10 +68,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: scene — `src/scene/` (active)
 
-- [~] Scene format (`engine/sceneload.crl`): text grammar + runtime loader,
-  versioned header, named parents, typed component blocks — verified by
-  `sceneload_test`. Remaining: scene **writer** (serialize live scene back
-  to text), prefab-instance overrides
+- [~] Scene format (`engine/sceneload.crl` + `scenesave.crl`): text grammar,
+  runtime loader, versioned header, named parents, typed component blocks,
+  and `sceneSaveText` writer — round-trip verified by `sceneload_test`.
+  Remaining: prefab-instance overrides
 - [x] Scene identity: entity id recycling with generations, dangling-handle
   safety — `EntityId` is a generational handle (low 16 bits slot, high 16
   bits generation); dead slots recycle via a free list and stale handles
@@ -129,7 +129,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [x] Engine loop: deterministic headless frame-step API for replays/tests
   — `Loop::step(n)` runs n fixed sim+present pairs with no wall-clock or
   platform pump; covered by `engine_test`
-- [ ] Engine: scene writer round-trip integration (depends on scene lane)
+- [x] Engine: scene writer round-trip — `sceneSaveText` serializes live
+  entities (names, local transforms, parent links, component blocks) back
+  to the loader grammar; covered by `sceneload_test`
 
 ## Lane: assets — `src/assets/` (active, M5)
 
@@ -229,14 +231,13 @@ enough along. Each program gets its own ordered sub-list when activated.
 Per-lane starting points (any lane can be picked up independently; tests
 lane should ride along with every other lane per AGENTS.md):
 
-1. **scene**: entity id recycling with generations (unblocks dense
-   iteration, destroy/respawn churn, dangling-handle safety everywhere).
+1. **scene**: prefab-instance overrides; archetype-vs-array storage
+   revisit at first perf need.
 2. **render**: frustum culling in `extractDrawList` — cheap, measurable,
    self-contained.
 3. **physics**: contact overflow policy + contact-point data — finishes the
    contact-events increment started this session.
-4. **engine**: deterministic headless frame-step API — unblocks replay
-   tests and the 3D demo validation loop.
+4. **engine**: playable 3D demo loop.
 5. **tests**: wire `MU_TEST=1` into CI.
 6. **assets**: first real loader (stb image → texture handle) — proves the
    registry end-to-end.

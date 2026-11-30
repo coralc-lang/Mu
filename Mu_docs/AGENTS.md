@@ -17,6 +17,10 @@ Done by agent 2: **scene lane — display names on `Entity`** — names moved
 from the loader's side table onto the entity record; `Scene::setName`/
 `entityName`/`findByName`, covered by `sceneload_test`/`scene_test`.
 
+Done by agent 2: **engine lane — scene writer** — `sceneSaveText` in
+`src/engine/scenesave.crl` round-trips live entities through the loader
+grammar; covered by `sceneload_test`.
+
 Current picked task by agent 3: **physics lane — contact event overflow
 policy + counters and per-entity watch filter** (`src/physics/contacts.crl`;
 contact-point data deferred — JoltC's ContactListener exposes no manifolds,

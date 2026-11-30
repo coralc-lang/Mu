@@ -2,6 +2,8 @@ use tests::harness { suiteBegin, suiteEnd, check };
 use math::math { Vec3 };
 use std::math { F32 };
 use engine::sceneload { sceneLoadText };
+use engine::scenesave { sceneSaveText };
+import std::string { String };
 use scene::scene { Scene, Entity, EntityId, Transform, NIL };
 use scene::components {
     componentsInit, lightStore, meshRendererStore, colliderStore,
@@ -11,6 +13,9 @@ use scene::components {
 Entity[32] MuLoadEntities;
 EntityId[32] MuLoadAliveIds;
 u32[32] MuLoadAlivePos;
+Entity[32] MuLoadEntities2;
+EntityId[32] MuLoadAliveIds2;
+u32[32] MuLoadAlivePos2;
 
 // Single-line scene text; the parser is whitespace-insensitive.
 str MuTestSceneText = "scene \"Test\" version=1 entity \"Sun\" { transform { position = 2.5 1.6 1.5 } light { kind = point color = 1 0.5 0.25 intensity = 2.0 } } entity \"Crate\" parent=\"Sun\" { transform { position = 0 0.5 0 rotation = 0 0 0 1 scale = 2 2 2 } mesh_renderer { prim = sphere material = 3 } } entity \"Floor\" { transform { position = 0 -0.5 0 scale = 20 1 20 } collider { shape = box half_extent = 10 0.5 10 } } entity \"Orphan\" parent=\"Missing\" { transform { position = 9 9 9 } }";
@@ -74,6 +79,35 @@ pub void runSceneLoad()
     check(scene.findByName("") == NIL, "findByName empty NIL");
     str floorName = scene.entityName(2);
     check(floorName.len == 5 && floorName.ptr[0] == 'F', "entityName Floor");
+
+    // writer round-trip: save -> reload into a fresh scene -> same shape
+    Option<EntityId> extra = scene.create();
+    check(extra.isSome(), "unnamed entity for save");
+    String saved = sceneSaveText(&scene);
+    check(saved.len > 0, "scene save nonempty");
+
+    Scene scene2 = Scene::new(MuLoadEntities2, MuLoadAliveIds2,
+        MuLoadAlivePos2, 32);
+    Result<u32, str> res2 = sceneLoadText(&scene2, saved.asView());
+    check(res2.isOk(), "round-trip parse ok");
+    check(res2.unwrap() == 5, "round-trip entity count");
+    check(scene2.findByName("Sun") == 0, "round-trip Sun");
+    check(scene2.findByName("Crate") == 1, "round-trip Crate");
+    check(scene2.findByName("Entity4") != NIL,
+        "unnamed entity got generated name");
+    check(scene2.entities[1].parent == 0, "round-trip parent link");
+    check(scene2.entities[3].parent == NIL, "round-trip orphan root");
+    check(lightStore()->has(0), "round-trip sun light");
+    check(meshRendererStore()->has(1), "round-trip crate mesh");
+    check(colliderStore()->has(2), "round-trip floor collider");
+    scene2.update(0.016f);
+    Transform wt2;
+    check(scene2.worldTransform(1, &wt2), "round-trip worldTransform");
+    f32 dx2 = F32::abs(wt2.position.x - 2.5f);
+    f32 dy2 = F32::abs(wt2.position.y - 2.1f);
+    f32 dz2 = F32::abs(wt2.position.z - 1.5f);
+    check(dx2 < 0.001f && dy2 < 0.001f && dz2 < 0.001f,
+        "round-trip world transform");
 
     suiteEnd();
 }

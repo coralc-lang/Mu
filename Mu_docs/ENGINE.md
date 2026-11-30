@@ -458,6 +458,15 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Scene writer** — `engine/scenesave.crl` `sceneSaveText` serializes live
+  entities back to the `sceneLoadText` grammar: names (with a deterministic
+  `Entity<slot>` fallback for unnamed/unrepresentable names so parent links
+  still resolve), local transform, parent by name, and the transform/light/
+  mesh_renderer/camera/rigid_body/collider blocks the loader reads. Floats
+  emit via `%.9g` (shortest f32 round-trip); non-finite values collapse to
+  0 since the lexer would read them as idents. The Character component has
+  no scene-file block and is not written. Round-trip covered by
+  `sceneload_test` (save → reload → same entities, parents, transforms).
 - **CI test workflow** — `.github/workflows/test.yml` runs `MU_TEST=1`
   on every push/PR. coralc has no releases and its `dist/*.c` bootstrap
   predates `coral.crlb` schema=2, so the workflow compiles the seed
