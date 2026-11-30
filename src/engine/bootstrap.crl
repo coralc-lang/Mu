@@ -153,6 +153,9 @@ pub void engineInitCore()
     cvarAddFloat("flycam.minSpeed", 0.25f);
     cvarAddFloat("flycam.maxSpeed", 60.0f);
     cvarAddFloat("flycam.pitchLimitDeg", 88.8f);
+    cvarAddFloat("flycam.shakeMax", 2.0f);
+    cvarAddFloat("flycam.shakeFreq", 24.0f);
+    cvarAddFloat("flycam.shakeDecay", 1.5f);
     cvarAddBool("prof.enabled", false);
     cvarAddBool("overlay.enabled", false);
     cvarAddStr("camera.controller", "fly");

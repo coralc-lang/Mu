@@ -1,9 +1,15 @@
 use tests::harness { suiteBegin, suiteEnd, check };
-use math::math { Vec3 };
+use math::math { Vec3, F32 };
 use scene::scene { Scene, Entity, EntityId, Transform };
 use render::render { Renderer, nullRenderer };
 use core::core { Loop, loopWatchTiming, FIXED_DT };
 use core::cvar { cvarAddFloat, cvarSetFloat };
+use platform::input { InputState };
+use render::camera { Camera };
+use engine::flycam {
+    flyCamAttach, flyCamUpdate, flyCamShake, flyCamDetach, MuFlyCam,
+    flyCamSetMode, flyCamSetPhysics, FLYCAM_MODE_TPS
+};
 
 Entity[8] MuEngineEntities;
 EntityId[8] MuEngineAliveIds;
@@ -147,6 +153,69 @@ pub void runEngine()
     cvarSetFloat("engine.fixedDt", FIXED_DT);
     cvarSetFloat("engine.maxFrameTime", 0.25f);
     cvarSetFloat("engine.statsInterval", 1.0f);
+
+    // Flycam shake: offset applied, decays to zero, transform restored.
+    Camera shakeCam = Camera {
+        .position = Vec3::new(0.0f, 0.0f, 5.0f),
+        .target = Vec3::new(0.0f, 0.0f, 0.0f),
+        .up = Vec3::new(0.0f, 1.0f, 0.0f),
+        .fovY = 1.0f, .nearZ = 0.1f, .farZ = 100.0f, .aspect = 1.5f,
+        .viewportWidth = 800, .viewportHeight = 600,
+        .viewId = 0, .active = true
+    };
+    InputState shakeInput;
+    for (i32 i = 0; i < 512; i++)
+    {
+        shakeInput.down[i] = false;
+        shakeInput.pressed[i] = false;
+        shakeInput.released[i] = false;
+    }
+    shakeInput.mouseButtons = 0;
+    shakeInput.mousePressed = 0;
+    shakeInput.mouseReleased = 0;
+    check(flyCamAttach(&shakeCam), "flycam attaches for shake test");
+    Vec3 basePos = shakeCam.position;
+    Vec3 baseTgt = shakeCam.target;
+    flyCamShake(0.5f);
+    check(MuFlyCam.shakeAmp == 0.5f, "shake amplitude recorded");
+    flyCamShake(10.0f);
+    check(MuFlyCam.shakeAmp <= 2.0f, "shake amplitude clamped by max");
+    flyCamUpdate(&shakeInput, 0.016f);
+    f32 px = shakeCam.position.x - basePos.x;
+    f32 py = shakeCam.position.y - basePos.y;
+    f32 pz = shakeCam.position.z - basePos.z;
+    check(px * px + py * py + pz * pz > 0.0001f,
+        "shake offset displaces camera");
+    check(MuFlyCam.shakeAmp < 2.0f, "shake amplitude decaying");
+    u32 guard = 0;
+    while (MuFlyCam.shakeAmp > 0.0f && guard < 1000)
+    {
+        flyCamUpdate(&shakeInput, 0.016f);
+        guard++;
+    }
+    check(MuFlyCam.shakeAmp == 0.0f, "shake fully decayed");
+    flyCamUpdate(&shakeInput, 0.016f);
+    f32 rx = shakeCam.position.x - basePos.x;
+    f32 ry = shakeCam.position.y - basePos.y;
+    f32 rz = shakeCam.position.z - basePos.z;
+    check(F32::abs(rx) < 0.001f && F32::abs(ry) < 0.001f &&
+        F32::abs(rz) < 0.001f, "camera transform restored after shake");
+    flyCamDetach();
+
+    // TPS boom plumbing: with no physics world the camera sits at the
+    // seeded orbit distance; the spring-arm clamp only engages when a
+    // started world is supplied (windowed verify for the raycast path).
+    // Reset the transform first — fly-mode updates moved target forward.
+    shakeCam.position = Vec3::new(0.0f, 0.0f, 5.0f);
+    shakeCam.target = Vec3::new(0.0f, 0.0f, 0.0f);
+    check(flyCamAttach(&shakeCam), "flycam re-attaches for TPS test");
+    flyCamSetMode(FLYCAM_MODE_TPS);
+    flyCamSetPhysics(null);
+    flyCamUpdate(&shakeInput, 0.016f);
+    Vec3 boom = shakeCam.position.sub(shakeCam.target);
+    check(F32::abs(boom.length() - 5.0f) < 0.01f,
+        "TPS camera at orbit distance without physics");
+    flyCamDetach();
 
     suiteEnd();
 }

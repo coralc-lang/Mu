@@ -168,8 +168,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   `addBox` bodies under the demo meshes, physics step writes transforms
   back for extract. Windowed verify of the visible drop/settle pending
 - [~] Gameplay cameras (`engine/flycam.crl`): fly + FPS modes + orbit +
-  third-person follow (`flyCamFollow`), `camera.controller` cvar.
-  Remaining: editor camera, camera shake/spring arm polish
+  third-person follow (`flyCamFollow`), `camera.controller` cvar,
+  screen shake (`flyCamShake` + `flycam.shake*` cvars), TPS spring-arm
+  boom collision via `flyCamSetPhysics` + `physics::raycast`.
+  Remaining: editor camera
 - [x] Engine loop: deterministic headless frame-step API for replays/tests
   — `Loop::step(n)` runs n fixed sim+present pairs with no wall-clock or
   platform pump; covered by `engine_test`

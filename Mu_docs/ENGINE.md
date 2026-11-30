@@ -508,6 +508,16 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Flycam shake + TPS spring arm** — `flyCamShake(amplitude)` adds a
+  decaying oscillation (`flycam.shakeMax/Freq/Decay` cvars); the offset
+  is removed before mode logic and re-applied after, so it never
+  accumulates into the real transform, and `flyCamDetach` cleans up.
+  TPS mode gained a spring arm: `flyCamSetPhysics(world)` (wired to
+  `MuPhysics` in the demo) raycasts the boom target→camera each frame
+  and eases `armDist` toward the first hit minus a 0.3 margin.
+  `_flyCamOrbitUpdate` takes the effective distance as a parameter.
+  Covered by `engine_test` (shake decay/restore, boom distance);
+  raycast pull-in itself is windowed-verify pending.
 - **Window size cvars** — `window.width`/`window.height` (i32, default
   1280×720) feed `platformSetWindowSize` before `platformInit`;
   non-positive values fall back to `PLATFORM_DEFAULT_*`. Verified

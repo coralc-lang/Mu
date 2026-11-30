@@ -13,6 +13,8 @@ use platform::actions {
 };
 use render::camera { Camera };
 use scene::scene { Scene, EntityId, Transform, NIL };
+use physics::world { PhysicsWorld };
+use physics::queries { raycast, RayHit };
 use core::cvar { cvarGetFloat, cvarFind };
 
 /// Look sensitivity in radians per pixel of mouse delta.
@@ -47,6 +49,12 @@ pub struct FlyCam
     u8 mode;
     bool enabled;
     bool lookCaptured;
+    f32 shakeAmp;      // peak positional offset, world units
+    f32 shakePhase;    // accumulated oscillator phase
+    Vec3 shakePos;     // last applied offsets, removed before re-applying
+    Vec3 shakeTgt;
+    PhysicsWorld* physics;  // TPS spring-arm collision world; null = off
+    f32 armDist;            // smoothed boom length after collision clamp
 }
 
 /// The engine's single controller slot.
@@ -95,6 +103,12 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.mode = FLYCAM_MODE_FLY;
     MuFlyCam.enabled = true;
     MuFlyCam.lookCaptured = false;
+    MuFlyCam.shakeAmp = 0.0f;
+    MuFlyCam.shakePhase = 0.0f;
+    MuFlyCam.shakePos = Vec3::zero();
+    MuFlyCam.shakeTgt = Vec3::zero();
+    MuFlyCam.physics = null;
+    MuFlyCam.armDist = 0.0f;
     MuFlyCamReady = true;
     return true;
 }
@@ -106,6 +120,11 @@ pub void flyCamDetach()
     {
         MuFlyCam.lookCaptured = false;
         platformSetMouseCapture(false);
+    }
+    if (MuFlyCam.cam != null)
+    {
+        MuFlyCam.cam->position = MuFlyCam.cam->position.sub(MuFlyCam.shakePos);
+        MuFlyCam.cam->target = MuFlyCam.cam->target.sub(MuFlyCam.shakeTgt);
     }
     MuFlyCam.cam = null;
     MuFlyCam.enabled = false;
@@ -136,6 +155,15 @@ pub void flyCamUnfollow()
     MuFlyCam.followId = NIL;
 }
 
+/// Supplies the physics world for TPS spring-arm collision pull-in;
+/// pass null to disable. The boom raycasts target→camera each frame and
+/// the effective distance eases toward the first hit minus a margin.
+pub void flyCamSetPhysics(PhysicsWorld* world)
+{
+    MuFlyCam.physics = world;
+    MuFlyCam.armDist = 0.0f;
+}
+
 /// Switches controller mode. Entering orbit/TPS seeds the target and
 /// distance from the camera's current view.
 pub void flyCamSetMode(u8 mode)
@@ -163,6 +191,43 @@ pub void flyCamResync()
     MuFlyCam.yaw = F32::atan2(dir.x, dir.z);
 }
 
+/// Adds screen shake: `amplitude` is the peak positional offset in world
+/// units, added to any shake still decaying. Clamped by `flycam.shakeMax`.
+pub void flyCamShake(f32 amplitude)
+{
+    if (!MuFlyCamReady) return;
+    f32 maxAmp = _fc("flycam.shakeMax", 2.0f);
+    MuFlyCam.shakeAmp = F32::clamp(
+        MuFlyCam.shakeAmp + amplitude, 0.0f, maxAmp);
+}
+
+/// Applies this frame's shake offset to the camera transform: three
+/// de-phased sines jitter position, a lighter offset on the target wobbles
+/// the view direction. The caller removes last frame's offset before the
+/// mode logic runs, so shake never accumulates into the real transform.
+/// Amplitude decays linearly at `flycam.shakeDecay` world units/sec.
+void _flyCamApplyShake(Camera* cam, f32 dt)
+{
+    if (MuFlyCam.shakeAmp <= 0.0f) return;
+    f32 freq = _fc("flycam.shakeFreq", 24.0f);
+    MuFlyCam.shakePhase = MuFlyCam.shakePhase + freq * dt;
+    f32 t = MuFlyCam.shakePhase;
+    f32 a = MuFlyCam.shakeAmp;
+    MuFlyCam.shakePos = Vec3::new(
+        F32::sin(t) * a,
+        F32::sin(t * 1.31f + 1.7f) * a,
+        F32::sin(t * 0.83f + 3.1f) * a);
+    MuFlyCam.shakeTgt = Vec3::new(
+        F32::sin(t * 1.13f + 0.6f) * a * 0.5f,
+        F32::sin(t * 0.71f + 2.3f) * a * 0.5f,
+        F32::sin(t * 1.47f + 4.0f) * a * 0.5f);
+    cam->position = cam->position.add(MuFlyCam.shakePos);
+    cam->target = cam->target.add(MuFlyCam.shakeTgt);
+    f32 decay = _fc("flycam.shakeDecay", 1.5f);
+    MuFlyCam.shakeAmp = MuFlyCam.shakeAmp - decay * dt;
+    if (MuFlyCam.shakeAmp < 0.0f) MuFlyCam.shakeAmp = 0.0f;
+}
+
 /// Unit forward vector for the current yaw/pitch.
 Vec3 _flyCamForward()
 {
@@ -174,9 +239,11 @@ Vec3 _flyCamForward()
 }
 
 /// Orbit mode: wheel zooms, move.* pans the target on all three axes.
-/// The camera is placed at target - forward * orbitDist each frame.
+/// The camera is placed at target - forward * dist each frame; `dist`
+/// is the caller's effective boom length (orbitDist, or the spring-arm
+/// clamped value in TPS).
 void _flyCamOrbitUpdate(InputState* input, Camera* cam, Vec3 forward,
-    Vec3 worldUp, f32 dt)
+    Vec3 worldUp, f32 dt, f32 dist)
 {
     if (input->wheelY != 0.0f)
     {
@@ -209,7 +276,7 @@ void _flyCamOrbitUpdate(InputState* input, Camera* cam, Vec3 forward,
     if (delta.lengthSq() > 0.0f) MuFlyCam.orbitTarget = MuFlyCam.orbitTarget.add(delta);
 
     cam->target = MuFlyCam.orbitTarget;
-    cam->position = MuFlyCam.orbitTarget.sub(forward.scale(MuFlyCam.orbitDist));
+    cam->position = MuFlyCam.orbitTarget.sub(forward.scale(dist));
 }
 
 /// Advances the bound camera by one frame of input. Safe headless and when
@@ -219,6 +286,13 @@ pub void flyCamUpdate(InputState* input, f32 dt)
     if (!MuFlyCamReady || MuFlyCam.cam == null || !MuFlyCam.enabled) return;
     if (input == null || dt <= 0.0f) return;
     Camera* cam = MuFlyCam.cam;
+
+    // Strip last frame's shake before the mode logic reads the transform;
+    // _flyCamApplyShake re-adds a fresh offset at the end of the update.
+    cam->position = cam->position.sub(MuFlyCam.shakePos);
+    cam->target = cam->target.sub(MuFlyCam.shakeTgt);
+    MuFlyCam.shakePos = Vec3::zero();
+    MuFlyCam.shakeTgt = Vec3::zero();
 
     // Mouse look only while the look action (right button by default) is
     // held; holding it also captures the mouse (hidden, clipped, raw
@@ -281,7 +355,36 @@ pub void flyCamUpdate(InputState* input, f32 dt)
                 MuFlyCam.followId = NIL;
             }
         }
-        _flyCamOrbitUpdate(input, cam, forward, worldUp, dt);
+        // TPS spring arm: raycast the boom target→camera and ease the
+        // effective distance toward the first hit minus a margin, so the
+        // camera pulls in instead of clipping walls. ORBIT stays free.
+        f32 camDist = MuFlyCam.orbitDist;
+        if (MuFlyCam.mode == FLYCAM_MODE_TPS && MuFlyCam.physics != null &&
+            MuFlyCam.physics->started)
+        {
+            Vec3 boom = forward.scale(-MuFlyCam.orbitDist);
+            Option<RayHit> hit = raycast(
+                MuFlyCam.physics, MuFlyCam.orbitTarget, boom);
+            if (hit.isSome())
+            {
+                f32 hitDist = hit.unwrap().fraction * MuFlyCam.orbitDist;
+                f32 desired = hitDist - 0.3f;
+                if (desired < 0.3f) desired = 0.3f;
+                if (desired < camDist) camDist = desired;
+            }
+            if (MuFlyCam.armDist <= 0.0f) MuFlyCam.armDist = camDist;
+            f32 k = dt * 12.0f;
+            if (k > 1.0f) k = 1.0f;
+            MuFlyCam.armDist = MuFlyCam.armDist
+                + (camDist - MuFlyCam.armDist) * k;
+            camDist = MuFlyCam.armDist;
+        }
+        else
+        {
+            MuFlyCam.armDist = 0.0f;
+        }
+        _flyCamOrbitUpdate(input, cam, forward, worldUp, dt, camDist);
+        _flyCamApplyShake(cam, dt);
         return;
     }
 
@@ -326,4 +429,5 @@ pub void flyCamUpdate(InputState* input, f32 dt)
     {
         cam->target = cam->position.add(forward);
     }
+    _flyCamApplyShake(cam, dt);
 }
