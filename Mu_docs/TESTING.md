@@ -95,7 +95,8 @@ with descriptive labels over few big ones.
 | `math_test` | Vec/Quat/Mat ops, Euler, slerp-ish paths |
 | `scene_test` | spawn/destroy, hierarchy, world compose, epoch memo |
 | `components_test` | component stores add/get/remove/has, strides |
-| `cvar_test` | register/get/set typed, env override, dump |
+| `cvar_test` | register/get/set typed, env override, dump, change watchers |
+| `console_test` | command dispatch, history ring, cvar/echo/help builtins, output sink |
 | `input_test` | key/mouse edges across frame boundaries, actions |
 | `assets_test` | registry acquire/release, aliases, GUIDs |
 | `sceneload_test` | text grammar: transforms, lights, parenting, bad parents |

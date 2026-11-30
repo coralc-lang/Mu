@@ -13,6 +13,7 @@ use std::env { get };
 import std::string { String };
 import std::ios { println };
 import std::mman { alloc };
+import std::fmt { formatInt, formatFloat };
 
 pub const u32 CVAR_MAX = 128;
 pub const u8 CVAR_BOOL = 0;
@@ -346,6 +347,39 @@ pub str cvarGetStr(str name)
 pub u32 cvarCount()
 {
     return MuCvarCount;
+}
+
+/// Calls fn(ctx, "name = value") once per registered cvar in registration
+/// order — the enumerable view behind cvarDump, routed through a sink so
+/// the debug console can capture lines. The str is only valid during the
+/// call; copy it if you need to keep it.
+pub void cvarEach(void(rawptr, str) fn, rawptr ctx)
+{
+    for (u32 k = 0; k < MuCvarCount; k++)
+    {
+        Cvar* c = &MuCvars[k];
+        String line = String::withCap(c->name.len + 24);
+        line.pushView(c->name);
+        line.pushView(" = ");
+        if (c->kind == CVAR_BOOL)
+            line.pushView(c->b ? "true" : "false");
+        else if (c->kind == CVAR_INT)
+        {
+            String v = formatInt((i64)c->i, 10u, false);
+            line.pushView(v.asView());
+            v.free();
+        }
+        else if (c->kind == CVAR_FLOAT)
+        {
+            String v = formatFloat((f64)c->f, 6u);
+            line.pushView(v.asView());
+            v.free();
+        }
+        else
+            line.pushView(c->s);
+        fn(ctx, line.asView());
+        line.free();
+    }
 }
 
 /// Prints every registered cvar; the seed of a future debug console dump.

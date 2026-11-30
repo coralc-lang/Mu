@@ -1,0 +1,86 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use core::console {
+    consoleInit, consoleExec, consolePrint, consoleSetOutput,
+    consoleAddCommand, consoleHistoryCount, consoleHistoryAt,
+    CONSOLE_CMD_MAX, CONSOLE_HISTORY_MAX
+};
+use core::cvar {
+    cvarAddInt, cvarAddFloat, cvarGetInt, cvarGetFloat
+};
+use std::strutil { equalsIgnoreCase };
+
+u32 MuConsoleOutLines = 0;
+str MuConsoleOutLast = "";
+
+void _captureOut(rawptr ctx, str msg)
+{
+    MuConsoleOutLines = MuConsoleOutLines + 1;
+    MuConsoleOutLast = msg;
+}
+
+void _nopCmd(rawptr ctx, str args)
+{
+    MuConsoleOutLines = MuConsoleOutLines + 1000;
+}
+
+pub void runConsole()
+{
+    suiteBegin("console");
+
+    consoleSetOutput(null, _captureOut);
+    consoleInit();
+    MuConsoleOutLines = 0;
+
+    check(!consoleExec(""), "empty line rejected");
+    check(!consoleExec("   "), "whitespace line rejected");
+    check(consoleHistoryCount() == 0, "empty exec not recorded");
+
+    // Dispatch + history
+    check(consoleExec("  echo hello world  "), "echo dispatched");
+    check(MuConsoleOutLines == 1, "echo printed once");
+    check(MuConsoleOutLast.len == 11, "echo args captured");
+    check(consoleHistoryCount() == 1, "history recorded");
+    check(consoleHistoryAt(0).len == 16, "history keeps trimmed line");
+
+    // Unknown command reports through the sink and still records history
+    check(!consoleExec("bogus cmd"), "unknown command rejected");
+    check(MuConsoleOutLast.len == 15, "unknown command message");
+    check(consoleHistoryCount() == 2, "unknown still recorded");
+
+    // help lists registered commands
+    check(consoleExec("help"), "help dispatched");
+    check(equalsIgnoreCase(consoleHistoryAt(0), "help"),
+        "history newest first");
+
+    // cvar commands drive the registry end-to-end
+    cvarAddInt("console.test.int", 0);
+    cvarAddFloat("console.test.float", 0.0f);
+    check(consoleExec("cvar set console.test.int 42"), "cvar set dispatched");
+    check(cvarGetInt("console.test.int") == 42, "cvar set applied");
+    check(consoleExec("cvar get console.test.int"), "cvar get dispatched");
+    check(MuConsoleOutLast.len > 5, "cvar get printed a line");
+    check(consoleExec("cvar list"), "cvar list dispatched");
+    check(consoleExec("cvar set nope 1"), "cvar set unknown dispatched");
+    check(consoleExec("cvar bogus"), "cvar bogus dispatched");
+
+    // Case-insensitive dispatch
+    check(consoleExec("ECHO upper"), "case-insensitive command");
+
+    // Custom command registration
+    check(consoleAddCommand("ping", null, _nopCmd), "custom command added");
+    check(!consoleAddCommand("ping", null, _nopCmd), "duplicate rejected");
+    u32 before = MuConsoleOutLines;
+    check(consoleExec("ping now"), "custom command dispatched");
+    check(MuConsoleOutLines == before + 1000, "custom fn ran");
+
+    // History ring wraps at capacity without losing the newest entries
+    for (u32 i = 0; i < CONSOLE_HISTORY_MAX + 10; i++)
+        consoleExec("echo x");
+    check(consoleHistoryCount() == CONSOLE_HISTORY_MAX,
+        "history capped at max");
+    check(equalsIgnoreCase(consoleHistoryAt(0), "echo x"),
+        "newest survives wrap");
+
+    consoleSetOutput(null, null);
+    suiteEnd();
+}

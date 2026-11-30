@@ -8,6 +8,7 @@ use tests::math_test { runMath };
 use tests::scene_test { runScene };
 use tests::components_test { runComponents };
 use tests::cvar_test { runCvar };
+use tests::console_test { runConsole };
 use tests::input_test { runInput };
 use tests::assets_test { runAssets };
 use tests::sceneload_test { runSceneLoad };
@@ -25,6 +26,7 @@ pub i32 runAllTests()
     runScene();
     runComponents();
     runCvar();
+    runConsole();
     runInput();
     runAssets();
     runSceneLoad();

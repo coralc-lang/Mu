@@ -1,0 +1,248 @@
+/* Debug console model: named command registry, exec dispatch, and a
+   history ring. Output routes through a settable sink so the future
+   on-screen console and the test suite share one path; text input and
+   the overlay itself belong to the platform/UI lanes. Everything here
+   is headless-safe — no window, no renderer. */
+
+use core::cvar { cvarSet, cvarEach, cvarFind };
+use std::strutil { trim, equalsIgnoreCase };
+import std::ios { println };
+import std::mman { alloc };
+
+/// Fixed capacities, matching the engine's other registries.
+pub const u32 CONSOLE_CMD_MAX = 32;
+pub const u32 CONSOLE_HISTORY_MAX = 64;
+
+/// One registered command. `fn` receives the command's ctx and the
+/// argument text after the command name (already trimmed).
+pub struct ConsoleCommand
+{
+    str name;
+    rawptr ctx;
+    void(rawptr, str) fn;
+}
+
+ConsoleCommand[CONSOLE_CMD_MAX] MuConsoleCmds;
+u32 MuConsoleCmdCount = 0;
+
+str[CONSOLE_HISTORY_MAX] MuConsoleHistory;
+u32 MuConsoleHistoryCount = 0;
+u32 MuConsoleHistoryNext = 0;
+
+bool MuConsoleReady = false;
+
+void _consoleDefaultOut(rawptr ctx, str msg)
+{
+    println("{}", msg);
+}
+
+rawptr MuConsoleOutCtx = null;
+void(rawptr, str) MuConsoleOutFn = _consoleDefaultOut;
+
+/// Routes one output line through the registered sink.
+pub void consolePrint(str msg)
+{
+    MuConsoleOutFn(MuConsoleOutCtx, msg);
+}
+
+/// Installs the output sink (console UI, test capture). null restores
+/// the default println sink.
+pub void consoleSetOutput(rawptr ctx, void(rawptr, str) fn)
+{
+    MuConsoleOutCtx = ctx;
+    MuConsoleOutFn = fn == null ? _consoleDefaultOut : fn;
+}
+
+str _consoleDup(str s)
+{
+    u8* buf = (u8*)alloc<u8>(s.len + 1);
+    usize i = 0;
+    while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+    buf[s.len] = 0;
+    return str::fromParts(buf, s.len);
+}
+
+void _historyPush(str line)
+{
+    MuConsoleHistory[MuConsoleHistoryNext] = _consoleDup(line);
+    MuConsoleHistoryNext = (MuConsoleHistoryNext + 1) % CONSOLE_HISTORY_MAX;
+    if (MuConsoleHistoryCount < CONSOLE_HISTORY_MAX)
+        MuConsoleHistoryCount = MuConsoleHistoryCount + 1;
+}
+
+/// Retained history entries; i=0 is the most recent command.
+pub u32 consoleHistoryCount()
+{
+    return MuConsoleHistoryCount;
+}
+
+/// i-th most recent retained command; "" when out of range.
+pub str consoleHistoryAt(u32 i)
+{
+    if (i >= MuConsoleHistoryCount) return "";
+    u32 slot = (MuConsoleHistoryNext + CONSOLE_HISTORY_MAX - 1 - i)
+        % CONSOLE_HISTORY_MAX;
+    return MuConsoleHistory[slot];
+}
+
+/// Registers a command; false on duplicate name or a full table.
+pub bool consoleAddCommand(str name, rawptr ctx, void(rawptr, str) fn)
+{
+    if (MuConsoleCmdCount >= CONSOLE_CMD_MAX) return false;
+    for (u32 k = 0; k < MuConsoleCmdCount; k++)
+    {
+        if (equalsIgnoreCase(MuConsoleCmds[k].name, name)) return false;
+    }
+    MuConsoleCmds[MuConsoleCmdCount] = ConsoleCommand {
+        .name = _consoleDup(name), .ctx = ctx, .fn = fn
+    };
+    MuConsoleCmdCount = MuConsoleCmdCount + 1;
+    return true;
+}
+
+// Splits `t` at the first whitespace run: *head gets the leading token,
+// the return value is the trimmed remainder. head.len==0 when `t` is all
+// whitespace.
+str _splitArgs(str t, str* head)
+{
+    usize i = 0;
+    usize start = 0;
+    while (i < t.len && (t.ptr[i] == ' ' || t.ptr[i] == '\t')) i++;
+    start = i;
+    while (i < t.len && t.ptr[i] != ' ' && t.ptr[i] != '\t') i++;
+    *head = str::fromParts(t.ptr + start, i - start);
+    return trim(str::fromParts(t.ptr + i, t.len - i));
+}
+
+void _cmdHelp(rawptr ctx, str args)
+{
+    consolePrint("commands:");
+    for (u32 k = 0; k < MuConsoleCmdCount; k++)
+        consolePrint(MuConsoleCmds[k].name);
+}
+
+void _cmdEcho(rawptr ctx, str args)
+{
+    consolePrint(args);
+}
+
+void _cvarLineOut(rawptr ctx, str line)
+{
+    consolePrint(line);
+}
+
+struct _CvarGetCtx
+{
+    str name;
+    bool found;
+}
+
+void _cvarGetLine(rawptr ctx, str line)
+{
+    _CvarGetCtx* g = (_CvarGetCtx*)ctx;
+    // line is "name = value"; compare the part before " = ".
+    usize eq = 0;
+    while (eq + 2 < line.len &&
+        !(line.ptr[eq] == ' ' && line.ptr[eq + 1] == '='))
+        eq++;
+    if (eq + 2 >= line.len) return;
+    str lname = str::fromParts(line.ptr, eq);
+    if (equalsIgnoreCase(lname, g->name))
+    {
+        consolePrint(line);
+        g->found = true;
+    }
+}
+
+void _cmdCvar(rawptr ctx, str args)
+{
+    str t = trim(args);
+    if (t.len == 0)
+    {
+        consolePrint("usage: cvar list | cvar get <name> | cvar set <name> <value>");
+        return;
+    }
+    str sub;
+    str rest = _splitArgs(t, &sub);
+    if (equalsIgnoreCase(sub, "list"))
+    {
+        cvarEach(_cvarLineOut, null);
+        return;
+    }
+    if (equalsIgnoreCase(sub, "get"))
+    {
+        str name;
+        _splitArgs(rest, &name);
+        if (name.len == 0 || cvarFind(name) < 0)
+        {
+            consolePrint("cvar get: unknown cvar");
+            return;
+        }
+        _CvarGetCtx g;
+        g.name = name;
+        g.found = false;
+        cvarEach(_cvarGetLine, (rawptr)&g);
+        return;
+    }
+    if (equalsIgnoreCase(sub, "set"))
+    {
+        str name;
+        str value = _splitArgs(rest, &name);
+        if (name.len == 0 || value.len == 0)
+        {
+            consolePrint("cvar set: usage cvar set <name> <value>");
+            return;
+        }
+        if (cvarSet(name, value))
+            consolePrint("set");
+        else
+            consolePrint("cvar set: unknown cvar");
+        return;
+    }
+    consolePrint("usage: cvar list | cvar get <name> | cvar set <name> <value>");
+}
+
+void _cmdHistory(rawptr ctx, str args)
+{
+    u32 n = consoleHistoryCount();
+    if (n == 0)
+    {
+        consolePrint("history empty");
+        return;
+    }
+    // Oldest-first reads better in a scrollback; walk the ring forward.
+    for (u32 i = n; i > 0; i--)
+        consolePrint(consoleHistoryAt(i - 1));
+}
+
+/// Registers the built-in commands once: help, echo, cvar, history.
+pub void consoleInit()
+{
+    if (MuConsoleReady) return;
+    MuConsoleReady = true;
+    consoleAddCommand("help", null, _cmdHelp);
+    consoleAddCommand("echo", null, _cmdEcho);
+    consoleAddCommand("cvar", null, _cmdCvar);
+    consoleAddCommand("history", null, _cmdHistory);
+}
+
+/// Executes one command line: trims, records history, dispatches on the
+/// first token. Returns true when a registered command handled it.
+pub bool consoleExec(str line)
+{
+    str t = trim(line);
+    if (t.len == 0) return false;
+    str name;
+    str args = _splitArgs(t, &name);
+    _historyPush(t);
+    for (u32 k = 0; k < MuConsoleCmdCount; k++)
+    {
+        if (equalsIgnoreCase(MuConsoleCmds[k].name, name))
+        {
+            MuConsoleCmds[k].fn(MuConsoleCmds[k].ctx, args);
+            return true;
+        }
+    }
+    consolePrint("unknown command");
+    return false;
+}

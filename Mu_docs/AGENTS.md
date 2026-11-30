@@ -76,6 +76,11 @@ state** — `materialDrawState` + `BGFX_STATE_BLEND_*` constants +
 `uAlphaState` shader uniform for MASK discard; covered by `render_test`.
 Windowed verify pending.
 
+Done by agent 1: **core lane — debug console model** — `core/console.crl`
+command registry + exec + history ring + output sink; builtins incl.
+`cvar list|get|set` via new `cvarEach`; covered by `console_test`.
+Text input/overlay still pending (platform IME).
+
 Current picked task by agent 1: **platform lane — mouse capture/clip**
 (SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 

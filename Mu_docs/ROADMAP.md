@@ -190,7 +190,7 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: tests — `src/tests/` (active)
 
-- [~] Test module: 9 suites / 278 checks headless via `MU_TEST=1`
+- [~] Test module: 11 suites headless via `MU_TEST=1`
   (see `Mu_docs/TESTING.md`). Remaining: coverage gaps per lane — each new
   subsystem lands with a suite per the AGENTS.md protocol
 - [x] Testing: CI wiring — `.github/workflows/test.yml` bootstraps coralc

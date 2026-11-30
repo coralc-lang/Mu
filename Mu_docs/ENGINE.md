@@ -458,6 +458,16 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Debug console model** — `core/console.crl`: fixed-capacity command
+  registry (`consoleAddCommand`, case-insensitive), `consoleExec` trims
+  + records a 64-entry history ring + dispatches on the first token,
+  and all output routes through a settable sink (`consoleSetOutput`)
+  so tests and a future overlay share one path. Builtins: `help`,
+  `echo`, `history`, and `cvar list|get|set` — the last two ride a new
+  `cvarEach` enumerable dump added to `cvar.crl` (same "name = value"
+  formatting as `cvarDump`, routed through a callback). Text input and
+  the on-screen overlay remain platform/UI work. Covered by
+  `console_test`.
 - **Joints: distance/spring + live tuning + platform carry** —
   `jointAddDistance`/`jointSetDistance`/`jointDistanceRange` wrap JoltC
   `DistanceConstraint` (hard min/max, live-settable); `jointAddSpring`

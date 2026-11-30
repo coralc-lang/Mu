@@ -3,6 +3,7 @@ pub mod math_test = use math_test;
 pub mod scene_test = use scene_test;
 pub mod components_test = use components_test;
 pub mod cvar_test = use cvar_test;
+pub mod console_test = use console_test;
 pub mod input_test = use input_test;
 pub mod assets_test = use assets_test;
 pub mod sceneload_test = use sceneload_test;
