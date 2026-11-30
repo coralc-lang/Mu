@@ -286,7 +286,7 @@ pub struct Scene
         for (u32 i = 0; i < self.count; i++)
         {
             Entity* e = &self.entities[i];
-            if (e->alive && _nameEq(e->name, name)) return e->id;
+            if (e->alive && e->name.equals(name)) return e->id;
         }
         return NIL;
     }
@@ -424,7 +424,7 @@ pub struct ComponentRegistry
     {
         for (u32 i = 0; i < self.count; i++)
         {
-            if (_nameEq(self.types[i].name, name))
+            if (self.types[i].name.equals(name))
                 return Result<u32, str>::Err { .error = "component registry: duplicate name" };
         }
         if (self.count >= self.capacity)
@@ -445,7 +445,7 @@ pub struct ComponentRegistry
     {
         for (u32 i = 0; i < self.count; i++)
         {
-            if (_nameEq(self.types[i].name, name))
+            if (self.types[i].name.equals(name))
                 return self.types[i].store;
         }
         return null;
@@ -460,12 +460,4 @@ pub struct ComponentRegistry
     }
 }
 
-bool _nameEq(str a, str b)
-{
-    if (a.len != b.len) return false;
-    for (usize i = 0; i < a.len; i++)
-    {
-        if (a.ptr[i] != b.ptr[i]) return false;
-    }
-    return true;
-}
+

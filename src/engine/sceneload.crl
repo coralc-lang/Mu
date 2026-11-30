@@ -293,14 +293,6 @@ PrefabDef[PREFAB_CAP] MuPrefabs;
 u32 MuPrefabCount = 0;
 PrefabDef MuPrefabScratch;
 
-bool _keyIs(str key, str word)
-{
-    if (key.len != word.len) return false;
-    for (usize i = 0; i < key.len; i++)
-        if (key.ptr[i] != word.ptr[i]) return false;
-    return true;
-}
-
 // --- component block readers ---
 // Each reads `key = values` pairs until '}' and writes into the store slot.
 
@@ -596,7 +588,7 @@ void _readPrefabCollider(PrefabDef* def)
 PrefabDef* _findPrefab(str name)
 {
     for (u32 i = 0; i < MuPrefabCount; i++)
-        if (MuPrefabs[i].valid && _keyIs(MuPrefabs[i].name, name))
+        if (MuPrefabs[i].valid && MuPrefabs[i].name.equals(name))
             return &MuPrefabs[i];
     return null;
 }
@@ -716,7 +708,7 @@ u32 _readEntity(Scene* scene)
         Tok v = _takeTok();
         if (v.kind == TK_STRING)
         {
-            if (_keyIs(key.text, "prefab"))
+            if (key.text.equals("prefab"))
             {
                 prefabName = v.text;
             }

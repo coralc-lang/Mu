@@ -48,14 +48,6 @@ str _emptyStr()
     return str::fromParts(null, 0);
 }
 
-bool _strEq(str a, str b)
-{
-    if (a.len != b.len) return false;
-    for (usize i = 0; i < a.len; i++)
-        if (a.ptr[i] != b.ptr[i]) return false;
-    return true;
-}
-
 /// Deterministic asset id derived from the canonical path.
 pub u64 assetGuidFor(str path)
 {
@@ -142,7 +134,7 @@ pub i32 assetFind(str key)
     for (u32 i = 0; i < MuAssetCount; i++)
     {
         if (!MuAssets[i].alive) continue;
-        if (_strEq(MuAssets[i].path, key)) return (i32)i;
+        if (MuAssets[i].path.equals(key)) return (i32)i;
         if (MuAssets[i].alias.len > 0 &&
             equalsIgnoreCase(MuAssets[i].alias, key))
             return (i32)i;
@@ -184,7 +176,7 @@ pub bool assetAlias(str alias, str path)
     {
         if (!MuAssets[i].alive || (i32)i == idx) continue;
         if (equalsIgnoreCase(MuAssets[i].alias, alias) ||
-            _strEq(MuAssets[i].path, alias))
+            MuAssets[i].path.equals(alias))
             return false;
     }
     MuAssets[idx].alias = alias;
@@ -268,7 +260,7 @@ pub bool assetAddDependency(str path, str depPath)
     if (idx < 0 || dep < 0) return false;
     str canon = MuAssets[dep].path;
     for (u32 i = 0; i < MuAssets[idx].depCount; i++)
-        if (_strEq(MuAssets[idx].deps[i], canon)) return true;
+        if (MuAssets[idx].deps[i].equals(canon)) return true;
     if (MuAssets[idx].depCount >= ASSET_DEP_CAP) return false;
     MuAssets[idx].deps[MuAssets[idx].depCount] = canon;
     MuAssets[idx].depCount = MuAssets[idx].depCount + 1;
