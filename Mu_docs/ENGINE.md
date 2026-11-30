@@ -490,6 +490,17 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Physics tuning cvars** — `PhysicsWorld` gained tuning fields
+  (`maxBodyPairs`, `maxContactConstraints`, `tempAllocBytes`,
+  `jobThreads` (-1 = Jolt auto), `collisionSteps`, `defaultFriction`,
+  `defaultRestitution`, `defaultConvexRadius`, `charDefaults`) seeded
+  with the old literals; `engineApplyPhysicsCvars` feeds them from 17
+  new `physics.*`/`character.*` cvars at world start. `setGravity` is
+  the live-update path (watchers on `physics.gravityX/Y/Z`).
+  `RigidBody` gained `friction`/`restitution` (-1 = inherit world
+  default) with `friction=`/`restitution=` keys in `.scene` load+save;
+  `setBodyMaterial` overrides live bodies via JoltC. `characterConfig`
+  now delegates to `world.defaultCharacterConfig()` — one preset source.
 - **Module script bridge** — new `src/script/moduleapi.crl` extends the
   `__mu_*` surface beyond physics to the rest of the engine:
   `__mu_asset_*` (registry find/register/acquire/release/guid/data/
