@@ -159,6 +159,11 @@ export, (3) action management exports, (4) component-type enumeration,
 exports, (7) script events registry, (8) asset eviction, (9) font
 loader, (10) scriptapi_test coverage.
 
+Done by agent 2 (batch items 1–6): scene name lookup + local transform
++ comp-type enumeration exports (sceneapi), action management + asset
+write-side exports (moduleapi), physics raycast/overlap_box exports
+(physicsapi) — ~20 `__mu_*` additions, api dump regenerated.
+
 Current picked tasks by agent 3: **10-task batch** —
 physics: capsule collider API, narrow-phase queries (raycast/
 shape-cast), contact-point data via enhanced ContactListener,

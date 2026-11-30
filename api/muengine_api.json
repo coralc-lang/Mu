@@ -1649,6 +1649,99 @@
       ]
     },
     {
+      "name": "__mu_scene_find_by_name",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_entity_name",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_set_name",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_scene_get_local_transform",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_comp_type_count",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_comp_type_name",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
       "name": "__mu_physics_apply",
       "module": "physicsapi",
       "returns": "usize",
@@ -1827,6 +1920,52 @@
       ]
     },
     {
+      "name": "__mu_physics_raycast",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "originPtr"
+        },
+        {
+          "type": "usize",
+          "name": "dirPtr"
+        },
+        {
+          "type": "usize",
+          "name": "hitPtr"
+        }
+      ]
+    },
+    {
+      "name": "__mu_physics_overlap_box",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "halfPtr"
+        },
+        {
+          "type": "usize",
+          "name": "posPtr"
+        },
+        {
+          "type": "usize",
+          "name": "rotPtr"
+        },
+        {
+          "type": "usize",
+          "name": "hitsPtr"
+        },
+        {
+          "type": "usize",
+          "name": "cap"
+        }
+      ]
+    },
+    {
       "name": "__mu_asset_count",
       "module": "moduleapi",
       "returns": "usize",
@@ -1980,6 +2119,44 @@
         {
           "type": "usize",
           "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_alias",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "ap"
+        },
+        {
+          "type": "usize",
+          "name": "al"
+        },
+        {
+          "type": "usize",
+          "name": "pp"
+        },
+        {
+          "type": "usize",
+          "name": "pl"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_guid_persist",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
         }
       ]
     },
@@ -2144,6 +2321,74 @@
     },
     {
       "name": "__mu_action_released",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_add",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_bind_key",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "sc"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_bind_mouse",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "p"
+        },
+        {
+          "type": "usize",
+          "name": "l"
+        },
+        {
+          "type": "usize",
+          "name": "btn"
+        }
+      ]
+    },
+    {
+      "name": "__mu_action_clear_binds",
       "module": "moduleapi",
       "returns": "usize",
       "params": [

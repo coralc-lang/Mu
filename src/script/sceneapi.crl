@@ -320,3 +320,74 @@ pub usize __mu_character_set(usize id, usize in_)
     for (usize i = 0; i < (usize)@sizeof(Character); i++) d[i] = s[i];
     return 1;
 }
+
+// ---- names ----
+// Strings cross as (ptr, len) pairs; entityName returns via out-buffer
+// with the source length as the result (truncated when buf is small).
+
+str _sceneStrParts(usize ptr, usize len)
+{
+    if (ptr == 0) return str::fromParts(null, 0);
+    return str::fromParts((u8*)ptr, len);
+}
+
+usize _sceneStrOut(str s, usize buf, usize bufLen)
+{
+    usize total = (usize)s.len;
+    if (buf == 0 || total == 0) return total;
+    usize n = total < bufLen ? total : bufLen;
+    u8* d = (u8*)buf;
+    for (usize i = 0; i < n; i++) d[i] = s.ptr[i];
+    return total;
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_find_by_name(usize p, usize l)
+{
+    if (MuSceneApi == null) return (usize)NIL;
+    return (usize)MuSceneApi->findByName(_sceneStrParts(p, l));
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_entity_name(usize id, usize buf, usize bufLen)
+{
+    if (MuSceneApi == null || buf == 0) return 0;
+    EntityId eid = (EntityId)id;
+    if (!MuSceneApi->alive(eid)) return 0;
+    return _sceneStrOut(MuSceneApi->entityName(eid), buf, bufLen);
+}
+
+#[[no_mangle]]
+pub usize __mu_scene_set_name(usize id, usize p, usize l)
+{
+    if (MuSceneApi == null) return 0;
+    return MuSceneApi->setName((EntityId)id, _sceneStrParts(p, l)) ? 1 : 0;
+}
+
+// Local-space transform (worldTransform is __mu_scene_get_transform).
+#[[no_mangle]]
+pub usize __mu_scene_get_local_transform(usize id, usize out)
+{
+    if (MuSceneApi == null || out == 0) return 0;
+    EntityId eid = (EntityId)id;
+    if (!MuSceneApi->alive(eid)) return 0;
+    *(Transform*)out = MuSceneApi->entities[entityIndex(eid)].local;
+    return 1;
+}
+
+// ---- component type enumeration ----
+
+#[[no_mangle]]
+pub usize __mu_comp_type_count()
+{
+    ComponentRegistry* reg = componentsRegistry();
+    return reg == null ? 0 : (usize)reg->count;
+}
+
+#[[no_mangle]]
+pub usize __mu_comp_type_name(usize i, usize buf, usize bufLen)
+{
+    ComponentRegistry* reg = componentsRegistry();
+    if (reg == null || i >= (usize)reg->count || buf == 0) return 0;
+    return _sceneStrOut(reg->types[i].name, buf, bufLen);
+}

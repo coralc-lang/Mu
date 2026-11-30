@@ -508,6 +508,15 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Script bridge expansion (batch 1–6)** — `__mu_*` surface grew by
+  ~20 exports: scene names both ways (`find_by_name`, `entity_name`,
+  `set_name`), `get_local_transform`, component-type enumeration
+  (`comp_type_count`/`comp_type_name`), action management
+  (`action_add`/`bind_key`/`bind_mouse`/`clear_binds`), asset write-side
+  (`asset_alias`, `asset_guid_persist`), and physics queries
+  (`physics_raycast`, `physics_overlap_box` — RayHit/OverlapHit copied
+  into caller buffers). String args stay `(ptr,len)` pairs; str results
+  use out-buffers. Documented in SCRIPT_API.md.
 - **Profiler call graph** — `core/profiler.crl` gained a parent→child
   edge table (`ProfEdgeStat`, 64 pairs): `profEnd` records the zone
   still on the stack as parent, `profEdgeCount`/`profEdgeCalls` expose

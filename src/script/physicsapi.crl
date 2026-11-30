@@ -11,7 +11,8 @@
 //   _f32FromBits.
 
 use scene::scene { Scene, EntityId };
-use math::math { Vec3 };
+use math::math { Vec3, Quat };
+use physics::queries { raycast, overlapBox, RayHit, OverlapHit };
 use physics::world { PhysicsWorld };
 use physics::body {
     addBox, addSphere, setLinearVelocity, bodyExists
@@ -148,4 +149,33 @@ pub usize __mu_character_destroy(usize charH)
     if (!_physReady() || charH == 0) return 0;
     characterDestroy(MuPhysicsWorld, (Character*)charH);
     return 0;
+}
+
+// ---- queries ----
+// RayHit/OverlapHit cross as raw struct copies into caller buffers —
+// see SCRIPT_API.md for layouts. raycast direction need not be unit
+// length; hit.fraction is 0..1 of the supplied direction vector.
+
+#[[no_mangle]]
+pub usize __mu_physics_raycast(usize originPtr, usize dirPtr, usize hitPtr)
+{
+    if (!_physReady() || originPtr == 0 || dirPtr == 0 || hitPtr == 0)
+        return 0;
+    Option<RayHit> hit = raycast(MuPhysicsWorld,
+        *(Vec3*)originPtr, *(Vec3*)dirPtr);
+    if (!hit.isSome()) return 0;
+    *(RayHit*)hitPtr = hit.unwrap();
+    return 1;
+}
+
+// halfExtent/position: Vec3*, rotation: Quat*, hits: OverlapHit[] buffer,
+// cap: element count. Returns hits written.
+#[[no_mangle]]
+pub usize __mu_physics_overlap_box(
+    usize halfPtr, usize posPtr, usize rotPtr, usize hitsPtr, usize cap)
+{
+    if (!_physReady() || halfPtr == 0 || posPtr == 0 || rotPtr == 0
+        || hitsPtr == 0 || cap == 0) return 0;
+    return (usize)overlapBox(MuPhysicsWorld, *(Vec3*)halfPtr,
+        *(Vec3*)posPtr, *(Quat*)rotPtr, (OverlapHit*)hitsPtr, (u32)cap);
 }

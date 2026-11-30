@@ -45,7 +45,12 @@ runtime bridges `mualloc`/`mustr`/`mulog`/`mucont`.
 | `__mu_scene_count` | → u64 | live entity count |
 | `__mu_scene_destroy` | id → void | runs `onDestroy` cleanup |
 | `__mu_scene_set_parent` | child, parent → 0/1 | |
-| `__mu_scene_get_transform` / `__mu_scene_set_transform` | id, out/in ptr | 40-byte `Transform` |
+| `__mu_scene_get_transform` / `__mu_scene_set_transform` | id, out/in ptr | world transform out / local transform in (40-byte `Transform`) |
+| `__mu_scene_get_local_transform` | id, out ptr → 0/1 | local-space transform |
+| `__mu_scene_find_by_name` | name ptr,len → entity id | `NIL` when absent |
+| `__mu_scene_entity_name` | id, buf ptr,len → len | name via out-buffer |
+| `__mu_scene_set_name` | id, name ptr,len → 0/1 | str borrows caller storage |
+| `__mu_comp_type_count` / `__mu_comp_type_name` | → count / i, buf ptr,len → len | component type names |
 | `__mu_comp_add/has/remove/get/set` | id, typeIdx, … | component stores; type indices: Camera=0, MeshRenderer=1, Light=2, RigidBody=3, Collider=4, Character=5 |
 | `__mu_camera/mesh/light/body/collider/character_get/set` | id, ptr | typed component records |
 
@@ -65,6 +70,8 @@ Rigid bodies:
 | `__mu_body_set_velocity` | entity, `Vec3*` → 0/1 | |
 | `__mu_body_add_box` | entity, `Vec3*` halfExtents, dynamic → 0 | half extents, not full size |
 | `__mu_body_add_sphere` | entity, radius **f32 bits**, dynamic → 0 | |
+| `__mu_physics_raycast` | `Vec3*` origin, `Vec3*` dir, `RayHit*` out → 0/1 | dir need not be unit; `fraction` is 0..1 of it |
+| `__mu_physics_overlap_box` | `Vec3*` halfExtent, `Vec3*` pos, `Quat*` rot, `OverlapHit*` buf, cap → count | hits array out |
 
 Characters (drive `CharacterVirtual` controllers):
 
@@ -88,6 +95,9 @@ Characters (drive `CharacterVirtual` controllers):
 - Entity ids are generational handles (low 16 bits slot, high 16 bits
   generation); recycled slots invalidate stale ids at
   `__mu_scene_alive` and every entity-taking export.
+- `RayHit` = `{u32 entity, u32 body, f32 fraction, Vec3 point}` (24 bytes);
+  `OverlapHit` = `{u32 entity, u32 body, ...}` — see
+  `src/physics/queries.crl` for exact layouts; copy struct-size buffers.
 - Physics queries on entities without bodies return `0`/`NIL`, never
   crash; `__mu_body_set_velocity`/`add_*` are no-ops on missing or
   duplicate entities (Jolt add is idempotent-guarded by `bodyExists`).
@@ -107,6 +117,8 @@ String args are `(ptr, len)` pairs; see "String conventions" below.
 | `__mu_asset_data` | path ptr,len → ptr | loaded payload, 0 if absent |
 | `__mu_asset_dependency_count` | path ptr,len → u32 | |
 | `__mu_asset_dependency` | path ptr,len, idx, buf ptr,len → len | dep path via out-buffer |
+| `__mu_asset_alias` | alias ptr,len, path ptr,len → 0/1 | register short alias |
+| `__mu_asset_guid_persist` | path ptr,len → 0/1 | writes `.guid` sidecar — call BEFORE renames |
 
 ## Input (`moduleapi.crl`)
 
@@ -123,8 +135,12 @@ String args are `(ptr, len)` pairs; see "String conventions" below.
 ## Actions (`moduleapi.crl`)
 
 Named input actions (`platform/actions.crl`): `__mu_action_count`,
-`__mu_action_down`, `__mu_action_pressed`, `__mu_action_released` —
-all take `(namePtr, nameLen)`.
+| `__mu_action_count` | → u32 | |
+| `__mu_action_down` / `__mu_action_pressed` / `__mu_action_released` | name ptr,len → 0/1 | |
+| `__mu_action_add` | name ptr,len → 0/1 | create action |
+| `__mu_action_bind_key` | name ptr,len, scancode → 0/1 | |
+| `__mu_action_bind_mouse` | name ptr,len, button → 0/1 | |
+| `__mu_action_clear_binds` | name ptr,len → 0/1 | |
 
 ## Cvars (`moduleapi.crl`)
 
