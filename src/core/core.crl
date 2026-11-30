@@ -9,7 +9,8 @@ use platform::platform {
     platformPump, platformQuitRequested, platformConsumeResize
 };
 use core::hash { FNV1A_OFFSET_BASIS, FNV1A_PRIME };
-use core::cvar { cvarFind, cvarGetFloat, cvarWatch };
+use core::cvar { cvarFind, cvarGetFloat, cvarGetBool, cvarWatch };
+use core::overlay { overlayFrame };
 import std::time { nowMonotonic, timespecToF64 };
 import std::ios { println };
 use core::profiler { profBegin, profEnd, profFramePush };
@@ -199,6 +200,9 @@ pub struct Loop
         self.lastPresentTime = now;
         self.frameCount++;
         self._logStats();
+        if (cvarGetBool("overlay.enabled"))
+            overlayFrame(self.simTicks, self.frameCount,
+                self.scene->aliveCount);
     }
 
     /// Runs one frame in the fixed engine order. Missing layers stay stubbed

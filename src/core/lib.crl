@@ -3,3 +3,4 @@ pub mod hash = use hash;
 pub mod cvar = use cvar;
 pub mod console = use console;
 pub mod profiler = use profiler;
+pub mod overlay = use overlay;

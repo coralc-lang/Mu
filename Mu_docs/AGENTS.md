@@ -146,6 +146,16 @@ Done by agent 2: **script lane — render host bridge**
 `__mu_debug_{line,grid,axes}` — script-side debug draw primitives;
 raw bgfx stays engine-side.
 
+Done by agent 1: **HARDCODING.md promotion batch** — loop timing,
+physics/character tuning, render clear-color/vsync/light-cap, and
+flycam tuning promoted to cvars across 6 commits (`f7a5407`…`d9f94c0`);
+`.scene` component defaults documented in ENGINE.md §15.
+
+Done by agent 1: **core lane — on-screen overlay model**
+(`core/overlay.crl`): stats header + 24-line scrollback behind the
+`overlay.enabled` cvar, fed by `Loop._present`; rasterization remains
+for the UI lane. Covered by `overlay_test`.
+
 ## Script API rule
 
 When a module gains public API that gameplay scripts could use, the

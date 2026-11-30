@@ -97,6 +97,7 @@ with descriptive labels over few big ones.
 | `components_test` | component stores add/get/remove/has, strides |
 | `cvar_test` | register/get/set typed, env override, dump, change watchers |
 | `console_test` | command dispatch, history ring, cvar/echo/help builtins, output sink |
+| `overlay_test` | stats header rebuild, scrollback ordering/ring wrap, clear |
 | `input_test` | key/mouse edges across frame boundaries, actions |
 | `assets_test` | registry acquire/release, aliases, GUIDs |
 | `sceneload_test` | text grammar: transforms, lights, parenting, bad parents |

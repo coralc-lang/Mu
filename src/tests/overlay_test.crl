@@ -1,0 +1,57 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use core::overlay {
+    overlayAddLine, overlayClearLog, overlayFrame, overlayLineAt,
+    overlayLineCount, OVERLAY_LOG_MAX };
+use core::profiler { profFramePush };
+use std::strutil { startsWith, contains };
+
+pub void runOverlay()
+{
+    suiteBegin("overlay");
+
+    overlayClearLog();
+    profFramePush(16.0);
+    profFramePush(20.0);
+    profFramePush(18.0);
+    overlayFrame(7, 9, 3);
+
+    // Header: 5 stats lines, then scrollback. Profiler values depend on
+    // the shared frame ring, so only formats/counters are asserted.
+    check(overlayLineCount() == 5, "header only before log lines");
+    check(startsWith(overlayLineAt(0), "fps "), "line 0 is fps");
+    check(startsWith(overlayLineAt(1), "frame ms avg "), "line 1 avg ms");
+    check(startsWith(overlayLineAt(2), "frame ms max "), "line 2 max ms");
+    check(contains(overlayLineAt(3), "tick 7"), "tick counter shown");
+    check(contains(overlayLineAt(3), "frame 9"), "frame counter shown");
+    check(contains(overlayLineAt(4), "entities 3"), "entity count shown");
+
+    // Scrollback ordering: oldest first.
+    overlayAddLine("first");
+    overlayAddLine("second");
+    check(overlayLineCount() == 7, "header + 2 log lines");
+    check(overlayLineAt(5).equals("first"), "oldest log line first");
+    check(overlayLineAt(6).equals("second"), "newest log line last");
+
+    // Ring wrap: push past capacity, oldest drops.
+    u32 i = 0;
+    while (i < OVERLAY_LOG_MAX + 2)
+    {
+        overlayAddLine("wrap");
+        i++;
+    }
+    check(overlayLineCount() == 5 + OVERLAY_LOG_MAX,
+        "log ring caps at OVERLAY_LOG_MAX");
+    check(overlayLineAt(5).equals("wrap"), "wrapped ring still ordered");
+    check(overlayLineAt(5 + OVERLAY_LOG_MAX - 1).equals("wrap"),
+        "newest wrapped line last");
+
+    // Header rebuild is stable and does not eat the scrollback.
+    overlayFrame(8, 10, 0);
+    check(overlayLineCount() == 5 + OVERLAY_LOG_MAX, "rebuild keeps log");
+    check(contains(overlayLineAt(3), "tick 8"), "header refreshed");
+
+    overlayClearLog();
+    check(overlayLineCount() == 5, "clear drops scrollback only");
+
+    suiteEnd();
+}

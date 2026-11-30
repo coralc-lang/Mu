@@ -153,6 +153,7 @@ pub void engineInitCore()
     cvarAddFloat("flycam.maxSpeed", 60.0f);
     cvarAddFloat("flycam.pitchLimitDeg", 88.8f);
     cvarAddBool("prof.enabled", false);
+    cvarAddBool("overlay.enabled", false);
     cvarAddStr("camera.controller", "fly");
     cvarAddBool("render.frustumCulling", true);
     cvarAddStr("render.clearColor", "32,36,44,255");

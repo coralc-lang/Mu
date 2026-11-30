@@ -50,9 +50,14 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Debug console: `core/console.crl` model — command registry, exec
   dispatch, 64-entry history ring, settable output sink, builtins
   (`help`/`echo`/`cvar list|get|set`/`history`) — covered by
-  `console_test`. Remaining: text input + on-screen overlay (needs
-  platform IME/text input and a font path)
-- [ ] On-screen stats/log overlay (fps, frame ms, entity count, cvar echo)
+  `console_test`. Remaining: on-screen rasterization (needs a font
+  path)
+- [~] On-screen stats/log overlay — `core/overlay.crl` line-buffer
+  model: stats header (fps, frame ms avg/max, tick/frame counters,
+  live entities) rebuilt per present + 24-line scrollback via
+  `overlayAddLine`, `overlayConsoleOut` console-sink bridge, all gated
+  by the `overlay.enabled` cvar — covered by `overlay_test`. Remaining:
+  rasterization (font/UI lane)
 
 ## Lane: platform — `src/platform/` + window/present (active)
 

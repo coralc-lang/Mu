@@ -1,0 +1,117 @@
+/* On-screen stats/log overlay model: a fixed line buffer a future
+   renderer reads each frame. overlayFrame() rebuilds the stats header
+   (fps and frame-ms from the profiler ring, sim/present counters,
+   live entity count); overlayAddLine() appends log/console lines to a
+   scrollback ring. Headless-safe — no window, no font; rasterization
+   belongs to the UI lane. The engine calls overlayFrame from
+   Loop._present when the `overlay.enabled` cvar is set. */
+
+use core::profiler { profFrameStats };
+import std::string { String };
+import std::fmt { format };
+import std::mman { alloc };
+import std::ios { println };
+
+/// Scrollback capacity for log lines; the header is rebuilt each frame
+/// and lives in fixed storage, so it never allocates.
+pub const u32 OVERLAY_LOG_MAX = 24;
+const u32 OVERLAY_HEADER_MAX = 8;
+const usize OVERLAY_LINE_CAP = 64;
+
+str[OVERLAY_LOG_MAX] MuOverlayLog;
+u32 MuOverlayLogCount = 0;
+u32 MuOverlayLogNext = 0;
+
+/* Header lines are formatted into a flat byte arena: str views into
+   static storage, rewritten in place every frame — no per-frame alloc. */
+u8[512] MuOverlayHeaderBuf;  // OVERLAY_HEADER_MAX * OVERLAY_LINE_CAP
+u32[OVERLAY_HEADER_MAX] MuOverlayHeaderLen;
+u32 MuOverlayHeaderCount = 0;
+
+str _overlayDup(str s)
+{
+    u8* buf = (u8*)alloc<u8>(s.len + 1);
+    usize i = 0;
+    while (i < s.len) { buf[i] = s.ptr[i]; i++; }
+    buf[s.len] = 0;
+    return str::fromParts(buf, s.len);
+}
+
+/// Appends one line to the scrollback ring; the oldest drops at capacity.
+pub void overlayAddLine(str msg)
+{
+    MuOverlayLog[MuOverlayLogNext] = _overlayDup(msg);
+    MuOverlayLogNext = (MuOverlayLogNext + 1) % OVERLAY_LOG_MAX;
+    if (MuOverlayLogCount < OVERLAY_LOG_MAX)
+        MuOverlayLogCount = MuOverlayLogCount + 1;
+}
+
+/// Drops every scrollback line; the next overlayFrame rebuilds the header.
+pub void overlayClearLog()
+{
+    MuOverlayLogCount = 0;
+    MuOverlayLogNext = 0;
+}
+
+void _overlayStoreHeader(u32 slot, str text)
+{
+    usize n = text.len;
+    if (n > OVERLAY_LINE_CAP - 1) n = OVERLAY_LINE_CAP - 1;
+    u8* dst = &MuOverlayHeaderBuf[slot * OVERLAY_LINE_CAP];
+    usize i = 0;
+    while (i < n) { dst[i] = text.ptr[i]; i++; }
+    MuOverlayHeaderLen[slot] = (u32)n;
+    if (slot + 1 > MuOverlayHeaderCount)
+        MuOverlayHeaderCount = slot + 1;
+}
+
+void _overlayHeaderFmt(u32 slot, String s)
+{
+    _overlayStoreHeader(slot, s.asView());
+    s.free();
+}
+
+/// Rebuilds the stats header. Called once per present by the engine loop
+/// while `overlay.enabled` is set; safe to call directly in tests.
+pub void overlayFrame(u64 simTicks, u64 frameCount, u32 entities)
+{
+    f64 minMs = 0.0;
+    f64 maxMs = 0.0;
+    f64 avgMs = 0.0;
+    profFrameStats(&minMs, &maxMs, &avgMs);
+    f64 fps = avgMs > 0.0 ? 1000.0 / avgMs : 0.0;
+    _overlayHeaderFmt(0, format("fps {}", fps));
+    _overlayHeaderFmt(1, format("frame ms avg {}", avgMs));
+    _overlayHeaderFmt(2, format("frame ms max {}", maxMs));
+    _overlayHeaderFmt(3, format("tick {} frame {}", simTicks, frameCount));
+    _overlayHeaderFmt(4, format("entities {}", entities));
+    MuOverlayHeaderCount = 5;
+}
+
+/// Total visible lines: header first, then scrollback oldest→newest.
+pub u32 overlayLineCount()
+{
+    return MuOverlayHeaderCount + MuOverlayLogCount;
+}
+
+/// Returns line `i` of the composed overlay (header, then log).
+pub str overlayLineAt(u32 i)
+{
+    if (i < MuOverlayHeaderCount)
+        return str::fromParts(
+            &MuOverlayHeaderBuf[i * OVERLAY_LINE_CAP],
+            (usize)MuOverlayHeaderLen[i]);
+    u32 li = i - MuOverlayHeaderCount;
+    u32 oldest = MuOverlayLogCount == OVERLAY_LOG_MAX
+        ? MuOverlayLogNext : 0;
+    u32 slot = (oldest + li) % OVERLAY_LOG_MAX;
+    return MuOverlayLog[slot];
+}
+
+/// Console output sink that mirrors every line into the overlay scrollback
+/// and still prints to stdout: `consoleSetOutput(null, overlayConsoleOut)`.
+pub void overlayConsoleOut(rawptr ctx, str msg)
+{
+    overlayAddLine(msg);
+    println("{}", msg);
+}

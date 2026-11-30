@@ -508,6 +508,15 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Overlay model** — `core/overlay.crl`: fixed line buffer for the
+  future on-screen overlay. `overlayFrame(ticks, frames, entities)`
+  rebuilds a 5-line stats header (fps + frame-ms avg/max from the
+  profiler ring, sim/present counters, live entity count) into a
+  static byte arena — no per-frame alloc; `overlayAddLine` feeds a
+  24-line scrollback ring, `overlayConsoleOut` is a console sink that
+  mirrors lines into the ring and stdout. `Loop._present` calls it
+  when `overlay.enabled` is set (default off). Covered by
+  `overlay_test`.
 - **Review leftovers** — `_readPrefab` now rejects non-name tokens
   (ident/string only) and skips the malformed body brace-balanced, so
   a bad `prefab {` line can't swallow a slot; `assetGuidPersist` doc

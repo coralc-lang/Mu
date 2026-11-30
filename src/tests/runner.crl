@@ -9,6 +9,7 @@ use tests::scene_test { runScene };
 use tests::components_test { runComponents };
 use tests::cvar_test { runCvar };
 use tests::console_test { runConsole };
+use tests::overlay_test { runOverlay };
 use tests::input_test { runInput };
 use tests::assets_test { runAssets };
 use tests::sceneload_test { runSceneLoad };
@@ -27,6 +28,7 @@ pub i32 runAllTests()
     runComponents();
     runCvar();
     runConsole();
+    runOverlay();
     runInput();
     runAssets();
     runSceneLoad();
