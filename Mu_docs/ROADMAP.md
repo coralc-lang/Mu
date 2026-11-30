@@ -87,10 +87,12 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 ## Lane: physics — `src/physics/` (active)
 
 - [~] Contact events (`physics/contacts.crl`): Jolt ContactListener →
-  mutex-guarded entity-pair ring, `contactDrain`. Triggers via
-  `addTriggerBox`/`addTriggerSphere` + `contactEventIsTrigger`.
-  Remaining: overflow/drop policy + counters, per-body event filtering,
-  contact-point data (normal/impulse) if gameplay needs it
+  mutex-guarded entity-pair ring, `contactDrain`, `ContactStats` counters
+  (pushed/dropped/filtered/drained), drop-newest overflow policy, per-entity
+  watch filter (`contactWatch*`), `contactInject` for synthetic events.
+  Triggers via `addTriggerBox`/`addTriggerSphere` +
+  `contactEventIsTrigger`. Remaining: contact-point data
+  (normal/impulse) — blocked on JoltC exposing manifolds (GAPS.md)
 - [ ] Physics: joints (fixed/hinge/spherical/slider), ragdolls
 - [ ] Gameplay: Jolt character controller — movement, jump, stairs/slopes,
   moving platforms (the `Character` component exists but is inert)

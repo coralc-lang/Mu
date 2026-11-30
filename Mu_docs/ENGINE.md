@@ -458,6 +458,11 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Contact queue policy** — `physics/contacts.crl` gained `ContactStats`
+  counters (pushed/dropped/filtered/drained), an explicit drop-newest
+  overflow policy, a per-entity watch filter (`contactWatchEnable/Add/
+  Remove/Clear`), and `contactInject` for synthetic entity-pair events;
+  covered by `physics_test`.
 - **Entity display names** — `Entity` gained `name` (a `str` borrowing the
   scene source text). `Scene::setName`/`entityName`/`findByName` validate
   the generational handle and only match live entities; `create()` resets

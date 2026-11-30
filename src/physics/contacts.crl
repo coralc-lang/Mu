@@ -2,7 +2,10 @@
    scene entity pairs and queues them for the main thread. Jolt invokes the
    callbacks on job threads during PhysicsSystem_Update, so pushes take a
    mutex and never touch the scene; the engine drains the queue after step.
-   A fixed ring drops events on overflow rather than growing unboundedly. */
+   A fixed ring drops the newest event on overflow rather than growing
+   unboundedly; drops, pushes, filter rejects, and drains are counted in
+   `ContactStats`. An optional per-entity watch filter limits which pairs
+   get queued at all. */
 
 import std::ios { println };
 use std::mutex { Mutex };
@@ -28,9 +31,22 @@ pub struct ContactEvent
     u8 kind;
 }
 
-/// Ring capacity; oldest events are overwritten when producers outrun the
-/// drain. Persisted contacts dominate volume, so this bounds per-step noise.
+/// Queue health counters; snapshot via `contactStats`.
+pub struct ContactStats
+{
+    u64 pushed;    // events accepted into the ring
+    u64 dropped;   // ring overflow (drop-newest policy)
+    u64 filtered;  // rejected by the entity watch filter
+    u64 drained;   // events copied out by contactDrain
+}
+
+/// Ring capacity; when producers outrun the drain the newest event is
+/// dropped and counted. Persisted contacts dominate volume, so this bounds
+/// per-step noise.
 pub const u32 CONTACT_QUEUE_CAP = 2048;
+
+/// Maximum entities the watch filter tracks.
+pub const u32 CONTACT_WATCH_CAP = 256;
 
 /// Process-wide queue shared by every started world (JoltC init is global).
 ContactEvent[CONTACT_QUEUE_CAP] MuContactEvents;
@@ -38,6 +54,16 @@ u32 MuContactHead = 0;
 u32 MuContactTail = 0;
 Mutex MuContactLock;
 bool MuContactLockReady = false;
+u64 MuContactPushed = 0;
+u64 MuContactDropped = 0;
+u64 MuContactFiltered = 0;
+u64 MuContactDrained = 0;
+
+/// Per-entity event filter: when enabled, only events touching a watched
+/// entity are queued. Empty watch list + enabled drops everything.
+EntityId[CONTACT_WATCH_CAP] MuContactWatch;
+u32 MuContactWatchCount = 0;
+bool MuContactWatchOn = false;
 
 /// The listener handle installed on the active physics system.
 ContactListener MuContactListener = null;
@@ -62,23 +88,127 @@ EntityId _bodyToEntity(PhysicsWorld* world, BodyID body)
     return NIL;
 }
 
-void _contactPush(PhysicsWorld* world, BodyID body1, BodyID body2, u8 kind)
+/// True when the entity is on the watch list. Caller holds the lock.
+bool _contactWatched(EntityId entity)
 {
-    if (world == null) return;
+    for (u32 i = 0; i < MuContactWatchCount; i++)
+    {
+        if (MuContactWatch[i] == entity) return true;
+    }
+    return false;
+}
+
+/// Enqueues an already-mapped entity pair; shared by the Jolt callbacks and
+/// `contactInject`. Caller does not hold the lock.
+void _contactPushEntities(EntityId a, EntityId b, u8 kind)
+{
     _contactLockInit();
     MuContactLock.lock();
+
+    if (MuContactWatchOn &&
+        !_contactWatched(a) && !_contactWatched(b))
+    {
+        MuContactFiltered++;
+        MuContactLock.unlock();
+        return;
+    }
 
     u32 next = (MuContactHead + 1) % CONTACT_QUEUE_CAP;
     if (next != MuContactTail)
     {
-        MuContactEvents[MuContactHead].a = _bodyToEntity(world, body1);
-        MuContactEvents[MuContactHead].b = _bodyToEntity(world, body2);
+        MuContactEvents[MuContactHead].a = a;
+        MuContactEvents[MuContactHead].b = b;
         MuContactEvents[MuContactHead].kind = kind;
         MuContactHead = next;
+        MuContactPushed++;
     }
-    // Overflow drops the event silently; the queue is a hint stream, not a
-    // reliable channel.
+    else
+    {
+        MuContactDropped++;
+    }
 
+    MuContactLock.unlock();
+}
+
+void _contactPush(PhysicsWorld* world, BodyID body1, BodyID body2, u8 kind)
+{
+    if (world == null) return;
+    _contactPushEntities(
+        _bodyToEntity(world, body1), _bodyToEntity(world, body2), kind);
+}
+
+/// Queues a synthetic entity-pair contact event, bypassing body-id mapping.
+/// For tests and tools that need queue traffic without a Jolt step.
+pub void contactInject(EntityId a, EntityId b, u8 kind)
+{
+    _contactPushEntities(a, b, kind);
+}
+
+/// Enables or disables the per-entity watch filter.
+pub void contactWatchEnable(bool on)
+{
+    _contactLockInit();
+    MuContactLock.lock();
+    MuContactWatchOn = on;
+    MuContactLock.unlock();
+}
+
+/// Adds an entity to the watch filter. Returns false when the list is full
+/// or the entity is already watched.
+pub bool contactWatchAdd(EntityId entity)
+{
+    _contactLockInit();
+    MuContactLock.lock();
+    bool ok = false;
+    if (!_contactWatched(entity) && MuContactWatchCount < CONTACT_WATCH_CAP)
+    {
+        MuContactWatch[MuContactWatchCount] = entity;
+        MuContactWatchCount++;
+        ok = true;
+    }
+    MuContactLock.unlock();
+    return ok;
+}
+
+/// Removes an entity from the watch filter. Returns false when absent.
+pub bool contactWatchRemove(EntityId entity)
+{
+    _contactLockInit();
+    MuContactLock.lock();
+    bool ok = false;
+    for (u32 i = 0; i < MuContactWatchCount; i++)
+    {
+        if (MuContactWatch[i] == entity)
+        {
+            MuContactWatch[i] = MuContactWatch[MuContactWatchCount - 1];
+            MuContactWatchCount--;
+            ok = true;
+            break;
+        }
+    }
+    MuContactLock.unlock();
+    return ok;
+}
+
+/// Empties the watch filter; the enabled flag is left unchanged.
+pub void contactWatchClear()
+{
+    _contactLockInit();
+    MuContactLock.lock();
+    MuContactWatchCount = 0;
+    MuContactLock.unlock();
+}
+
+/// Copies the queue counters; safe to call from any thread.
+pub void contactStats(ContactStats* out)
+{
+    if (out == null) return;
+    _contactLockInit();
+    MuContactLock.lock();
+    out->pushed = MuContactPushed;
+    out->dropped = MuContactDropped;
+    out->filtered = MuContactFiltered;
+    out->drained = MuContactDrained;
     MuContactLock.unlock();
 }
 
@@ -176,6 +306,7 @@ pub u32 contactDrain(ContactEvent* out, u32 capacity)
         MuContactTail = (MuContactTail + 1) % CONTACT_QUEUE_CAP;
         n++;
     }
+    MuContactDrained = MuContactDrained + (u64)n;
     MuContactLock.unlock();
     return n;
 }

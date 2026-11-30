@@ -81,3 +81,16 @@ Format per entry:
 - **Status:** workaround-in-place — cook tool matches the vendored ABI.
   Revisit when `packaged/` libs are rebuilt per platform.
 - **Notes:** recorded in `ENGINE.md` §9 and the bgfx rebuild log entry.
+
+## JoltC ContactListener exposes no contact manifolds — thirdparty
+
+- **Where:** `physics/contacts.crl` contact events carry entity pairs
+  only; contact-point data (normal/impulse) is a roadmap remainder.
+- **Gap:** `JoltC_ContactListener_Create` callbacks pass `BodyID` pairs
+  with no manifold, so impact normals, contact points, and impulse
+  magnitudes never reach the engine.
+- **Status:** open — needs a JoltC API addition (e.g. a manifold
+  snapshot out-param on the persisted/added callbacks) in the vendored
+  `third_party/jolt` binding; not fixable from Coral side.
+- **Notes:** revisit when gameplay needs collision normals, damage
+  falloff, or contact audio.

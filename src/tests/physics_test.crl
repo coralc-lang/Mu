@@ -11,7 +11,9 @@ use physics::body { addBox, addTriggerSphere };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
     contactEventIsTrigger, contactEntityIsSensor,
-    ContactEvent
+    contactStats, contactInject,
+    contactWatchEnable, contactWatchAdd, contactWatchRemove, contactWatchClear,
+    ContactEvent, ContactStats, CONTACT_ADDED, CONTACT_QUEUE_CAP
 };
 use scene::scene { Scene, Entity, EntityId, entityIndex };
 import std::ios { println };
@@ -88,6 +90,66 @@ pub void runPhysics()
     check(contactEntityIsSensor(&world, te), "trigger entity is sensor");
     check(!contactEntityIsSensor(&world, ge), "ground not sensor");
     check(!contactEntityIsSensor(&world, 9999), "unknown entity not sensor");
+
+    // contact queue policy: stats, per-entity watch filter, overflow drops
+    Option<EntityId> u = scene.create();
+    check(u.isSome(), "extra entity for filter tests");
+    EntityId ue = u.unwrap();
+
+    ContactEvent[512] chunk;
+    while (contactDrain(chunk, 512) > 0) {}
+
+    ContactStats s0;
+    contactStats(&s0);
+    check(s0.pushed > 0, "contact stats count pushes");
+    check(s0.drained > 0, "contact stats count drains");
+
+    contactWatchClear();
+    contactWatchEnable(true);
+    bool wa = contactWatchAdd(be);
+    bool wb = contactWatchAdd(te);
+    check(wa && wb, "watch filter adds entities");
+    check(!contactWatchAdd(be), "watch filter dedupes entities");
+
+    ContactStats s1;
+    contactStats(&s1);
+    contactInject(be, ge, CONTACT_ADDED);
+    contactInject(ue, ue, CONTACT_ADDED);
+    ContactStats s2;
+    contactStats(&s2);
+    check(s2.pushed - s1.pushed == 1, "watch filter queues watched event");
+    check(s2.filtered - s1.filtered == 1, "watch filter drops unwatched event");
+    check(s2.dropped == s1.dropped, "watch filter bypasses overflow path");
+
+    contactWatchEnable(false);
+    bool wr = contactWatchRemove(be);
+    check(wr && !contactWatchRemove(be), "watch filter remove");
+
+    // overflow: ring stores CONTACT_QUEUE_CAP - 1, rest count as dropped
+    while (contactDrain(chunk, 512) > 0) {}
+    ContactStats s3;
+    contactStats(&s3);
+    for (u32 i = 0; i < CONTACT_QUEUE_CAP + 8; i++)
+        contactInject(ue, be, CONTACT_ADDED);
+    ContactStats s4;
+    contactStats(&s4);
+    check(s4.dropped - s3.dropped == 9, "ring overflow drops newest events");
+    check(s4.pushed - s3.pushed == CONTACT_QUEUE_CAP - 1,
+        "ring fills to capacity minus one");
+
+    u32 drained = 0;
+    u32 d = contactDrain(chunk, 512);
+    while (d > 0)
+    {
+        drained += d;
+        d = contactDrain(chunk, 512);
+    }
+    check(drained == CONTACT_QUEUE_CAP - 1,
+        "drain yields exactly ring capacity");
+    ContactStats s5;
+    contactStats(&s5);
+    check(s5.drained == s4.drained + (u64)drained,
+        "drain counter matches copies");
 
     contactListenerRemove(world.system);
     stop(&world);
