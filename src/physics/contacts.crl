@@ -11,11 +11,17 @@ import std::ios { println };
 use std::mutex { Mutex };
 use scene::scene { EntityId, NIL };
 use thirdparty::jolt {
-    ContactListener, BodyID, PhysicsSystem,
-    JoltC_ContactListener_Create, JoltC_ContactListener_Destroy,
+    ContactListener, BodyID, PhysicsSystem, Body, ContactManifold,
+    ContactSettings, SubShapeIDPair,
+    JoltC_ContactListener_CreateEnhanced, JoltC_ContactListener_Destroy,
     JoltC_PhysicsSystem_SetContactListener,
-    JoltC_BodyInterface_IsSensor
+    JoltC_BodyInterface_IsSensor, JoltC_Body_GetID,
+    JoltC_ContactManifold_GetWorldSpaceNormal,
+    JoltC_ContactManifold_GetPenetrationDepth,
+    JoltC_ContactManifold_GetPointCount,
+    JoltC_ContactManifold_GetWorldSpaceContactPointOn1
 };
+use math::math { Vec3, RVec3 };
 use physics::world { PhysicsWorld };
 
 /// Event kinds matching the Jolt listener phases.
@@ -38,6 +44,9 @@ pub struct ContactStats
     u64 dropped;   // ring overflow (drop-newest policy)
     u64 filtered;  // rejected by the entity watch filter
     u64 drained;   // events copied out by contactDrain
+    u64 pointsPushed;   // manifold snapshots queued
+    u64 pointsDropped;  // point-ring overflow
+    u64 pointsDrained;  // snapshots copied out by contactPointDrain
 }
 
 /// Ring capacity; when producers outrun the drain the newest event is
@@ -47,6 +56,27 @@ pub const u32 CONTACT_QUEUE_CAP = 2048;
 
 /// Maximum entities the watch filter tracks.
 pub const u32 CONTACT_WATCH_CAP = 256;
+
+/// Contact-point snapshot capacity; only CONTACT_ADDED produces these —
+/// persisted manifolds would flood the ring every step.
+pub const u32 CONTACT_POINT_CAP = 256;
+/// Manifold points kept per event (Jolt manifolds are small; 4 covers
+/// the common box/box and mesh cases).
+pub const u32 CONTACT_POINT_MAX = 4;
+
+/// Contact-point data captured from the added-phase manifold: world-space
+/// normal (pointing from body b toward body a's side is NOT guaranteed —
+/// it is Jolt's manifold normal), penetration depth, and up to
+/// CONTACT_POINT_MAX contact positions on body1's surface.
+pub struct ContactPointEvent
+{
+    EntityId a;
+    EntityId b;
+    Vec3 normal;
+    f32 depth;
+    Vec3[CONTACT_POINT_MAX] points;
+    u32 pointCount;
+}
 
 /// Process-wide queue shared by every started world (JoltC init is global).
 ContactEvent[CONTACT_QUEUE_CAP] MuContactEvents;
@@ -58,6 +88,14 @@ u64 MuContactPushed = 0;
 u64 MuContactDropped = 0;
 u64 MuContactFiltered = 0;
 u64 MuContactDrained = 0;
+
+/// Parallel ring for manifold snapshots; same drop-newest policy.
+ContactPointEvent[CONTACT_POINT_CAP] MuContactPoints;
+u32 MuContactPointHead = 0;
+u32 MuContactPointTail = 0;
+u64 MuContactPointPushed = 0;
+u64 MuContactPointDropped = 0;
+u64 MuContactPointDrained = 0;
 
 /// Per-entity event filter: when enabled, only events touching a watched
 /// entity are queued. Empty watch list + enabled drops everything.
@@ -137,6 +175,51 @@ void _contactPush(PhysicsWorld* world, BodyID body1, BodyID body2, u8 kind)
         _bodyToEntity(world, body1), _bodyToEntity(world, body2), kind);
 }
 
+/// Snapshots the added-phase manifold into the point ring. Same watch
+/// filter and drop-newest policy as the pair ring; runs on Jolt job
+/// threads so it only touches the mutex-guarded statics.
+void _contactPointPush(PhysicsWorld* world, Body body1, Body body2,
+    ContactManifold manifold)
+{
+    if (world == null || manifold == null) return;
+    EntityId a = _bodyToEntity(world, JoltC_Body_GetID(body1));
+    EntityId b = _bodyToEntity(world, JoltC_Body_GetID(body2));
+
+    _contactLockInit();
+    MuContactLock.lock();
+
+    if (MuContactWatchOn && !_contactWatched(a) && !_contactWatched(b))
+    {
+        MuContactLock.unlock();
+        return;
+    }
+
+    u32 next = (MuContactPointHead + 1) % CONTACT_POINT_CAP;
+    if (next == MuContactPointTail)
+    {
+        MuContactPointDropped++;
+        MuContactLock.unlock();
+        return;
+    }
+
+    ContactPointEvent* ev = &MuContactPoints[MuContactPointHead];
+    ev->a = a;
+    ev->b = b;
+    ev->normal = JoltC_ContactManifold_GetWorldSpaceNormal(manifold);
+    ev->depth = JoltC_ContactManifold_GetPenetrationDepth(manifold);
+    u32 n = JoltC_ContactManifold_GetPointCount(manifold);
+    if (n > CONTACT_POINT_MAX) n = CONTACT_POINT_MAX;
+    ev->pointCount = n;
+    for (u32 i = 0; i < n; i++)
+    {
+        RVec3 p = JoltC_ContactManifold_GetWorldSpaceContactPointOn1(manifold, i);
+        ev->points[i] = Vec3::new(p.x, p.y, p.z);
+    }
+    MuContactPointHead = next;
+    MuContactPointPushed++;
+    MuContactLock.unlock();
+}
+
 /// Queues a synthetic entity-pair contact event, bypassing body-id mapping.
 /// For tests and tools that need queue traffic without a Jolt step.
 pub void contactInject(EntityId a, EntityId b, u8 kind)
@@ -209,6 +292,9 @@ pub void contactStats(ContactStats* out)
     out->dropped = MuContactDropped;
     out->filtered = MuContactFiltered;
     out->drained = MuContactDrained;
+    out->pointsPushed = MuContactPointPushed;
+    out->pointsDropped = MuContactPointDropped;
+    out->pointsDrained = MuContactPointDrained;
     MuContactLock.unlock();
 }
 
@@ -218,24 +304,36 @@ PhysicsWorld* _contactWorld(rawptr userData)
     return (PhysicsWorld*)userData;
 }
 
-i32 _onContactValidate(rawptr userData, BodyID body1, BodyID body2)
+i32 _onContactValidate(rawptr userData, Body body1, Body body2,
+    RVec3 baseOffset, rawptr collisionResult)
 {
     return 0; // JOLTC_VALIDATE_RESULT_ACCEPT_ALL
 }
 
-void _onContactAdded(rawptr userData, BodyID body1, BodyID body2)
+void _onContactAdded(rawptr userData, Body body1, Body body2,
+    ContactManifold manifold, ContactSettings settings)
 {
-    _contactPush(_contactWorld(userData), body1, body2, CONTACT_ADDED);
+    PhysicsWorld* world = _contactWorld(userData);
+    _contactPush(world, JoltC_Body_GetID(body1), JoltC_Body_GetID(body2),
+        CONTACT_ADDED);
+    _contactPointPush(world, body1, body2, manifold);
 }
 
-void _onContactPersisted(rawptr userData, BodyID body1, BodyID body2)
+void _onContactPersisted(rawptr userData, Body body1, Body body2,
+    ContactManifold manifold, ContactSettings settings)
 {
-    _contactPush(_contactWorld(userData), body1, body2, CONTACT_PERSISTED);
+    _contactPush(_contactWorld(userData), JoltC_Body_GetID(body1),
+        JoltC_Body_GetID(body2), CONTACT_PERSISTED);
 }
 
-void _onContactRemoved(rawptr userData, BodyID body1, BodyID body2)
+void _onContactRemoved(rawptr userData, rawptr pairPtr)
 {
-    _contactPush(_contactWorld(userData), body1, body2, CONTACT_REMOVED);
+    // the enhanced removed callback carries a SubShapeIDPair with both
+    // body ids — enough to keep REMOVED entity events flowing
+    if (pairPtr == null) return;
+    SubShapeIDPair* pair = (SubShapeIDPair*)pairPtr;
+    _contactPush(_contactWorld(userData), pair->body1ID, pair->body2ID,
+        CONTACT_REMOVED);
 }
 
 /// Installs the contact listener on the world's physics system. Called from
@@ -245,7 +343,7 @@ pub bool contactListenerInstall(PhysicsWorld* world)
     if (world == null || world->system == null) return false;
     if (MuContactListener != null) return true;
 
-    MuContactListener = JoltC_ContactListener_Create(
+    MuContactListener = JoltC_ContactListener_CreateEnhanced(
         _onContactValidate, _onContactAdded,
         _onContactPersisted, _onContactRemoved, (rawptr)world);
     if (MuContactListener == null)
@@ -307,6 +405,27 @@ pub u32 contactDrain(ContactEvent* out, u32 capacity)
         n++;
     }
     MuContactDrained = MuContactDrained + (u64)n;
+    MuContactLock.unlock();
+    return n;
+}
+
+/// Drains queued contact-point snapshots into caller storage; returns
+/// the count copied. Pair events still arrive through contactDrain —
+/// this ring only carries the added-phase manifold data.
+pub u32 contactPointDrain(ContactPointEvent* out, u32 capacity)
+{
+    if (out == null || capacity == 0) return 0;
+    _contactLockInit();
+
+    MuContactLock.lock();
+    u32 n = 0;
+    while (n < capacity && MuContactPointTail != MuContactPointHead)
+    {
+        out[n] = MuContactPoints[MuContactPointTail];
+        MuContactPointTail = (MuContactPointTail + 1) % CONTACT_POINT_CAP;
+        n++;
+    }
+    MuContactPointDrained = MuContactPointDrained + (u64)n;
     MuContactLock.unlock();
     return n;
 }

@@ -233,6 +233,32 @@ pub extern void JoltC_PhysicsSystem_SetContactListener(PhysicsSystem system, Con
 pub extern void JoltC_BodyCreationSettings_SetIsSensor(BodyCreationSettings settings, CBool value);
 pub extern CBool JoltC_BodyInterface_IsSensor(BodyInterface iface, BodyID bodyID);
 
+// --- enhanced contact listener (bodies + contact manifold) ---
+
+pub typedef Body = rawptr;
+pub typedef ContactManifold = rawptr;
+pub typedef ContactSettings = rawptr;
+
+pub struct SubShapeIDPair {
+    BodyID body1ID;
+    SubShapeID subShapeID1;
+    BodyID body2ID;
+    SubShapeID subShapeID2;
+}
+
+pub extern BodyID JoltC_Body_GetID(const Body body);
+pub extern ContactListener JoltC_ContactListener_CreateEnhanced(
+    i32(rawptr, Body, Body, RVec3, rawptr) onValidate,
+    void(rawptr, Body, Body, ContactManifold, ContactSettings) onAdded,
+    void(rawptr, Body, Body, ContactManifold, ContactSettings) onPersisted,
+    void(rawptr, rawptr) onRemoved,
+    rawptr userData);
+pub extern Vec3 JoltC_ContactManifold_GetWorldSpaceNormal(const ContactManifold manifold);
+pub extern f32 JoltC_ContactManifold_GetPenetrationDepth(const ContactManifold manifold);
+pub extern u32 JoltC_ContactManifold_GetPointCount(const ContactManifold manifold);
+pub extern RVec3 JoltC_ContactManifold_GetWorldSpaceContactPointOn1(const ContactManifold manifold, u32 index);
+pub extern RVec3 JoltC_ContactManifold_GetWorldSpaceContactPointOn2(const ContactManifold manifold, u32 index);
+
 // --- constraints / joints (JoltC constraint.h) ---
 
 pub typedef Constraint = rawptr;

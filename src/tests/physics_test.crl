@@ -43,9 +43,9 @@ use physics::queries {
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
     contactEventIsTrigger, contactEntityIsSensor,
-    contactStats, contactInject,
+    contactStats, contactInject, contactPointDrain,
     contactWatchEnable, contactWatchAdd, contactWatchRemove, contactWatchClear,
-    ContactEvent, ContactStats, CONTACT_ADDED, CONTACT_QUEUE_CAP
+    ContactEvent, ContactStats, ContactPointEvent, CONTACT_ADDED, CONTACT_QUEUE_CAP
 };
 use scene::scene { Scene, Entity, EntityId, entityIndex };
 use scene::components {
@@ -806,6 +806,29 @@ pub void runPhysics()
     for (u32 i = 0; i < ovn && i < 8; i++)
         if (ov[i].entity == capE) foundCap = true;
     check(ovn >= 1 && foundCap, "overlap sphere finds resting capsule");
+
+    // contact-point snapshots: the box landing on the ground produced
+    // added-phase manifolds; at least one event pairs be/ge with a
+    // plausible contact height and normal
+    ContactPointEvent[16] pts;
+    u32 pn = contactPointDrain(&pts[0], 16);
+    check(pn >= 1, "contact point events drained");
+    bool foundPair = false;
+    for (u32 i = 0; i < pn; i++)
+    {
+        ContactPointEvent* pe = &pts[i];
+        if (pe->pointCount == 0) continue;
+        bool pair = (pe->a == be && pe->b == ge)
+            || (pe->a == ge && pe->b == be);
+        if (!pair) continue;
+        foundPair = true;
+        check(pe->points[0].y > -0.2f && pe->points[0].y < 0.8f,
+            "contact point near ground surface");
+        check(F32::abs(pe->normal.y) > 0.5f,
+            "contact normal mostly vertical");
+        check(pe->depth >= 0.0f, "penetration depth non-negative");
+    }
+    check(foundPair, "box/ground contact manifold captured");
 
     contactListenerRemove(world.system);
     stop(&world);
