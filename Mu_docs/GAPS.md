@@ -132,12 +132,11 @@ Format per entry:
   "comparison on this type has no defined semantics".
 - **Gap:** `str` is a view type (ptr+len) but `==` is not defined for
   it — not even pointer/length equality. There is also no `!=`.
-- **Status:** workaround-in-place — `equalsIgnoreCase` from
-  `std::strutil` for case-insensitive compares; for exact equality,
-  compare `len` plus `ptr` bytes manually (no helper exists).
-- **Notes:** a `str::equals`/`==` operator or std helper would remove a
-  recurring papercut; every string-compare site currently reaches for
-  `equalsIgnoreCase` even when case matters.
+- **Status:** workaround-in-place — `str.equals(other)` (case-sensitive,
+  already used in `render/bgfx.crl`) or `equalsIgnoreCase` from
+  `std::strutil`.
+- **Notes:** a `==`/`!=` operator for `str` would remove the papercut;
+  today every string compare reaches for a named method instead.
 
 ## `cchar` vs integer-literal comparisons need explicit casts — language
 
