@@ -151,6 +151,22 @@ physics/character tuning, render clear-color/vsync/light-cap, and
 flycam tuning promoted to cvars across 6 commits (`f7a5407`…`d9f94c0`);
 `.scene` component defaults documented in ENGINE.md §15.
 
+Current picked task by agent 2: **ten-task batch — script/assets/tests
+lanes only** (disjoint from agent1's render/platform/core and agent3's
+physics files): (1) scene name lookup exports, (2) world-transform
+export, (3) action management exports, (4) component-type enumeration,
+(5) physics query exports (raycast/overlap), (6) asset write-side
+exports, (7) script events registry, (8) asset eviction, (9) font
+loader, (10) scriptapi_test coverage.
+
+Current picked tasks by agent 3: **10-task batch** —
+physics: capsule collider API, narrow-phase queries (raycast/
+shape-cast), contact-point data via enhanced ContactListener,
+vehicle constraint (wheels), .scene `character` block + per-entity
+overrides, contact drain fan-out; assets: registry eviction;
+render: debug query visualizers; platform: gamepad input;
+script: `__mu_*` dynsyms for the new physics surface.
+
 Done by agent 1: **core lane — on-screen overlay model**
 (`core/overlay.crl`): stats header + 24-line scrollback behind the
 `overlay.enabled` cvar, fed by `Loop._present`; rasterization remains
