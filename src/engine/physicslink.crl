@@ -50,11 +50,15 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
             if (characterExists(world, id)) continue;
             if (bodyExists(world, id)) destroyBody(world, id);
             // world->charDefaults carries the physics.character.* cvar
-            // preset; the component only overrides capsule dimensions.
+            // preset; component fields <=0 (layer ~0u) inherit it, so a
+            // `character {}` block can override any subset per entity.
             var cfg = world->charDefaults;
-            cfg.radius = ch->radius;
-            cfg.halfHeight = ch->height * 0.5f;
-            cfg.layer = 0;
+            if (ch->radius > 0.0f) cfg.radius = ch->radius;
+            if (ch->height > 0.0f) cfg.halfHeight = ch->height * 0.5f;
+            if (ch->slope > 0.0f) cfg.maxSlopeAngle = ch->slope;
+            if (ch->mass > 0.0f) cfg.mass = ch->mass;
+            if (ch->strength > 0.0f) cfg.maxStrength = ch->strength;
+            if (ch->layer != ~0u) cfg.layer = ch->layer;
             if (characterCreate(world, id, cfg).isOk())
                 made = made + 1;
             else

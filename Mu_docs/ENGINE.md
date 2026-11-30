@@ -508,6 +508,19 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **`.scene` character blocks + component-slot zeroing** — the
+  `Character` component grew to the full tuning set (radius, height,
+  speed, slope, mass, strength, layer) and `sceneload` parses
+  `character { }` blocks on entities and inside `prefab` templates.
+  Fields <=0 (layer ~0u) inherit `world->charDefaults`, so partial
+  overrides are safe and a bare `character {}` means "all defaults".
+  `ComponentStore.add` now zero-fills the slot — previously a recycled
+  slot leaked the previous tenant's fields into the new component.
+  Also fixed `_parseF32`: the digit*place accumulation drifted by an
+  ulp vs correctly-rounded literals on non-dyadic values (0.4, 1.8);
+  it now delegates to `strtod` for tokens <96 chars. Covered by
+  `sceneload_test` (entity + prefab + per-field override merge) and a
+  `physics_test` inherit-path check.
 - **Wheeled vehicles** — `physics/vehicle.crl` wraps JoltC's
   `VehicleConstraint` + `WheeledVehicleController`: `vehicleCreate`
   builds four `WheelSettingsWV` (fronts steer, rears share one

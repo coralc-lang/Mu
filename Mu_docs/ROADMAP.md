@@ -145,8 +145,14 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   `characterMove`); engine `physicslink` wires the `Character` component
   and dedupes repeat `sceneApplyPhysics` calls via `bodyExists`/
   `characterExists`; `characterFor(world, entity)` returns the canonical
-  drivable `Character` for bridge-spawned entities. Remaining:
-  slope-angle tuning
+  drivable `Character` for bridge-spawned entities. The `Character`
+  component carries per-entity overrides (radius/height/speed/slope/
+  mass/strength/layer; <=0 / ~0u inherit the `physics.character.*`
+  cvar preset) settable from `.scene` `character { }` blocks and
+  prefab templates; `ComponentStore.add` now zeroes recycled slots so
+  fresh components can't leak stale fields. `_parseF32` switched to
+  `strtod` — the digit*place walk was off by an ulp on non-dyadic
+  literals. Remaining: slope-angle tuning defaults per biome/vehicle
 - [~] Physics perf: sleeping bodies done — `addBoxNoSleep`/`addSphereNoSleep`
   opt out at creation, `bodyIsAwake`/`bodyWake` query/force the active set
   (JoltC `IsActive`/`ActivateBody`/`ResetSleepTimer`/`AllowSleeping`);

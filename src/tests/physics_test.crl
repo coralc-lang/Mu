@@ -581,6 +581,19 @@ pub void runPhysics()
         sceneApplyPhysics(&scene, &world);
         check(characterExists(&world, mx) && !bodyExists(&world, mx),
             "character component converts body");
+
+        // inherit path: a component with only tuning overrides (capsule
+        // dims left at 0) must still spawn — fields <=0 fall back to
+        // charDefaults instead of failing the radius>0 validation
+        Option<EntityId> ixo = scene.create();
+        EntityId ix = ixo.unwrap();
+        characterStore()->add(ix);
+        var ixch = characterComponent(ix);
+        ixch->mass = 80.0f;
+        ixch->strength = 120.0f;
+        sceneApplyPhysics(&scene, &world);
+        check(characterExists(&world, ix),
+            "zero-size component inherits capsule defaults");
     }
 
     // distance joint: two boxes tied 2 m apart at the anchor points

@@ -363,6 +363,10 @@ pub struct ComponentStore
             return Result<u32, str>::Err { .error = "component add: slot already used" };
         self.present[slot] = 1;
         self.used = self.used + 1;
+        // zero the slot: a fresh component reads as all-defaults, and a
+        // recycled slot can't leak the previous tenant's fields
+        u8* p = (u8*)self.data + (slot * self.stride);
+        for (u32 i = 0; i < self.stride; i++) p[i] = 0;
         return Result<u32, str>::Ok { .value = slot };
     }
 

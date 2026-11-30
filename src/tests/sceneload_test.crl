@@ -8,8 +8,10 @@ import platform::libc { snprintf };
 use scene::scene { Scene, Entity, EntityId, Transform, NIL, entityIndex };
 use scene::components {
     componentsInit, lightStore, meshRendererStore, colliderStore,
+    characterStore, characterComponent,
     componentsDestroyEntity,
-    Light, MeshRenderer, Collider, LIGHT_POINT, COLLIDER_BOX, COLLIDER_SPHERE
+    Light, MeshRenderer, Collider, Character,
+    LIGHT_POINT, COLLIDER_BOX, COLLIDER_SPHERE
 };
 
 Entity[32] MuLoadEntities;
@@ -195,6 +197,53 @@ pub void runSceneLoad()
         check(scene5.findByName(ename) != NIL,
             "generated fallback name resolves");
     }
+
+    // character component block: keys are per-entity overrides, absent
+    // keys inherit the physics.character.* preset at apply time
+    // (<=0 / ~0u sentinels). Also reachable through prefab templates.
+    str charText = "scene \"C\" version=1 prefab \"Bot\" { character { radius = 0.5 height = 2.0 slope = 0.6 mass = 80 strength = 120 layer = 1 speed = 6 } } entity \"Hero\" { character { radius = 0.4 height = 1.8 } } entity \"Bot1\" prefab=\"Bot\" { } entity \"Bot2\" prefab=\"Bot\" { character { mass = 90 } }";
+    Scene scene7 = Scene::new(MuLoadEntities, MuLoadAliveIds,
+        MuLoadAlivePos, 32);
+    Result<u32, str> res7 = sceneLoadText(&scene7, charText);
+    check(res7.isOk(), "character scene parse ok");
+    check(res7.unwrap() == 3, "character entities loaded");
+
+    EntityId hid = scene7.findByName("Hero");
+    EntityId bid = scene7.findByName("Bot1");
+    EntityId oid = scene7.findByName("Bot2");
+    check(hid != NIL && bid != NIL && oid != NIL, "character entities named");
+    Character* hc = characterComponent(hid);
+    check(hc != null, "hero has character component");
+    if (hc != null)
+    {
+        check(F32::abs(hc->radius - 0.4f) < 0.0001f,
+            "hero radius override");
+        check(F32::abs(hc->height - 1.8f) < 0.0001f,
+            "hero height override");
+        check(hc->mass == 0.0f, "hero mass inherits");
+        check(hc->layer == ~0u, "hero layer inherits");
+    }
+    Character* bc = characterComponent(bid);
+    check(bc != null, "prefab instance has character component");
+    if (bc != null)
+    {
+        check(bc->radius == 0.5f, "bot radius from prefab");
+        check(bc->layer == 1u, "bot layer from prefab");
+        check(bc->speed == 6.0f, "bot speed from prefab");
+    }
+    Character* oc = characterComponent(oid);
+    check(oc != null, "override instance has character component");
+    if (oc != null)
+    {
+        check(oc->radius == 0.5f, "override keeps prefab radius");
+        check(oc->mass == 90.0f, "override mass applied");
+        check(oc->layer == 1u, "override keeps prefab layer");
+    }
+
+    // component stores are global slot tables: clear scene7's slots so
+    // later suites don't see phantom components on recycled entity ids
+    scene7.onDestroy = componentsDestroyEntity;
+    while (scene7.aliveCount > 0) scene7.destroy(scene7.aliveIds[0]);
 
     suiteEnd();
 }

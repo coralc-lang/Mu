@@ -56,9 +56,13 @@ pub struct Collider
 
 pub struct Character
 {
-    f32 radius;
-    f32 height;
-    f32 speed;
+    f32 radius;     // capsule radius; <=0 inherits physics.character.* cvar
+    f32 height;     // capsule total height; <=0 inherits
+    f32 speed;      // gameplay move-speed hint; physics does not consume it
+    f32 slope;      // max slope angle radians; <=0 inherits
+    f32 mass;       // <=0 inherits
+    f32 strength;   // <=0 inherits
+    u32 layer;      // collision layer; ~0u inherits
 }
 
 const u32 COMPONENT_CAPACITY = 4096;
