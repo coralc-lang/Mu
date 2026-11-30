@@ -9,6 +9,8 @@ use physics::joints {
     jointAddDistance, jointSetDistance, jointDistanceRange, jointAddSpring,
     jointHingeAngle, jointHingeSetLimits, jointHingeHasLimits,
     jointHingeMotor, jointAddHingeMotor,
+    jointSliderPosition, jointSliderSetLimits, jointSliderHasLimits,
+    jointSliderMotor,
     jointRemove, jointSetEnabled, jointSubType, jointIsEnabled
 };
 use physics::character {
@@ -267,6 +269,30 @@ pub void runPhysics()
     f32 sz = scene.entities[entityIndex(jse)].local.position.z;
     check(sy > 7.0f, "slider box cannot fall");
     check(F32::abs(sz - (-3.0f)) < 0.6f, "slider box locked off-axis");
+
+    // slider accessors + travel limits
+    check(F32::abs(jointSliderPosition(sj)) < 2.0f, "slider position query");
+    check(jointSliderSetLimits(&world, sj, -1.0f, 1.0f), "slider limits set");
+    check(jointSliderHasLimits(sj), "slider reports limits");
+    check(jointSliderMotor(&world, sj, MOTOR_STATE_VELOCITY, 0.5f),
+        "slider motor state set");
+
+    // typed accessors on the wrong subtype are safe no-ops (JoltC casts
+    // unchecked, so joints.crl guards by subtype first)
+    check(F32::abs(jointHingeAngle(sj)) == 0.0f, "hinge angle on slider safe");
+    check(!jointHingeSetLimits(&world, sj, -1.0f, 1.0f),
+        "hinge limits on slider rejected");
+    check(!jointHingeHasLimits(sj), "hinge limits query on slider safe");
+    check(!jointHingeMotor(&world, sj, MOTOR_STATE_VELOCITY, 1.0f),
+        "hinge motor on slider rejected");
+    f32 sdmin = 9.0f;
+    f32 sdmax = 9.0f;
+    jointDistanceRange(sj, &sdmin, &sdmax);
+    check(sdmin == 0.0f && sdmax == 0.0f, "distance range on slider safe");
+    check(!jointSetDistance(&world, sj, 0.0f, 1.0f),
+        "distance set on slider rejected");
+    check(F32::abs(jointSliderPosition(pj)) == 0.0f,
+        "slider position on point joint safe");
 
     check(jointIsEnabled(fj), "joint reports enabled");
     check(jointSetEnabled(&world, fj, false), "joint disable returns true");

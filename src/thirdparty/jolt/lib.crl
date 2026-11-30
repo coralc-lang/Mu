@@ -359,6 +359,10 @@ pub extern void JoltC_HingeConstraint_SetMotorSettings(Constraint constraint, Mo
 pub extern void JoltC_SliderConstraintSettings_Init(SliderConstraintSettings* settings);
 pub extern Constraint JoltC_SliderConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const SliderConstraintSettings* settings);
 pub extern f32 JoltC_SliderConstraint_GetCurrentPosition(const Constraint constraint);
+pub extern void JoltC_SliderConstraint_SetLimits(Constraint constraint, f32 min, f32 max);
+pub extern CBool JoltC_SliderConstraint_HasLimits(const Constraint constraint);
+pub extern void JoltC_SliderConstraint_SetMotorState(Constraint constraint, i32 state);
+pub extern void JoltC_SliderConstraint_SetTargetVelocity(Constraint constraint, f32 velocity);
 
 pub extern void JoltC_DistanceConstraintSettings_Init(DistanceConstraintSettings* settings);
 pub extern Constraint JoltC_DistanceConstraint_Create(PhysicsSystem system, BodyID body1, BodyID body2, const DistanceConstraintSettings* settings);

@@ -18,6 +18,8 @@ use thirdparty::jolt {
     DistanceConstraintSettings, MotorSettings,
     MOTOR_STATE_OFF, MOTOR_STATE_POSITION_AND_VELOCITY,
     SPRING_MODE_FREQUENCY_AND_DAMPING,
+    CONSTRAINT_SUB_TYPE_DISTANCE, CONSTRAINT_SUB_TYPE_HINGE,
+    CONSTRAINT_SUB_TYPE_SLIDER,
     JoltC_PhysicsSystem_AddConstraint, JoltC_PhysicsSystem_RemoveConstraint,
     JoltC_PhysicsSystem_GetBodyInterface,
     JoltC_BodyInterface_GetRotation,
@@ -27,6 +29,10 @@ use thirdparty::jolt {
     JoltC_FixedConstraintSettings_Init, JoltC_FixedConstraint_Create,
     JoltC_HingeConstraintSettings_Init, JoltC_HingeConstraint_Create,
     JoltC_SliderConstraintSettings_Init, JoltC_SliderConstraint_Create,
+    JoltC_SliderConstraint_GetCurrentPosition,
+    JoltC_SliderConstraint_SetLimits, JoltC_SliderConstraint_HasLimits,
+    JoltC_SliderConstraint_SetMotorState,
+    JoltC_SliderConstraint_SetTargetVelocity,
     JoltC_DistanceConstraintSettings_Init, JoltC_DistanceConstraint_Create,
     JoltC_DistanceConstraint_SetDistance,
     JoltC_DistanceConstraint_GetMinDistance,
@@ -285,6 +291,8 @@ pub bool jointSetDistance(PhysicsWorld* world, Constraint joint,
     if (world == null || joint == null) return false;
     if (minDist < 0.0f || maxDist < minDist) return false;
     if (!worldJointHas(world, joint)) return false;
+    // JoltC casts to DistanceConstraint* unchecked — wrong subtype is UB
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_DISTANCE) return false;
     JoltC_DistanceConstraint_SetDistance(joint, minDist, maxDist);
     return true;
 }
@@ -293,6 +301,9 @@ pub bool jointSetDistance(PhysicsWorld* world, Constraint joint,
 pub void jointDistanceRange(Constraint joint, f32* minOut, f32* maxOut)
 {
     if (joint == null || minOut == null || maxOut == null) return;
+    *minOut = 0.0f;
+    *maxOut = 0.0f;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_DISTANCE) return;
     *minOut = JoltC_DistanceConstraint_GetMinDistance(joint);
     *maxOut = JoltC_DistanceConstraint_GetMaxDistance(joint);
 }
@@ -327,10 +338,56 @@ pub Constraint jointAddSpring(PhysicsWorld* world, EntityId a, EntityId b,
     return _jointTrack(world, c);
 }
 
+/// Current slider position along its axis (radians for hinge; this is
+/// the linear displacement for sliders). 0.0 for other joint types.
+pub f32 jointSliderPosition(Constraint joint)
+{
+    if (joint == null) return 0.0f;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_SLIDER) return 0.0f;
+    return JoltC_SliderConstraint_GetCurrentPosition(joint);
+}
+
+/// Sets travel limits on a slider joint (min <= max along the axis).
+pub bool jointSliderSetLimits(PhysicsWorld* world, Constraint joint,
+    f32 minPos, f32 maxPos)
+{
+    if (world == null || joint == null) return false;
+    if (minPos > maxPos) return false;
+    if (!worldJointHas(world, joint)) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_SLIDER) return false;
+    JoltC_SliderConstraint_SetLimits(joint, minPos, maxPos);
+    return true;
+}
+
+/// True while the slider enforces travel limits.
+pub bool jointSliderHasLimits(Constraint joint)
+{
+    if (joint == null) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_SLIDER) return false;
+    return JoltC_SliderConstraint_HasLimits(joint) != 0;
+}
+
+/// Sets a slider motor's state and target velocity. Force limits are
+/// zeroed at creation (jointAddSlider), so like jointHingeMotor this only
+/// drives motors configured with limits at creation time.
+pub bool jointSliderMotor(PhysicsWorld* world, Constraint joint, i32 state,
+    f32 velocity)
+{
+    if (world == null || joint == null) return false;
+    if (state < MOTOR_STATE_OFF || state > MOTOR_STATE_POSITION_AND_VELOCITY)
+        return false;
+    if (!worldJointHas(world, joint)) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_SLIDER) return false;
+    JoltC_SliderConstraint_SetMotorState(joint, state);
+    JoltC_SliderConstraint_SetTargetVelocity(joint, velocity);
+    return true;
+}
+
 /// Current hinge angle in radians (meaningful for hinge constraints).
 pub f32 jointHingeAngle(Constraint joint)
 {
     if (joint == null) return 0.0f;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_HINGE) return 0.0f;
     return JoltC_HingeConstraint_GetCurrentAngle(joint);
 }
 
@@ -341,6 +398,7 @@ pub bool jointHingeSetLimits(PhysicsWorld* world, Constraint joint,
     if (world == null || joint == null) return false;
     if (minAngle > maxAngle) return false;
     if (!worldJointHas(world, joint)) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_HINGE) return false;
     JoltC_HingeConstraint_SetLimits(joint, minAngle, maxAngle);
     return true;
 }
@@ -349,6 +407,7 @@ pub bool jointHingeSetLimits(PhysicsWorld* world, Constraint joint,
 pub bool jointHingeHasLimits(Constraint joint)
 {
     if (joint == null) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_HINGE) return false;
     return JoltC_HingeConstraint_HasLimits(joint) != 0;
 }
 
@@ -357,6 +416,7 @@ pub bool jointHingeSetFriction(PhysicsWorld* world, Constraint joint, f32 torque
 {
     if (world == null || joint == null || torque < 0.0f) return false;
     if (!worldJointHas(world, joint)) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_HINGE) return false;
     JoltC_HingeConstraint_SetMaxFrictionTorque(joint, torque);
     return true;
 }
@@ -372,6 +432,7 @@ pub bool jointHingeMotor(PhysicsWorld* world, Constraint joint, i32 state,
     if (state < MOTOR_STATE_OFF || state > MOTOR_STATE_POSITION_AND_VELOCITY)
         return false;
     if (!worldJointHas(world, joint)) return false;
+    if (jointSubType(joint) != CONSTRAINT_SUB_TYPE_HINGE) return false;
     JoltC_HingeConstraint_SetMotorState(joint, state);
     JoltC_HingeConstraint_SetTargetAngularVelocity(joint, velocity);
     return true;

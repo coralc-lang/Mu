@@ -285,11 +285,14 @@ pub void characterDestroy(PhysicsWorld* world, Character* character)
     if (character == null) return;
     if (character->handle != null)
     {
+        // capture first: when `character` aliases the table slot, the
+        // tombstone below nulls character->handle before the destroy
+        CharacterVirtual handle = character->handle;
         if (world != null)
         {
             for (u32 i = 0; i < world->charCount; i++)
             {
-                if (world->characters[i].handle == character->handle)
+                if (world->characters[i].handle == handle)
                 {
                     world->characters[i].handle = null;
                     world->characters[i].entity = NIL;
@@ -297,7 +300,7 @@ pub void characterDestroy(PhysicsWorld* world, Character* character)
                 }
             }
         }
-        JoltC_CharacterVirtual_Destroy(character->handle);
+        JoltC_CharacterVirtual_Destroy(handle);
     }
     character->handle = null;
     character->entity = NIL;
