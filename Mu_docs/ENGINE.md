@@ -490,6 +490,15 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Render state cvars** — `render.clearColor` ("r,g,b,a" str, parsed
+  to the RRGGBBAA u32) drives `MuClearColor` in `render::bgfx`, read by
+  both the boot-time view-0 clear and every `cameraApply`; malformed
+  values keep the previous color. `render.vsync` toggles
+  `MuBgfxResetFlags` (`BGFX_RESET_VSYNC`/`NONE`) live via
+  `bgfxApplyResetFlags`. The 4-point-light cap is now the named
+  `MU_POINT_LIGHT_MAX` in `render::lights`, shared by the extractor
+  arrays and the bgfx uniform registration/uploads (the shader's baked
+  array size is documented as the coupling point).
 - **Physics tuning cvars** — `PhysicsWorld` gained tuning fields
   (`maxBodyPairs`, `maxContactConstraints`, `tempAllocBytes`,
   `jobThreads` (-1 = Jolt auto), `collisionSteps`, `defaultFriction`,

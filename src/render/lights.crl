@@ -15,11 +15,18 @@ use scene::components {
     Light, lightStore, LIGHT_DIRECTIONAL, LIGHT_POINT
 };
 
+/// Point-light slots per frame. This count is baked into the shader's
+/// uniform block (uPointPos/uPointColor arrays and loop bound in
+/// assets/shaders/lighting/lit_cube.frag) — changing it requires editing
+/// the shader source and recooking. Kept as a named const so the
+/// extractor, uniform registration, and uploads can't drift apart.
+pub const u32 MU_POINT_LIGHT_MAX = 4;
+
 pub Vec4 MuLightDir;
 pub Vec4 MuLightColor;
 pub Vec4 MuViewPos;
-pub Vec4[4] MuPointPos;
-pub Vec4[4] MuPointColor;
+pub Vec4[MU_POINT_LIGHT_MAX] MuPointPos;
+pub Vec4[MU_POINT_LIGHT_MAX] MuPointColor;
 
 Vec4 _v4(Vec3 v, f32 w)
 {
@@ -34,7 +41,7 @@ pub void lightsExtract(Scene* scene, Vec3 camPos)
     MuLightDir = Vec4::new(0.371f, 0.743f, 0.557f, 0.0f);
     MuLightColor = Vec4::new(1.0f, 1.0f, 1.0f, 1.0f);
     MuViewPos = _v4(camPos, 0.0f);
-    for (u32 i = 0; i < 4; i++)
+    for (u32 i = 0; i < MU_POINT_LIGHT_MAX; i++)
     {
         MuPointPos[i] = Vec4::new(0.0f, 0.0f, 0.0f, 0.0f);
         MuPointColor[i] = Vec4::new(0.0f, 0.0f, 0.0f, 0.0f);
@@ -67,7 +74,7 @@ pub void lightsExtract(Scene* scene, Vec3 camPos)
             MuLightColor = _v4(light->color.scale(light->intensity), 1.0f);
             dirFound = true;
         }
-        else if (light->kind == LIGHT_POINT && points < 4)
+        else if (light->kind == LIGHT_POINT && points < MU_POINT_LIGHT_MAX)
         {
             MuPointPos[points] = _v4(world.position, light->intensity);
             MuPointColor[points] = _v4(light->color, 1.0f);

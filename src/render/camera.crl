@@ -15,10 +15,7 @@ use bgfx::views {
     bgfx_set_view_rect, bgfx_set_view_clear, bgfx_set_view_transform
 };
 use render::bgfx_device { bgfxIsReady };
-
-/// Engine clear color; keep in sync with render/bgfx.crl until clear colors
-/// become configurable per view.
-pub const u32 MU_CLEAR_COLOR = 0x20242cff;
+use render::bgfx { MuClearColor };
 
 pub struct Camera
 {
@@ -150,7 +147,7 @@ pub bool cameraApply(Camera* cam)
     bgfx_set_view_rect(cam->viewId, 0, 0,
         cam->viewportWidth, cam->viewportHeight);
     bgfx_set_view_clear(cam->viewId,
-        BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, MU_CLEAR_COLOR, 1.0f, 0);
+        BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, MuClearColor, 1.0f, 0);
     return true;
 }
 

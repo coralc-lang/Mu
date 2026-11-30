@@ -16,7 +16,7 @@
 use core::core { Loop, logInfo, logError, loopWatchTiming, FIXED_DT };
 use core::cvar {
     cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr, cvarDump, cvarCount,
-    cvarGetBool, cvarGetFloat, cvarGetInt, cvarFind, cvarWatch
+    cvarGetBool, cvarGetFloat, cvarGetInt, cvarGetStr, cvarFind, cvarWatch
 };
 use core::profiler { profDump };
 use math::math { Vec3 };
@@ -42,7 +42,8 @@ use render::camera { cameraInitDefault, cameraShutdown };
 use render::sdl { sdlStart, sdlRenderer };
 use render::bgfx {
     bgfxStart, bgfxRenderer, bgfxRendererType, bgfxRendererName,
-    bgfxRendererTypeFromName
+    bgfxRendererTypeFromName, bgfxApplyResetFlags, MuClearColor,
+    MuBgfxResetFlags
 };
 use render::bgfx_device { bgfxIsReady };
 use engine::demo { demoStart, demoUpdate, demoShutdown };
@@ -54,7 +55,9 @@ use engine::state {
     MuSceneStorage, MuSceneAliveIds, MuSceneAlivePos, MuPhysicsBodies,
     ENGINE_SCENE_CAPACITY, ENGINE_PHYSICS_CAPACITY
 };
-use bgfx::types { BGFX_RENDERER_TYPE_COUNT };
+use bgfx::types {
+    BGFX_RENDERER_TYPE_COUNT, BGFX_RESET_VSYNC, BGFX_RESET_NONE
+};
 use scene::scene { Scene, EntityId };
 use scene::components { componentsInit, componentsDestroyEntity };
 use script::physicsapi { physicsApiBind };
@@ -75,6 +78,53 @@ void _entityDestroyCleanup(EntityId id)
     Character* ch = characterFor(&MuPhysics, id);
     if (ch != null) characterDestroy(&MuPhysics, ch);
     destroyBody(&MuPhysics, id);
+}
+
+/// Parses "r,g,b,a" (0-255 each) into the RRGGBBAA u32 bgfx expects.
+/// Returns `fallback` on any malformed input.
+u32 _clearColorFromStr(str s, u32 fallback)
+{
+    u32[4] vals;
+    u32 n = 0;
+    u32 cur = 0;
+    bool have = false;
+    for (usize i = 0; i <= s.len; i++)
+    {
+        u8 c = 44; // ','
+        if (i < s.len) c = (u8)s.ptr[i];
+        if (c >= '0' && c <= '9')
+        {
+            cur = cur * 10 + (u32)(c - '0');
+            if (cur > 99999) return fallback;
+            have = true;
+        }
+        else if (c == ',')
+        {
+            if (!have || n >= 4) return fallback;
+            vals[n] = cur;
+            n++;
+            cur = 0;
+            have = false;
+        }
+        else
+            return fallback;
+    }
+    if (n != 4 || vals[0] > 255 || vals[1] > 255
+        || vals[2] > 255 || vals[3] > 255)
+        return fallback;
+    return (vals[0] << 24) | (vals[1] << 16) | (vals[2] << 8) | vals[3];
+}
+
+void _onClearColor(rawptr ctx, str name)
+{
+    MuClearColor = _clearColorFromStr(cvarGetStr(name), MuClearColor);
+}
+
+void _onVsync(rawptr ctx, str name)
+{
+    MuBgfxResetFlags = cvarGetBool(name)
+        ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+    bgfxApplyResetFlags();
 }
 
 /// Scene + component stores + render handle tables + vertex layouts +
@@ -101,6 +151,8 @@ pub void engineInitCore()
     cvarAddBool("prof.enabled", false);
     cvarAddStr("camera.controller", "fly");
     cvarAddBool("render.frustumCulling", true);
+    cvarAddStr("render.clearColor", "32,36,44,255");
+    cvarAddBool("render.vsync", true);
     cvarAddBool("debug.physics", false);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
     cvarAddFloat("engine.fixedDt", FIXED_DT);
@@ -124,6 +176,14 @@ pub void engineInitCore()
     cvarAddFloat("character.maxSlopeDeg", 50.0f);
     cvarAddFloat("character.mass", 70.0f);
     cvarAddFloat("character.maxStrength", 100.0f);
+    // Render state: applied once here (env overrides win at registration)
+    // and live thereafter through the watchers below.
+    MuClearColor = _clearColorFromStr(
+        cvarGetStr("render.clearColor"), MuClearColor);
+    MuBgfxResetFlags = cvarGetBool("render.vsync")
+        ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+    cvarWatch("render.clearColor", null, _onClearColor);
+    cvarWatch("render.vsync", null, _onVsync);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
     {
