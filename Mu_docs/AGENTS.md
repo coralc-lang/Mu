@@ -43,6 +43,11 @@ hinge, and slider joints with world-space anchors, enable/remove/subtype
 queries, and `PhysicsWorld` cleanup on `stop()`. Covered by `physics_test`.
 Remaining joint types (distance/spring/vehicle) stay on the roadmap.
 
+Current picked task by agent 3: **physics lane — Jolt character
+controller** (`physics/chars.crl` over JoltC `CharacterVirtual`; movement,
+jump, stairs/slopes, ground state; `Character` component fields already
+exist in scene).
+
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.
 
@@ -61,6 +66,9 @@ deterministic FNV-1a state hash for replay comparison; covered by
 
 Done by agent 1: **engine lane — deterministic headless frame-step API**
 (`Loop::step(n)`; replay/frame-step entry point). Covered by `engine_test`.
+
+Current picked task by agent 1: **platform lane — mouse capture/clip**
+(SDL relative mouse mode + flycam auto-engage).
 
 ## Repos and boundaries
 

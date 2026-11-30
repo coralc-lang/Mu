@@ -7,6 +7,7 @@ use platform::window {
     platformWindowRefreshSize, platformWindowNativeHandle,
     platformWindowNativeDisplay, platformWindowNativeType,
     platformWindowBackendName, platformWindowWidth, platformWindowHeight,
+    platformWindowSetMouseCapture, platformWindowMouseCaptured,
     PLATFORM_DEFAULT_WIDTH, PLATFORM_DEFAULT_HEIGHT
 };
 import std::ios { println };
@@ -127,4 +128,18 @@ pub i32 platformWidth()
 pub i32 platformHeight()
 {
     return platformWindowHeight(&MuWindow);
+}
+
+/// Enables/disables relative mouse capture on the main window: cursor is
+/// hidden, clipped to the window, and motion arrives as raw deltas.
+/// Returns false when no window exists or SDL rejects the change.
+pub bool platformSetMouseCapture(bool enabled)
+{
+    return platformWindowSetMouseCapture(&MuWindow, enabled);
+}
+
+/// Last capture state SDL reported for the main window.
+pub bool platformMouseCaptured()
+{
+    return platformWindowMouseCaptured(&MuWindow);
 }

@@ -49,6 +49,8 @@ pub extern u8 SDL_GetWindowSizeInPixels(SDL_Window* window, i32* w, i32* h);
 pub extern u8 SDL_ShowWindow(SDL_Window* window);
 pub extern u8 SDL_HideWindow(SDL_Window* window);
 pub extern u8 SDL_SetWindowFullscreen(SDL_Window* window, u8 fullscreen);
+pub extern u8 SDL_SetWindowRelativeMouseMode(SDL_Window* window, u8 enabled);
+pub extern u8 SDL_GetWindowRelativeMouseMode(SDL_Window* window);
 
 // --- native window handle for bgfx platform data ---
 // SDL_GetWindowProperties returns an ID; pull the platform pointer out with

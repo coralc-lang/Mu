@@ -51,8 +51,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 ## Lane: platform — `src/platform/` + window/present (active)
 
 - [~] Input (`platform/input.crl`): keyboard/mouse state, just-pressed/
-  released, wheel, focus loss, synthetic injection + `inputFrameBoundary`.
-  Remaining: gamepad, mouse capture/clip, IME/text input
+  released, wheel, focus loss, synthetic injection + `inputFrameBoundary`,
+  mouse capture/clip (`platformSetMouseCapture` → SDL relative mouse mode,
+  auto-engaged while `flycam.look` is held). Remaining: gamepad, IME/text
+  input
 - [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11;
   capture focus/visibility and present timing
 - [ ] Platform: Windows/macOS/Android build, packaging, CI matrix —

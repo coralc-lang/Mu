@@ -458,6 +458,12 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Mouse capture** — `platformSetMouseCapture`/`platformMouseCaptured`
+  wrap `SDL_SetWindowRelativeMouseMode` (SDL 3.2+): cursor hidden, clipped
+  to the window, motion arrives as raw deltas. `flyCamUpdate` engages it
+  on `flycam.look` press and releases on detach, so hold-to-look no
+  longer runs off the window edge. Headless-safe (no window → false).
+  Windowed verify of capture behavior pending.
 - **Playable demo physics sync** — `demoStart` now captures the cube and
   ground entity ids and registers Jolt bodies for them (`addBox`: static
   ground slab, dynamic cube dropped from y=3). `physicsSystem` already

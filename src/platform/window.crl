@@ -8,7 +8,9 @@ use sdl::types { SDL_Window, SDL_PropertiesID };
 use sdl::window {
     SDL_Init, SDL_Quit, SDL_GetError, SDL_CreateWindow, SDL_DestroyWindow,
     SDL_GetWindowSizeInPixels, SDL_GetWindowProperties, SDL_GetPointerProperty,
-    SDL_GetNumberProperty, SDL_INIT_VIDEO, SDL_INIT_EVENTS, SDL_WINDOW_RESIZABLE,
+    SDL_GetNumberProperty, SDL_INIT_VIDEO, SDL_INIT_EVENTS,
+    SDL_WINDOW_RESIZABLE, SDL_SetWindowRelativeMouseMode,
+    SDL_GetWindowRelativeMouseMode,
     SDL_PROP_WINDOW_WIN32_HWND_POINTER, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
     SDL_PROP_WINDOW_X11_DISPLAY_POINTER, SDL_PROP_WINDOW_X11_WINDOW_NUMBER,
     SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER,
@@ -227,6 +229,22 @@ pub bool platformWindowRefreshSize(PlatformWindow* window)
     window->width = width;
     window->height = height;
     return true;
+}
+
+/// Enables/disables SDL relative mouse mode: hides and clips the cursor to
+/// the window and delivers raw motion deltas — the capture FPS cameras and
+/// drag-look need. Returns false when SDL rejects the change.
+pub bool platformWindowSetMouseCapture(PlatformWindow* window, bool enabled)
+{
+    if (window == null || window->handle == null) return false;
+    return SDL_SetWindowRelativeMouseMode(window->handle, enabled ? 1 : 0) != 0;
+}
+
+/// Current relative-mouse state as SDL last reported it.
+pub bool platformWindowMouseCaptured(PlatformWindow* window)
+{
+    if (window == null || window->handle == null) return false;
+    return SDL_GetWindowRelativeMouseMode(window->handle) != 0;
 }
 
 /// Native window pointer for the renderer (HWND, NSWindow, xid, wl_surface, ...).

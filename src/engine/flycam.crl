@@ -6,7 +6,7 @@
 
 use math::math { Vec3, F32 };
 use platform::input { InputState };
-use platform::platform { platformInput };
+use platform::platform { platformInput, platformSetMouseCapture };
 use platform::actions {
     actionBind, actionBindKey, actionBindMouse, actionDown,
     ACTION_BIND_MOUSE
@@ -46,6 +46,7 @@ pub struct FlyCam
     EntityId followId;
     u8 mode;
     bool enabled;
+    bool lookCaptured;
 }
 
 /// The engine's single controller slot.
@@ -85,6 +86,7 @@ pub bool flyCamAttach(Camera* cam)
     MuFlyCam.followId = NIL;
     MuFlyCam.mode = FLYCAM_MODE_FLY;
     MuFlyCam.enabled = true;
+    MuFlyCam.lookCaptured = false;
     MuFlyCamReady = true;
     return true;
 }
@@ -92,6 +94,11 @@ pub bool flyCamAttach(Camera* cam)
 /// Releases the controller; the camera keeps its last transform.
 pub void flyCamDetach()
 {
+    if (MuFlyCam.lookCaptured)
+    {
+        MuFlyCam.lookCaptured = false;
+        platformSetMouseCapture(false);
+    }
     MuFlyCam.cam = null;
     MuFlyCam.enabled = false;
     MuFlyCamReady = false;
@@ -205,8 +212,16 @@ pub void flyCamUpdate(InputState* input, f32 dt)
     if (input == null || dt <= 0.0f) return;
     Camera* cam = MuFlyCam.cam;
 
-    // Mouse look only while the look action (right button by default) is held.
-    if (actionDown("flycam.look", input))
+    // Mouse look only while the look action (right button by default) is
+    // held; holding it also captures the mouse (hidden, clipped, raw
+    // deltas) so look doesn't run off the window edge.
+    bool look = actionDown("flycam.look", input);
+    if (look != MuFlyCam.lookCaptured)
+    {
+        MuFlyCam.lookCaptured = look;
+        platformSetMouseCapture(look);
+    }
+    if (look)
     {
         MuFlyCam.yaw = MuFlyCam.yaw
             - (f32)input->mouseDeltaX * FLYCAM_LOOK_SENS;
