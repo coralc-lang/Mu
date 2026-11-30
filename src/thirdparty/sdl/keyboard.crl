@@ -1,0 +1,9 @@
+// SDL3 keyboard/text-input entry points (SDL_keyboard.h). Text events
+// only flow while input is active — SDL_StartTextInput enables them,
+// SDL_StopTextInput disables; SDL_TextInputActive reports the state.
+
+use sdl::types { SDL_Window };
+
+pub extern u8 SDL_StartTextInput(SDL_Window* window);
+pub extern u8 SDL_StopTextInput(SDL_Window* window);
+pub extern u8 SDL_TextInputActive(SDL_Window* window);

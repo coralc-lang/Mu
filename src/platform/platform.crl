@@ -10,6 +10,9 @@ use platform::window {
     platformWindowSetMouseCapture, platformWindowMouseCaptured,
     PLATFORM_DEFAULT_WIDTH, PLATFORM_DEFAULT_HEIGHT
 };
+use sdl::keyboard {
+    SDL_StartTextInput, SDL_StopTextInput, SDL_TextInputActive
+};
 import std::ios { println };
 use platform::input { InputState, inputPump };
 
@@ -142,4 +145,22 @@ pub bool platformSetMouseCapture(bool enabled)
 pub bool platformMouseCaptured()
 {
     return platformWindowMouseCaptured(&MuWindow);
+}
+
+/// Enables/disables SDL text input on the main window: committed text
+/// then arrives as SDL_EVENT_TEXT_INPUT and lands in InputState.text.
+/// Returns false when no window exists or SDL rejects the change.
+pub bool platformSetTextInput(bool enabled)
+{
+    if (!MuWindow.ready || MuWindow.handle == null) return false;
+    if (enabled)
+        return SDL_StartTextInput(MuWindow.handle) != 0;
+    return SDL_StopTextInput(MuWindow.handle) != 0;
+}
+
+/// SDL's current text-input state for the main window.
+pub bool platformTextInputActive()
+{
+    if (!MuWindow.ready || MuWindow.handle == null) return false;
+    return SDL_TextInputActive(MuWindow.handle) != 0;
 }

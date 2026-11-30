@@ -86,6 +86,11 @@ Done by agent 1: **core lane — profiler frame-time history** — 240-sample
 ring fed by `Loop._present` (`profFramePush/At/Stats`); covered by
 `profiler_test`. GPU zones and call graphs remain.
 
+Done by agent 1: **platform lane — text input** — SDL text-input
+bindings + `InputState.text` committed-text buffer + platform
+start/stop/active wrappers; covered by `input_test`. IME composition
+events remain.
+
 Current picked task by agent 1: **platform lane — mouse capture/clip**
 (SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 

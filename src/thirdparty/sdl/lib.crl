@@ -1,5 +1,6 @@
 pub mod types = use types;
 pub mod window = use window;
+pub mod keyboard = use keyboard;
 pub mod events = use events;
 pub mod audio = use audio;
 pub mod render = use render;

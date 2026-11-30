@@ -4,10 +4,11 @@
 
 use sdl::events {
     SDL_Event, SDL_KeyboardEvent, SDL_MouseMotionEvent, SDL_MouseButtonEvent,
-    SDL_MouseWheelEvent, SDL_PollEvent, SDL_EVENT_QUIT,
+    SDL_MouseWheelEvent, SDL_TextInputEvent, SDL_PollEvent, SDL_EVENT_QUIT,
     SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
-    SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_WHEEL
+    SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_WHEEL,
+    SDL_EVENT_TEXT_INPUT
 };
 import std::ios { println };
 
@@ -30,6 +31,9 @@ pub const i32 KEY_LCTRL = 224;
 pub const i32 KEY_LSHIFT = 225;
 pub const i32 KEY_LALT = 226;
 
+/// Per-frame committed text cap; SDL delivers UTF-8, we keep raw bytes.
+pub const u32 INPUT_TEXT_MAX = 256;
+
 /// Snapshot of keyboard/mouse state for the current frame.
 pub struct InputState
 {
@@ -46,6 +50,8 @@ pub struct InputState
     u32 mouseReleased;
     f32 wheelX;
     f32 wheelY;
+    u32 textLen;
+    u8[INPUT_TEXT_MAX] text;
 }
 
 void _clearKeyboard(InputState* input)
@@ -71,6 +77,8 @@ void _beginFrame(InputState* input)
     input->mouseReleased = 0;
     input->wheelX = 0.0f;
     input->wheelY = 0.0f;
+    input->textLen = 0;
+    if (input->textLen < INPUT_TEXT_MAX) input->text[input->textLen] = 0;
 }
 
 void _keyEvent(InputState* input, SDL_Event* event)
@@ -132,6 +140,23 @@ void _mouseWheel(InputState* input, SDL_Event* event)
     input->wheelY = input->wheelY + wheel->y;
 }
 
+// Appends one committed UTF-8 string, bounded by INPUT_TEXT_MAX. The
+// event's cstr is only valid during the callback, so bytes are copied.
+void _textInput(InputState* input, SDL_Event* event)
+{
+    SDL_TextInputEvent* text = (SDL_TextInputEvent*)event;
+    if (text->text == null) return;
+    usize i = 0;
+    while ((u8)text->text[i] != 0 && input->textLen < INPUT_TEXT_MAX)
+    {
+        input->text[input->textLen] = (u8)text->text[i];
+        input->textLen = input->textLen + 1;
+        i++;
+    }
+    if (input->textLen < INPUT_TEXT_MAX)
+        input->text[input->textLen] = 0;
+}
+
 /// Clears one-frame edges, then drains every pending SDL event into `input`.
 pub void inputPump(InputState* input)
 {
@@ -169,6 +194,10 @@ pub void inputPump(InputState* input)
         else if (event.type == SDL_EVENT_MOUSE_WHEEL)
         {
             _mouseWheel(input, &event);
+        }
+        else if (event.type == SDL_EVENT_TEXT_INPUT)
+        {
+            _textInput(input, &event);
         }
     }
 }
@@ -235,6 +264,32 @@ pub bool inputKeyReleased(InputState* input, i32 scancode)
 {
     if (input == null || scancode < 0 || scancode >= INPUT_KEY_COUNT) return false;
     return input->released[scancode];
+}
+
+/// Committed text for this frame as a str view ("" when none). Only
+/// populated while platform text input is active — see
+/// platformSetTextInput.
+pub str inputText(InputState* input)
+{
+    if (input == null || input->textLen == 0) return "";
+    return str::fromParts(input->text, (usize)input->textLen);
+}
+
+/// Injects committed text for tests/headless runs, same buffer the SDL
+/// path fills. Bounded by INPUT_TEXT_MAX.
+pub void inputInjectText(InputState* input, str text)
+{
+    if (input == null) return;
+    input->textLen = 0;
+    usize i = 0;
+    while (i < text.len && input->textLen < INPUT_TEXT_MAX)
+    {
+        input->text[input->textLen] = text.ptr[i];
+        input->textLen = input->textLen + 1;
+        i++;
+    }
+    if (input->textLen < INPUT_TEXT_MAX)
+        input->text[input->textLen] = 0;
 }
 
 /// True while a mouse button is held. `button` is 1-based.

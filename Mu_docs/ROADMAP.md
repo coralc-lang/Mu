@@ -59,8 +59,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Input (`platform/input.crl`): keyboard/mouse state, just-pressed/
   released, wheel, focus loss, synthetic injection + `inputFrameBoundary`,
   mouse capture/clip (`platformSetMouseCapture` → SDL relative mouse mode,
-  auto-engaged while `flycam.look` is held). Remaining: gamepad, IME/text
-  input
+  auto-engaged while `flycam.look` is held), text input
+  (`platformSetTextInput` → SDL_Start/StopTextInput; committed UTF-8
+  lands in `InputState.text`, `inputText`/`inputInjectText`). Remaining:
+  gamepad, IME composition events (SDL_EVENT_TEXT_EDITING)
 - [ ] Renderer: diagnose intermittent ~30 fps presentation on Wayland/X11;
   capture focus/visibility and present timing
 - [ ] Platform: Windows/macOS/Android build, packaging, CI matrix —

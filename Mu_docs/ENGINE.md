@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Text input** — `platformSetTextInput`/`platformTextInputActive` wrap
+  `SDL_StartTextInput`/`SDL_StopTextInput`/`SDL_TextInputActive` (new
+  `thirdparty/sdl/keyboard.crl` bindings). `InputState` gained a 256-byte
+  `text` buffer: `inputPump` copies each `SDL_EVENT_TEXT_INPUT` cstr into
+  it (bounded, cleared per frame like edge flags), `inputText` exposes
+  the str view, `inputInjectText` feeds tests. Composition events
+  (SDL_EVENT_TEXT_EDITING) are not decoded yet — committed text only.
+  Covered by `input_test`; real IME/windowed verify pending.
 - **Sleeping-body controls** — `bodyIsAwake` (JoltC `IsActive`) lets
   callers skip work on solver-slept bodies; `bodyWake` forces
   `ActivateBody` + `ResetSleepTimer`; `addBoxNoSleep`/`addSphereNoSleep`

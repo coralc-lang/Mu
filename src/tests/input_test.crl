@@ -1,7 +1,8 @@
 use tests::harness { suiteBegin, suiteEnd, check };
 use platform::input {
-    InputState, inputInjectKey, inputInjectMouse, inputFrameBoundary,
-    inputKeyDown, inputKeyPressed, inputKeyReleased, inputMouseDown
+    InputState, inputInjectKey, inputInjectMouse, inputInjectText,
+    inputFrameBoundary, inputKeyDown, inputKeyPressed, inputKeyReleased,
+    inputMouseDown, inputText
 };
 use platform::actions {
     actionAdd, actionBindKey, actionBindMouse, actionClearBinds,
@@ -104,6 +105,17 @@ pub void runInput()
     // duplicate bind is a no-op success, not an error
     check(actionBindKey("test.jump", 1) == false ||
         actionBindKey("test.jump", 1), "rebind tolerated");
+
+    // committed text: inject fills the frame buffer, boundary clears it
+    check(inputText(&MuTestInput).len == 0, "no text initially");
+    inputInjectText(&MuTestInput, "héllo");
+    str got = inputText(&MuTestInput);
+    check(got.len == 6, "utf8 text captured");
+    inputFrameBoundary(&MuTestInput);
+    check(inputText(&MuTestInput).len == 0, "text cleared at boundary");
+    inputInjectText(&MuTestInput, "x");
+    inputInjectText(&MuTestInput, "yz");
+    check(inputText(&MuTestInput).len == 2, "inject replaces not appends");
 
     suiteEnd();
 }
