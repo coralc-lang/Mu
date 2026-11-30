@@ -85,6 +85,11 @@ start; capsule colliders skip pending a capsule body API. Cross-lane
 touch declared: consumes `src/physics` public API only, no physics-lane
 edits. Covered by `physics_test`.
 
+Done by agent 2: **engine+scene lane — prefab templates + instance
+overrides** (`engine/sceneload.crl`): `prefab "Name" { ... }` defs with
+`entity prefab="Name"` cloning and per-field override merge. Scene
+format item complete. Covered by `sceneload_test`.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.

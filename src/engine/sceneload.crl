@@ -22,7 +22,7 @@
    with their contents consumed, so newer files still parse. */
 
 use math::math { Vec3, Quat };
-use scene::scene { Scene, EntityId, Transform, ComponentStore, NIL };
+use scene::scene { Scene, EntityId, Transform, ComponentStore, NIL, entityIndex };
 use scene::components {
     Camera, MeshRenderer, Light, RigidBody, Collider,
     cameraStore, meshRendererStore, lightStore,
@@ -261,42 +261,80 @@ void _skipValue()
     }
 }
 
+// --- prefab templates ---
+// `prefab "Name" { ...component blocks... }` stores a component template;
+// `entity "E" prefab="Name" { ... }` clones it, then the entity's own
+// blocks merge per-field on top. Readers only reset defaults when the
+// store slot is fresh, so an override block replaces individual fields
+// while untouched fields keep the prefab value.
+
+const u32 PREFAB_CAP = 64;
+
+struct PrefabDef
+{
+    str name;
+    bool valid;
+    bool hasLight;
+    bool hasMesh;
+    bool hasCamera;
+    bool hasBody;
+    bool hasCollider;
+    Transform local;
+    Light light;
+    MeshRenderer mesh;
+    Camera camera;
+    RigidBody body;
+    Collider collider;
+}
+
+PrefabDef[PREFAB_CAP] MuPrefabs;
+u32 MuPrefabCount = 0;
+PrefabDef MuPrefabScratch;
+
+bool _keyIs(str key, str word)
+{
+    if (key.len != word.len) return false;
+    for (usize i = 0; i < key.len; i++)
+        if (key.ptr[i] != word.ptr[i]) return false;
+    return true;
+}
+
 // --- component block readers ---
 // Each reads `key = values` pairs until '}' and writes into the store slot.
 
-void _readTransform(EntityId id, Scene* scene)
+void _transformKeys(Transform* t)
 {
-    Transform t = Transform::zero();
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
         if (key.kind != TK_IDENT) break;
         if (!_accept(TK_EQUALS)) break;
         if (key.text.ptr[0] == 'p') // position
-            t.position = _vec3AfterEquals();
+            t->position = _vec3AfterEquals();
         else if (key.text.ptr[0] == 'r') // rotation quat
         {
             f32 x = _numAfterEquals(); f32 y = _numAfterEquals();
             f32 z = _numAfterEquals(); f32 w = _numAfterEquals();
-            t.rotation = Quat::new(x, y, z, w);
+            t->rotation = Quat::new(x, y, z, w);
         }
         else if (key.text.ptr[0] == 's') // scale
-            t.scale = _vec3AfterEquals();
+            t->scale = _vec3AfterEquals();
         else
             _skipValue();
     }
+}
+
+void _readTransform(EntityId id, Scene* scene)
+{
+    // seed from the current local so prefab instances merge per-field
+    Transform t = scene->entities[entityIndex(id)].local;
+    _transformKeys(&t);
     _accept(TK_RBRACE);
     scene->setLocal(id, t);
 }
 
-void _readLight(EntityId id)
+void _lightKeys(Light* L)
 {
-    ComponentStore* store = lightStore();
-    store->add(id);
-    Light* L = (Light*)store->get(id).unwrap();
-    L->kind = LIGHT_DIRECTIONAL;
-    L->color = Vec3::new(1.0f, 1.0f, 1.0f);
-    L->intensity = 1.0f;
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -326,15 +364,36 @@ void _readLight(EntityId id)
             _skipValue();
         }
     }
+}
+
+void _readLight(EntityId id)
+{
+    ComponentStore* store = lightStore();
+    bool fresh = !store->has(id);
+    store->add(id);
+    Light* L = (Light*)store->get(id).unwrap();
+    if (fresh)
+    {
+        L->kind = LIGHT_DIRECTIONAL;
+        L->color = Vec3::new(1.0f, 1.0f, 1.0f);
+        L->intensity = 1.0f;
+    }
+    _lightKeys(L);
     _accept(TK_RBRACE);
 }
 
-void _readMeshRenderer(EntityId id)
+void _readPrefabLight(PrefabDef* def)
 {
-    ComponentStore* store = meshRendererStore();
-    store->add(id);
-    MeshRenderer* m = (MeshRenderer*)store->get(id).unwrap();
-    m->mesh = 0; m->material = 0; m->prim = 0;
+    def->hasLight = true;
+    def->light.kind = LIGHT_DIRECTIONAL;
+    def->light.color = Vec3::new(1.0f, 1.0f, 1.0f);
+    def->light.intensity = 1.0f;
+    _lightKeys(&def->light);
+    _accept(TK_RBRACE);
+}
+
+void _meshKeys(MeshRenderer* m)
+{
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -356,18 +415,29 @@ void _readMeshRenderer(EntityId id)
         else
             _skipValue();
     }
+}
+
+void _readMeshRenderer(EntityId id)
+{
+    ComponentStore* store = meshRendererStore();
+    bool fresh = !store->has(id);
+    store->add(id);
+    MeshRenderer* m = (MeshRenderer*)store->get(id).unwrap();
+    if (fresh) { m->mesh = 0; m->material = 0; m->prim = 0; }
+    _meshKeys(m);
     _accept(TK_RBRACE);
 }
 
-void _readCamera(EntityId id)
+void _readPrefabMesh(PrefabDef* def)
 {
-    ComponentStore* store = cameraStore();
-    store->add(id);
-    Camera* c = (Camera*)store->get(id).unwrap();
-    c->fovYRadians = 1.0471976f;
-    c->aspect = 1.7778f;
-    c->near = 0.1f;
-    c->far = 100.0f;
+    def->hasMesh = true;
+    def->mesh.mesh = 0; def->mesh.material = 0; def->mesh.prim = 0;
+    _meshKeys(&def->mesh);
+    _accept(TK_RBRACE);
+}
+
+void _cameraKeys(Camera* c)
+{
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -385,17 +455,38 @@ void _readCamera(EntityId id)
         else
             _skipValue();
     }
+}
+
+void _readCamera(EntityId id)
+{
+    ComponentStore* store = cameraStore();
+    bool fresh = !store->has(id);
+    store->add(id);
+    Camera* c = (Camera*)store->get(id).unwrap();
+    if (fresh)
+    {
+        c->fovYRadians = 1.0471976f;
+        c->aspect = 1.7778f;
+        c->near = 0.1f;
+        c->far = 100.0f;
+    }
+    _cameraKeys(c);
     _accept(TK_RBRACE);
 }
 
-void _readRigidBody(EntityId id)
+void _readPrefabCamera(PrefabDef* def)
 {
-    ComponentStore* store = rigidBodyStore();
-    store->add(id);
-    RigidBody* b = (RigidBody*)store->get(id).unwrap();
-    b->motionType = BODY_STATIC;
-    b->mass = 1.0f;
-    b->linearVelocity = Vec3::zero();
+    def->hasCamera = true;
+    def->camera.fovYRadians = 1.0471976f;
+    def->camera.aspect = 1.7778f;
+    def->camera.near = 0.1f;
+    def->camera.far = 100.0f;
+    _cameraKeys(&def->camera);
+    _accept(TK_RBRACE);
+}
+
+void _bodyKeys(RigidBody* b)
+{
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -418,17 +509,36 @@ void _readRigidBody(EntityId id)
         else
             _skipValue();
     }
+}
+
+void _readRigidBody(EntityId id)
+{
+    ComponentStore* store = rigidBodyStore();
+    bool fresh = !store->has(id);
+    store->add(id);
+    RigidBody* b = (RigidBody*)store->get(id).unwrap();
+    if (fresh)
+    {
+        b->motionType = BODY_STATIC;
+        b->mass = 1.0f;
+        b->linearVelocity = Vec3::zero();
+    }
+    _bodyKeys(b);
     _accept(TK_RBRACE);
 }
 
-void _readCollider(EntityId id)
+void _readPrefabBody(PrefabDef* def)
 {
-    ComponentStore* store = colliderStore();
-    store->add(id);
-    Collider* c = (Collider*)store->get(id).unwrap();
-    c->shape = COLLIDER_BOX;
-    c->halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
-    c->radius = 0.5f;
+    def->hasBody = true;
+    def->body.motionType = BODY_STATIC;
+    def->body.mass = 1.0f;
+    def->body.linearVelocity = Vec3::zero();
+    _bodyKeys(&def->body);
+    _accept(TK_RBRACE);
+}
+
+void _colliderKeys(Collider* c)
+{
     while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -451,6 +561,136 @@ void _readCollider(EntityId id)
         else
             _skipValue();
     }
+}
+
+void _readCollider(EntityId id)
+{
+    ComponentStore* store = colliderStore();
+    bool fresh = !store->has(id);
+    store->add(id);
+    Collider* c = (Collider*)store->get(id).unwrap();
+    if (fresh)
+    {
+        c->shape = COLLIDER_BOX;
+        c->halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
+        c->radius = 0.5f;
+    }
+    _colliderKeys(c);
+    _accept(TK_RBRACE);
+}
+
+void _readPrefabCollider(PrefabDef* def)
+{
+    def->hasCollider = true;
+    def->collider.shape = COLLIDER_BOX;
+    def->collider.halfExtent = Vec3::new(0.5f, 0.5f, 0.5f);
+    def->collider.radius = 0.5f;
+    _colliderKeys(&def->collider);
+    _accept(TK_RBRACE);
+}
+
+// --- prefab templates ---
+
+PrefabDef* _findPrefab(str name)
+{
+    for (u32 i = 0; i < MuPrefabCount; i++)
+        if (MuPrefabs[i].valid && _keyIs(MuPrefabs[i].name, name))
+            return &MuPrefabs[i];
+    return null;
+}
+
+void _applyPrefab(Scene* scene, EntityId id, PrefabDef* def)
+{
+    scene->setLocal(id, def->local);
+    if (def->hasLight)
+    {
+        lightStore()->add(id);
+        *(Light*)lightStore()->get(id).unwrap() = def->light;
+    }
+    if (def->hasMesh)
+    {
+        meshRendererStore()->add(id);
+        *(MeshRenderer*)meshRendererStore()->get(id).unwrap() = def->mesh;
+    }
+    if (def->hasCamera)
+    {
+        cameraStore()->add(id);
+        *(Camera*)cameraStore()->get(id).unwrap() = def->camera;
+    }
+    if (def->hasBody)
+    {
+        rigidBodyStore()->add(id);
+        *(RigidBody*)rigidBodyStore()->get(id).unwrap() = def->body;
+    }
+    if (def->hasCollider)
+    {
+        colliderStore()->add(id);
+        *(Collider*)colliderStore()->get(id).unwrap() = def->collider;
+    }
+}
+
+// `prefab "Name" { ...component blocks... }` — same block grammar as an
+// entity body, but writes into a PrefabDef instead of the scene. Redefine
+// by name to replace the template; instances must come after the def.
+void _readPrefab()
+{
+    Tok nameTok = _takeTok();
+    str pname = nameTok.text;
+
+    PrefabDef* def = _findPrefab(pname);
+    if (def == null)
+    {
+        if (MuPrefabCount < PREFAB_CAP)
+        {
+            def = &MuPrefabs[MuPrefabCount];
+            MuPrefabCount = MuPrefabCount + 1;
+        }
+        else
+        {
+            println("[mu:error] scene: prefab table full");
+            def = &MuPrefabScratch;
+        }
+    }
+    def->name = pname;
+    def->valid = true;
+    def->hasLight = false;
+    def->hasMesh = false;
+    def->hasCamera = false;
+    def->hasBody = false;
+    def->hasCollider = false;
+    def->local = Transform::zero();
+
+    while (_peekTok().kind != TK_LBRACE && _peekTok().kind != TK_EOF)
+        _takeTok();
+    _accept(TK_LBRACE);
+    while (_peekTok().kind != TK_RBRACE && _peekTok().kind != TK_EOF)
+    {
+        Tok block = _takeTok();
+        if (block.kind != TK_IDENT) break;
+        _accept(TK_LBRACE);
+        str bn = block.text;
+        if (bn.len >= 2 && bn.ptr[0] == 't' && bn.ptr[1] == 'r')
+        {
+            _transformKeys(&def->local);
+            _accept(TK_RBRACE);
+        }
+        else if (bn.len >= 2 && bn.ptr[0] == 'l' && bn.ptr[1] == 'i') _readPrefabLight(def);
+        else if (bn.len >= 2 && bn.ptr[0] == 'm' && bn.ptr[1] == 'e') _readPrefabMesh(def);
+        else if (bn.len >= 2 && bn.ptr[0] == 'c' && bn.ptr[1] == 'a') _readPrefabCamera(def);
+        else if (bn.len >= 2 && bn.ptr[0] == 'r' && bn.ptr[1] == 'i') _readPrefabBody(def);
+        else if (bn.len >= 2 && bn.ptr[0] == 'c' && bn.ptr[1] == 'o') _readPrefabCollider(def);
+        else
+        {
+            u32 depth = 1;
+            while (depth > 0)
+            {
+                Tok t = _takeTok();
+                if (t.kind == TK_LBRACE) depth++;
+                else if (t.kind == TK_RBRACE) depth--;
+                else if (t.kind == TK_EOF) break;
+            }
+        }
+    }
     _accept(TK_RBRACE);
 }
 
@@ -467,8 +707,9 @@ u32 _readEntity(Scene* scene)
     EntityId id = created.unwrap();
     scene->setName(id, name);
 
-    // optional leading `parent = "Name"` or bare keys until first '{'
+    // optional leading `parent = "Name"` / `prefab = "Name"` keys until '{'
     EntityId parent = NIL;
+    str prefabName = "";
     while (_peekTok().kind != TK_LBRACE && _peekTok().kind != TK_EOF)
     {
         Tok key = _takeTok();
@@ -477,17 +718,30 @@ u32 _readEntity(Scene* scene)
         Tok v = _takeTok();
         if (v.kind == TK_STRING)
         {
-            parent = scene->findByName(v.text);
-            if (parent == NIL)
+            if (_keyIs(key.text, "prefab"))
             {
-                // forward reference: parents must precede children in v1
-                println("[mu:error] scene: unknown parent");
+                prefabName = v.text;
+            }
+            else
+            {
+                parent = scene->findByName(v.text);
+                if (parent == NIL)
+                {
+                    // forward reference: parents must precede children in v1
+                    println("[mu:error] scene: unknown parent");
+                }
             }
         }
         else
         {
             _skipValue();
         }
+    }
+    if (prefabName.len > 0)
+    {
+        PrefabDef* def = _findPrefab(prefabName);
+        if (def != null) _applyPrefab(scene, id, def);
+        else println("[mu:error] scene: unknown prefab");
     }
     if (parent != NIL) scene->setParent(id, parent);
 
@@ -529,6 +783,7 @@ pub Result<u32, str> sceneLoadText(Scene* scene, str text)
     if (scene == null) return Result<u32, str>::Err { .error = "scene: null scene" };
     MuSceneLexer = Lexer { .src = text, .pos = 0 };
     MuSceneHasTok = false;
+    MuPrefabCount = 0;
 
     // header: `scene "Name" version=N` — header keys are optional
     Tok first = _takeTok();
@@ -543,6 +798,11 @@ pub Result<u32, str> sceneLoadText(Scene* scene, str text)
         {
             _takeTok();
             loaded = loaded + _readEntity(scene);
+        }
+        else if (t.kind == TK_IDENT && t.text.len >= 6 && t.text.ptr[0] == 'p')
+        {
+            _takeTok();
+            _readPrefab();
         }
         else
         {

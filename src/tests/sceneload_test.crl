@@ -7,7 +7,7 @@ import std::string { String };
 use scene::scene { Scene, Entity, EntityId, Transform, NIL };
 use scene::components {
     componentsInit, lightStore, meshRendererStore, colliderStore,
-    Light, MeshRenderer, Collider, LIGHT_POINT, COLLIDER_BOX
+    Light, MeshRenderer, Collider, LIGHT_POINT, COLLIDER_BOX, COLLIDER_SPHERE
 };
 
 Entity[32] MuLoadEntities;
@@ -108,6 +108,37 @@ pub void runSceneLoad()
     f32 dz2 = F32::abs(wt2.position.z - 1.5f);
     check(dx2 < 0.001f && dy2 < 0.001f && dz2 < 0.001f,
         "round-trip world transform");
+
+    // prefab templates: entity prefab="Name" clones components, then the
+    // entity's own blocks merge per-field on top.
+    str prefabText = "scene \"P\" version=1 prefab \"Crate\" { transform { position = 1 2 3 scale = 2 2 2 } mesh_renderer { prim = sphere material = 3 } light { kind = point intensity = 4 } collider { shape = sphere radius = 0.75 } } entity \"Inst\" prefab=\"Crate\" { transform { position = 9 9 9 } light { intensity = 8 } } entity \"Plain\" prefab=\"Crate\" { }";
+    Scene scene3 = Scene::new(MuLoadEntities2, MuLoadAliveIds2,
+        MuLoadAlivePos2, 32);
+    Result<u32, str> res3 = sceneLoadText(&scene3, prefabText);
+    check(res3.isOk(), "prefab parse ok");
+    check(res3.unwrap() == 2, "prefab is not an entity");
+    check(scene3.count == 2, "two instances loaded");
+
+    // Inst: transform position overridden, scale kept from prefab
+    check(F32::abs(scene3.entities[0].local.position.x - 9.0f) < 0.001f,
+        "instance position override");
+    check(F32::abs(scene3.entities[0].local.scale.x - 2.0f) < 0.001f,
+        "instance scale from prefab");
+    check(meshRendererStore()->has(0), "instance mesh copied");
+    MeshRenderer* im = (MeshRenderer*)meshRendererStore()->get(0).unwrap();
+    check(im->prim == 3 && im->material == 3, "instance mesh fields");
+    Light* il = (Light*)lightStore()->get(0).unwrap();
+    check(il->intensity == 8.0f, "instance light field override");
+    check(il->kind == LIGHT_POINT, "instance light kind from prefab");
+    Collider* ic = (Collider*)colliderStore()->get(0).unwrap();
+    check(ic->shape == COLLIDER_SPHERE, "instance collider shape");
+    check(ic->radius == 0.75f, "instance collider radius");
+
+    // Plain: untouched instance keeps every prefab value
+    check(F32::abs(scene3.entities[1].local.position.y - 2.0f) < 0.001f,
+        "plain instance prefab transform");
+    Light* pl = (Light*)lightStore()->get(1).unwrap();
+    check(pl->intensity == 4.0f, "plain instance prefab light");
 
     suiteEnd();
 }

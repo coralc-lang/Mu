@@ -71,10 +71,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 
 ## Lane: scene — `src/scene/` (active)
 
-- [~] Scene format (`engine/sceneload.crl` + `scenesave.crl`): text grammar,
+- [x] Scene format (`engine/sceneload.crl` + `scenesave.crl`): text grammar,
   runtime loader, versioned header, named parents, typed component blocks,
-  and `sceneSaveText` writer — round-trip verified by `sceneload_test`.
-  Remaining: prefab-instance overrides
+  `sceneSaveText` writer round-trip, and `prefab "Name" { ... }` templates
+  instantiated via `entity "E" prefab="Name"` with per-field override
+  merge — all verified by `sceneload_test`
 - [x] Scene identity: entity id recycling with generations, dangling-handle
   safety — `EntityId` is a generational handle (low 16 bits slot, high 16
   bits generation); dead slots recycle via a free list and stale handles
@@ -259,8 +260,7 @@ enough along. Each program gets its own ordered sub-list when activated.
 Per-lane starting points (any lane can be picked up independently; tests
 lane should ride along with every other lane per AGENTS.md):
 
-1. **scene**: prefab-instance overrides; archetype-vs-array storage revisit
-   at first perf need.
+1. **scene**: archetype-vs-array storage revisit at first perf need.
 2. **render**: debug collider/query visualizers from physics contacts, then
    shadow maps.
 3. **physics**: joints, then the Jolt character controller (contact-point

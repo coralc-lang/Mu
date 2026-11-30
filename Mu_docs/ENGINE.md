@@ -536,6 +536,15 @@ Deferred features, kept here so they are not forgotten:
   capsule colliders warn-and-skip until a capsule body API exists).
   Called from `engineInitPhysics`, so `MU_SCENE` entities are physical
   without script wiring; covered by `physics_test`.
+- **Scene prefabs** — `prefab "Name" { ...component blocks... }` stores a
+  component template (transform + light/mesh_renderer/camera/rigid_body/
+  collider) in a 64-entry table; `entity "E" prefab="Name" { ... }`
+  clones it before the entity's own blocks parse. Component readers now
+  only reset defaults on a fresh store slot, so override blocks merge
+  per-field (an `intensity = 8` light override keeps the prefab's kind
+  and color). Prefabs must be defined before use; the writer emits
+  instances flattened, so round-trips stay lossless. Covered by
+  `sceneload_test`.
 - **First asset loader (stb image)** — `assets/texture.crl` reads through
   `std::fs`, decodes with `stb_image` to RGBA8 via the in-memory wrapper
   (`stb::wrapper::loadImageFromMemory`, so runtime paths stay `str`),
