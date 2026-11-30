@@ -4,6 +4,11 @@ Survey of literals that other engines would expose as cvars, config
 files, assets, or per-instance fields. Grouped by subsystem; each entry
 notes the site, the value, and what "dynamic" would look like here.
 
+**Status (post-promotion pass):** the loop timing, physics tuning,
+render clear/vsync, and flycam rows below are now cvar- or
+component-driven — see "Resolution status" at the bottom for what
+landed and what remains.
+
 Two mechanisms already exist and are the natural upgrade path:
 
 - **cvars** (`core/cvar.crl`) — typed, runtime-settable, `MU_CVAR_*`
@@ -128,18 +133,45 @@ materials:
 
 ## Recommended promotion order
 
-1. **cvars for tuning knobs** — `physics.gravity`, `physics.collisionSteps`,
-   `render.clearColor`, `render.vsync`, `engine.fixedDt`,
-   `engine.maxFrameTime`. All are read once per frame or per event;
-   cvar watchers already exist for the reactive ones.
-2. **Per-body physics material fields** — friction/restitution/convex
-   radius on `RigidBody` (or a `PhysicsMaterial` component), defaults
-   from cvars. Biggest gameplay-facing gap.
-3. **Character tuning** — expose `characterConfig` fields via cvar
-   defaults + per-entity overrides in `.scene`.
-4. **Light count** — name the `4` and keep extractor/shader in sync;
-   clustering is a roadmap item, not a hardcoding fix.
-5. **Jolt solver constants** — body pairs/contact constraints/temp alloc
-   as cvars or derived values; job thread count from CPU count.
+1. ~~**cvars for tuning knobs**~~ — done: `engine.fixedDt`,
+   `engine.maxFrameTime`, `engine.statsInterval`, `physics.*` (17),
+   `character.*` (5), `render.clearColor`, `render.vsync`,
+   `flycam.*` (5).
+2. ~~**Per-body physics material fields**~~ — done: `RigidBody.friction`/
+   `restitution` (.scene keys, −1 = inherit) + `setBodyMaterial`;
+   `physics.convexRadius` cvar covers the shape default.
+3. ~~**Character tuning**~~ — done: `world.charDefaults` fed by
+   `character.*` cvars; per-entity overrides still future work.
+4. **Light count** — `MU_POINT_LIGHT_MAX` now names the cap and the
+   extractor/uniforms derive from it; the shader's baked array size is
+   documented as the coupling point. Clustering stays a roadmap item.
+5. ~~**Jolt solver constants**~~ — done: `physics.maxBodyPairs`,
+   `maxContactConstraints`, `tempAllocMB`, `jobThreads` (-1 = Jolt
+   auto-detect), `collisionSteps`.
 6. Leave capacities as compile-time consts; revisit only if a title
    needs more (they're already centralized per subsystem).
+
+## Resolution status
+
+**Dynamic now:** loop timing (3 cvars + live watchers), physics
+gravity (live `setGravity` + watchers), solver sizes/temp/threads/
+collision steps, body material defaults + per-body friction/
+restitution, convex radius, character preset, clear color, vsync,
+flycam tuning.
+
+**Still hardcoded (accepted or pending):**
+
+- `render.maxFps` — no frame limiter exists yet; belongs to the loop,
+  not a cvar until pacing is implemented.
+- Per-entity character overrides (slope/mass/strength per character) —
+  `charDefaults` is world-wide today.
+- Per-shape convex radius — `Collider` has no field; the cvar is the
+  only knob until shape-level materials exist.
+- Light *count* — compile-time bound by the shader uniform block;
+  `MU_POINT_LIGHT_MAX` keeps C side consistent, raising it needs a
+  shader edit + recook.
+- `PLATFORM_DEFAULT_WIDTH`/`HEIGHT` (1280×720) — window size is a
+  launch concern; an env/config override is the cheap next step.
+- Demo scene contents — intentionally hardcoded smoke-test scene;
+  `.scene` files are the dynamic path.
+- `.scene` format defaults — now documented in ENGINE.md §15.

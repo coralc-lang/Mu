@@ -418,6 +418,24 @@ Core features adopted now (cheap to design early, painful to retrofit):
 - Loader lands with assets (M5), writer with the editor (M7+) — the
   format is designed now so runtime and editor share one grammar.
 
+### Component defaults on load
+
+Fresh store slots get these values before any keys in the block apply
+(`src/engine/sceneload.crl`); the writer emits every field, so files in
+the wild are explicit — defaults only matter for hand-written scenes:
+
+- `transform` — identity (zero position/rotation, unit scale)
+- `camera` — fov 60° (1.0472 rad), aspect 16:9, near 0.1, far 100
+- `light` — color white, intensity 1.0
+- `rigid_body` — motion `static`, mass 1.0, velocity 0,
+  `friction`/`restitution` = −1 (inherit the world's
+  `physics.friction`/`physics.restitution` cvars; ≥ 0 overrides per body)
+- `collider` — shape `box`, half_extent (0.5, 0.5, 0.5), radius 0.5
+
+`character` has no `.scene` block yet — CharacterVirtuals come from the
+component store (scripts/physicslink), tuned by `world.charDefaults`
+fed from the `character.*` cvars.
+
 ## 16. Feature backlog — **stubs (decide when milestone approaches)**
 
 Deferred features, kept here so they are not forgotten:
