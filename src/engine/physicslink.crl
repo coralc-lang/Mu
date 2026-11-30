@@ -17,7 +17,9 @@ use scene::components {
 };
 use math::math { Vec3 };
 use physics::world { PhysicsWorld };
-use physics::body { addBox, addSphere, setLinearVelocity, bodyExists };
+use physics::body {
+    addBox, addSphere, setLinearVelocity, bodyExists, destroyBody
+};
 use physics::character { characterCreate, characterConfig, characterExists };
 import std::ios { println };
 
@@ -34,14 +36,16 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
     {
         EntityId id = scene->aliveIds[i];
         if (!scene->alive(id)) continue;
-        // repeated calls (runtime respawns, re-applies) must not stack
-        // duplicate bodies/characters on the same entity
-        if (bodyExists(world, id) || characterExists(world, id)) continue;
-
         // character component wins: it is itself a physics object.
+        // Dedup is per-representation so an entity that gains a
+        // character component after already having a body still gets
+        // converted; the stale body is released so it isn't simulated
+        // twice.
         Character* ch = characterComponent(id);
         if (ch != null)
         {
+            if (characterExists(world, id)) continue;
+            if (bodyExists(world, id)) destroyBody(world, id);
             var cfg = characterConfig();
             cfg.radius = ch->radius;
             cfg.halfHeight = ch->height * 0.5f;
@@ -54,6 +58,7 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
         }
 
         if (!colliderStore()->has(id)) continue;
+        if (bodyExists(world, id) || characterExists(world, id)) continue;
         Collider* col = (Collider*)colliderStore()->get(id).unwrap();
 
         bool dynamic = false;

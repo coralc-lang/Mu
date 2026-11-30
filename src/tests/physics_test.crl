@@ -520,6 +520,25 @@ pub void runPhysics()
         if (bch != null) characterDestroy(&world, bch);
         check(!characterExists(&world, ph),
             "characterDestroy releases binding");
+
+        // per-rep dedup: an entity that gains a character component
+        // after already having a body is converted, not duplicated
+        Option<EntityId> mxo = scene.create();
+        EntityId mx = mxo.unwrap();
+        colliderStore()->add(mx);
+        Collider* mxc = (Collider*)colliderStore()->get(mx).unwrap();
+        mxc->shape = COLLIDER_BOX;
+        mxc->halfExtent = Vec3::new(0.3f, 0.3f, 0.3f);
+        sceneApplyPhysics(&scene, &world);
+        check(bodyExists(&world, mx) && !characterExists(&world, mx),
+            "mixed entity starts as body");
+        characterStore()->add(mx);
+        var mxch = characterComponent(mx);
+        mxch->radius = 0.3f;
+        mxch->height = 1.6f;
+        sceneApplyPhysics(&scene, &world);
+        check(characterExists(&world, mx) && !bodyExists(&world, mx),
+            "character component converts body");
     }
 
     // distance joint: two boxes tied 2 m apart at the anchor points
