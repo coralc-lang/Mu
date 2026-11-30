@@ -3,7 +3,7 @@
    report contacts without blocking. Runs fully without a GPU. */
 
 use tests::harness { suiteBegin, suiteEnd, check };
-use math::math { Vec3, RVec3, F32 };
+use math::math { Vec3, RVec3, Quat, F32 };
 use physics::joints {
     jointAddPoint, jointAddFixed, jointAddHinge, jointAddSlider,
     jointAddDistance, jointSetDistance, jointDistanceRange, jointAddSpring,
@@ -36,6 +36,9 @@ use physics::body {
     addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
     addKinematicBox, setLinearVelocity, setBodyMaterial, bodyIsAwake,
     bodyWake, bodyExists, destroyBody, addCapsule
+};
+use physics::queries {
+    raycast, sphereCast, overlapSphere, RayHit, ShapeCastHit, OverlapHit
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -773,6 +776,36 @@ pub void runPhysics()
     f32 capy = scene.entities[entityIndex(capE)].local.position.y;
     check(capy > 0.6f && capy < 1.3f,
         "capsule rests at halfHeight + radius");
+
+    // narrow-phase queries: ray down the capsule column hits it first
+    // (the origin column is occupied by the trigger sphere), an upward
+    // ray misses, sphere sweep and overlap find the capsule
+    Vec3 capPos = scene.entities[entityIndex(capE)].local.position;
+    Option<RayHit> rh = raycast(&world,
+        Vec3::new(capPos.x, capPos.y + 3.0f, capPos.z),
+        Vec3::new(0.0f, -6.0f, 0.0f));
+    check(rh.isSome(), "raycast down hits something");
+    if (rh.isSome())
+    {
+        check(rh.unwrap().entity == capE, "raycast hits the capsule");
+        check(rh.unwrap().fraction > 0.3f && rh.unwrap().fraction < 0.6f,
+            "raycast fraction sane");
+    }
+    check(raycast(&world, Vec3::new(18.0f, 1.0f, 18.0f),
+        Vec3::new(0.0f, 5.0f, 0.0f)).isNone(), "upward ray misses");
+    Option<ShapeCastHit> sCast = sphereCast(&world, 0.3f,
+        Vec3::new(capPos.x, capPos.y + 2.0f, capPos.z), Quat::identity(),
+        Vec3::new(0.0f, -4.0f, 0.0f));
+    check(sCast.isSome(), "sphere cast hits");
+    if (sCast.isSome())
+        check(sCast.unwrap().entity == capE || sCast.unwrap().entity == ge,
+            "sphere cast hits capsule or ground");
+    OverlapHit[8] ov;
+    u32 ovn = overlapSphere(&world, 0.6f, capPos, &ov[0], 8);
+    bool foundCap = false;
+    for (u32 i = 0; i < ovn && i < 8; i++)
+        if (ov[i].entity == capE) foundCap = true;
+    check(ovn >= 1 && foundCap, "overlap sphere finds resting capsule");
 
     contactListenerRemove(world.system);
     stop(&world);
