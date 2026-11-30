@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Frustum culling** — `extractDrawList` rejects draw items whose mesh
+  bounds sphere misses the camera frustum. `MeshRecord` gained
+  `boundsCenter`/`boundsRadius` (radius < 0 = unbounded, always drawn);
+  primitives compute theirs from position verts at upload, other meshes
+  stay unbounded until loaders author bounds. `extractSetViewProj(view,
+  proj)` feeds the frustum once per frame from `demoUpdate`;
+  `render.frustumCulling` cvar toggles it. `Frustum::intersectsSphere`
+  lives in math; covered by `render_test` (12 checks).
 - **bgfx vendored rebuild** — packaged `libbgfx/libbimg/libbx` were a stale
   snapshot that misread `.sc` uniform metadata past ~64B of fragment
   uniforms (Vulkan/radv crash in `vkCreateGraphicsPipelines`; GL unaffected).

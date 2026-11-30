@@ -2,11 +2,12 @@
    Scene and component code never reference renderer types; this file is the
    seam that reads ECS state and emits mesh/material handles plus transforms. */
 
-use math::math { Mat4 };
+use math::math { Mat4, Vec3, Frustum, F32 };
 use scene::scene { Scene, EntityId, ComponentStore, Transform };
 use scene::components { MeshRenderer, meshRendererStore };
 use render::resources {
-    MeshHandle, MaterialHandle, INVALID_MESH, INVALID_MATERIAL
+    MeshHandle, MaterialHandle, INVALID_MESH, INVALID_MATERIAL,
+    MeshRecord, RenderResources, defaultRenderResources
 };
 use render::primitives { primMesh, PRIM_NONE };
 
@@ -81,13 +82,17 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
             mesh = primMesh(source->prim);
         if (mesh == INVALID_MESH) continue;
 
+        Mat4 model = Mat4::trs(world.position, world.rotation, world.scale);
+        if (MuCullEnabled && !_sphereVisible(mesh, model, world.scale))
+            continue;
+
         DrawItem item = {
             .entity = id,
             .mesh = mesh,
             .material = (MaterialHandle)source->material,
-            .transform = Mat4::trs(world.position, world.rotation, world.scale)
+            .transform = model
         };
-        
+
         if (!list->push(item)) break;
     }
     return list->count;
@@ -97,4 +102,45 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
 pub u32 extractScene(Scene* scene, DrawList* list)
 {
     return extractDrawList(scene, meshRendererStore(), list);
+}
+
+/// View-projection frustum for culling, fed once per frame by the camera
+/// owner before extraction. Disabled until the first extractSetViewProj.
+Frustum MuCullFrustum;
+bool MuCullEnabled = false;
+
+/// Feeds the culling frustum from this frame's view/projection matrices.
+/// Call after the camera is known and before extractScene/extractDrawList.
+pub void extractSetViewProj(Mat4 view, Mat4 proj)
+{
+    MuCullFrustum = Frustum::fromViewProj(proj.mul(view));
+    MuCullEnabled = true;
+}
+
+/// Turns frustum culling off; every mesh is emitted again. The default
+/// state is uncullled, so headless/tests that never set a view-proj are
+/// unaffected.
+pub void extractDisableCulling()
+{
+    MuCullEnabled = false;
+}
+
+/// Conservative world-space sphere test. Meshes with no authored bounds
+/// (boundsRadius < 0) and meshes missing from the resource table always
+/// pass; non-uniform scale uses the largest axis so the sphere stays
+/// conservative under rotation.
+bool _sphereVisible(MeshHandle mesh, Mat4 model, Vec3 scale)
+{
+    RenderResources* res = defaultRenderResources();
+    if (res == null) return true;
+    MeshRecord* rec = res->getMesh(mesh);
+    if (rec == null || rec->boundsRadius < 0.0f) return true;
+    Vec3 center = model.transformPoint(rec->boundsCenter);
+    f32 maxScale = F32::abs(scale.x);
+    f32 sy = F32::abs(scale.y);
+    f32 sz = F32::abs(scale.z);
+    if (sy > maxScale) maxScale = sy;
+    if (sz > maxScale) maxScale = sz;
+    f32 radius = rec->boundsRadius * maxScale;
+    return MuCullFrustum.intersectsSphere(center, radius);
 }

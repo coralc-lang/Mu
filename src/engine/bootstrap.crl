@@ -80,6 +80,7 @@ pub void engineInitCore()
     cvarAddFloat("flycam.speed", 6.0f);
     cvarAddBool("prof.enabled", false);
     cvarAddStr("camera.controller", "fly");
+    cvarAddBool("render.frustumCulling", true);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)

@@ -13,6 +13,7 @@ use tests::assets_test { runAssets };
 use tests::sceneload_test { runSceneLoad };
 use tests::physics_test { runPhysics };
 use tests::profiler_test { runProfiler };
+use tests::render_test { runRender };
 import std::ios { println };
 
 /// Runs all suites; returns nonzero when any check failed.
@@ -28,6 +29,7 @@ pub i32 runAllTests()
     runSceneLoad();
     runPhysics();
     runProfiler();
+    runRender();
     i32 fails = testFailures();
     if (fails == 0) println("[test] ALL PASS");
     else println("[test] {} FAILURES", fails);

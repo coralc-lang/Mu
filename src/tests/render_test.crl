@@ -1,0 +1,106 @@
+use tests::harness { suiteBegin, suiteEnd, check };
+use math::math { Vec3, Mat4, Frustum };
+use scene::scene { Scene, Entity, EntityId, Transform, NIL };
+use scene::components {
+    componentsInit, meshRendererStore, MeshRenderer
+};
+use render::extract {
+    DrawItem, DrawList, extractDrawList, extractSetViewProj,
+    extractDisableCulling
+};
+use render::resources {
+    MeshHandle, INVALID_MESH, INVALID_MATERIAL, defaultRenderResources
+};
+
+Entity[8] MuRenderEntities;
+EntityId[8] MuRenderAliveIds;
+u32[8] MuRenderAlivePos;
+DrawItem[8] MuRenderItems;
+
+EntityId _spawn(Scene* scene, Vec3 pos, Vec3 scale, MeshHandle mesh)
+{
+    Option<EntityId> created = scene->create();
+    if (created.isNone()) return NIL;
+    EntityId id = created.unwrap();
+    Transform t = Transform::zero();
+    t.position = pos;
+    t.scale = scale;
+    scene->setLocal(id, t);
+    // The component store is global across suites: reuse a live slot when
+    // an earlier suite already attached a MeshRenderer to this id.
+    Option<rawptr> slot = meshRendererStore()->get(id);
+    if (slot.isNone())
+    {
+        meshRendererStore()->add(id);
+        slot = meshRendererStore()->get(id);
+    }
+    if (slot.isNone()) return NIL;
+    MeshRenderer* m = (MeshRenderer*)slot.unwrap();
+    m->mesh = (u32)mesh;
+    m->material = (u32)INVALID_MATERIAL;
+    m->prim = 0;
+    return id;
+}
+
+pub void runRender()
+{
+    suiteBegin("render");
+    componentsInit();
+
+    Scene scene = Scene::new(MuRenderEntities, MuRenderAliveIds,
+        MuRenderAlivePos, 8);
+
+    // Camera: eye (0,0,5) -> origin, 60deg vfov, aspect 1, near .1 far 100.
+    Mat4 view = Mat4::lookAt(Vec3::new(0.0f, 0.0f, 5.0f),
+        Vec3::new(0.0f, 0.0f, 0.0f), Vec3::new(0.0f, 1.0f, 0.0f));
+    Mat4 proj = Mat4::perspective(1.0471976f, 1.0f, 0.1f, 100.0f);
+    Frustum frustum = Frustum::fromViewProj(proj.mul(view));
+    check(frustum.intersectsSphere(Vec3::new(0.0f, 0.0f, 0.0f), 1.0f),
+        "frustum contains target sphere");
+    check(!frustum.intersectsSphere(Vec3::new(0.0f, 0.0f, -500.0f), 1.0f),
+        "frustum rejects far sphere");
+    check(frustum.intersectsSphere(Vec3::new(0.0f, 0.0f, -500.0f), 500.0f),
+        "frustum accepts huge sphere");
+    check(!frustum.intersectsSphere(Vec3::new(0.0f, 0.0f, 10.0f), 1.0f),
+        "frustum rejects behind-camera sphere");
+
+    // Two meshes: one with a unit bounds sphere, one left unbounded.
+    MeshHandle bounded = defaultRenderResources()->createMesh(0, 0, 3, 3, false);
+    check(bounded != INVALID_MESH, "bounded mesh created");
+    defaultRenderResources()->setMeshBounds(bounded, Vec3::zero(), 1.0f);
+    MeshHandle unbounded = defaultRenderResources()->createMesh(0, 0, 3, 3, false);
+    check(unbounded != INVALID_MESH, "unbounded mesh created");
+
+    Vec3 one = Vec3::one();
+    Vec3 big = Vec3::new(20.0f, 20.0f, 20.0f);
+    EntityId e0 = _spawn(&scene, Vec3::new(0.0f, 0.0f, 0.0f), one, bounded);
+    EntityId e1 = _spawn(&scene, Vec3::new(0.0f, 0.0f, -500.0f), one, bounded);
+    EntityId e2 = _spawn(&scene, Vec3::new(500.0f, 0.0f, 0.0f), one, bounded);
+    EntityId e3 = _spawn(&scene, Vec3::new(0.0f, 0.0f, -500.0f), one, unbounded);
+    // e4's center is 10 past the far plane; scale 20 grows the sphere
+    // back into the frustum. e5 sits at the same spot unscaled.
+    EntityId e4 = _spawn(&scene, Vec3::new(0.0f, 0.0f, -105.0f), big, bounded);
+    EntityId e5 = _spawn(&scene, Vec3::new(0.0f, 0.0f, -105.0f), one, bounded);
+    check(e0 != NIL && e1 != NIL && e2 != NIL && e3 != NIL
+        && e4 != NIL && e5 != NIL, "test entities spawned");
+
+    scene.update(0.016f);
+    extractSetViewProj(view, proj);
+    DrawList list = DrawList::new(MuRenderItems, 8);
+    u32 emitted = extractDrawList(&scene, meshRendererStore(), &list);
+    check(emitted == 3, "frustum culling emits 3 of 6");
+    DrawItem* first = list.at(0);
+    DrawItem* second = list.at(1);
+    DrawItem* third = list.at(2);
+    check(first != null && first->entity == e0, "near entity kept");
+    check(second != null && second->entity == e3, "unbounded entity kept");
+    check(third != null && third->entity == e4, "scaled sphere kept");
+
+    extractDisableCulling();
+    emitted = extractDrawList(&scene, meshRendererStore(), &list);
+    check(emitted == 6, "uncullled extract emits all 6");
+
+    defaultRenderResources()->destroyMesh(bounded);
+    defaultRenderResources()->destroyMesh(unbounded);
+    suiteEnd();
+}

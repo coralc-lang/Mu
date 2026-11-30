@@ -903,6 +903,18 @@ pub struct Frustum
             && self.near.signedDistance(p) >= 0.0f
             && self.far.signedDistance(p) >= 0.0f;
     }
+
+    /// True when the sphere overlaps the frustum: rejected only when a
+    /// plane sits more than `radius` in front of the center.
+    bool intersectsSphere(Vec3 center, f32 radius)
+    {
+        return self.left.signedDistance(center) >= -radius
+            && self.right.signedDistance(center) >= -radius
+            && self.bottom.signedDistance(center) >= -radius
+            && self.top.signedDistance(center) >= -radius
+            && self.near.signedDistance(center) >= -radius
+            && self.far.signedDistance(center) >= -radius;
+    }
 }
 
 /// Position vector - f32, same layout as Vec3 (Jolt RVec3 is single precision

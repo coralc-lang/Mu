@@ -94,6 +94,41 @@ MeshHandle _primUpload(u32 vcount, u32 icount)
         vertexLayoutDestroy(layout);
         return INVALID_MESH;
     }
+    if (vcount > 0)
+    {
+        // Local-space bounding sphere over the position verts (8-f32
+        // stride) feeds extract-time frustum culling.
+        f32 minX = 1.0e30f;
+        f32 minY = 1.0e30f;
+        f32 minZ = 1.0e30f;
+        f32 maxX = -1.0e30f;
+        f32 maxY = -1.0e30f;
+        f32 maxZ = -1.0e30f;
+        for (u32 i = 0; i < vcount; i++)
+        {
+            f32* p = &PrimV[i * 8];
+            if (p[0] < minX) minX = p[0];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[1] > maxY) maxY = p[1];
+            if (p[2] < minZ) minZ = p[2];
+            if (p[2] > maxZ) maxZ = p[2];
+        }
+        Vec3 bcenter = Vec3::new(
+            (minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f);
+        f32 bradiusSq = 0.0f;
+        for (u32 i = 0; i < vcount; i++)
+        {
+            f32* p = &PrimV[i * 8];
+            f32 dx = p[0] - bcenter.x;
+            f32 dy = p[1] - bcenter.y;
+            f32 dz = p[2] - bcenter.z;
+            f32 d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > bradiusSq) bradiusSq = d2;
+        }
+        defaultRenderResources()->setMeshBounds(
+            mh, bcenter, F32::sqrt(bradiusSq));
+    }
     if (!meshSetVertexBuffer(mh, PrimV, vcount, layout))
     {
         vertexLayoutDestroy(layout);

@@ -3,7 +3,7 @@
    bgfx cleanup. */
 import std::ios { println };
 
-use math::math { Vec4 };
+use math::math { Vec3, Vec4 };
 use render::bgfx_device { bgfxIsReady };
 use bgfx::types {
     bgfx_vertex_buffer_handle_t, bgfx_index_buffer_handle_t,
@@ -61,6 +61,8 @@ pub struct MeshRecord
     u32 indexCount;
     u16 gen;
     bool hasIndices;
+    Vec3 boundsCenter;    // local-space culling sphere
+    f32 boundsRadius;     // < 0 = unbounded, never culled
     bool alive;
 }
 
@@ -171,6 +173,8 @@ pub struct RenderResources
                 meshes[i].indexCount = 0;
                 meshes[i].gen = 1;
                 meshes[i].hasIndices = false;
+                meshes[i].boundsCenter = Vec3::zero();
+                meshes[i].boundsRadius = -1.0f;
                 meshes[i].alive = false;
             }
         }
@@ -267,6 +271,8 @@ pub struct RenderResources
         self.meshes[uSlot].vertexCount = vertexCount;
         self.meshes[uSlot].indexCount = indexCount;
         self.meshes[uSlot].hasIndices = hasIndices;
+        self.meshes[uSlot].boundsCenter = Vec3::zero();
+        self.meshes[uSlot].boundsRadius = -1.0f;
         self.meshes[uSlot].alive = true;
         if (uSlot >= self.meshCount) self.meshCount = uSlot + 1;
         return handle;
@@ -288,6 +294,17 @@ pub struct RenderResources
         return &self.meshes[_handleIndex(handle)];
     }
 
+    /// Stores the local-space bounding sphere used by extract-time frustum
+    /// culling; radius < 0 marks the mesh as unbounded (always drawn).
+    bool setMeshBounds(MeshHandle handle, Vec3 center, f32 radius)
+    {
+        MeshRecord* rec = self.getMesh(handle);
+        if (rec == null) return false;
+        rec->boundsCenter = center;
+        rec->boundsRadius = radius;
+        return true;
+    }
+
     bool destroyMesh(MeshHandle handle)
     {
         if (!self.isValidMesh(handle)) return false;
@@ -306,6 +323,8 @@ pub struct RenderResources
         self.meshes[slot].vertexCount = 0;
         self.meshes[slot].indexCount = 0;
         self.meshes[slot].hasIndices = false;
+        self.meshes[slot].boundsCenter = Vec3::zero();
+        self.meshes[slot].boundsRadius = -1.0f;
         u16 nextGen = self.meshes[slot].gen + (u16)1;
         if (nextGen == (u16)0) nextGen = 1;
         self.meshes[slot].gen = nextGen;

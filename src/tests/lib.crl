@@ -8,4 +8,5 @@ pub mod assets_test = use assets_test;
 pub mod sceneload_test = use sceneload_test;
 pub mod physics_test = use physics_test;
 pub mod profiler_test = use profiler_test;
+pub mod render_test = use render_test;
 pub mod runner = use runner;

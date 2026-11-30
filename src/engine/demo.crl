@@ -23,6 +23,7 @@ use render::resources {
 use render::shader { shaderRegister, programLink };
 use render::primitives { PRIM_CUBE };
 use render::lights { lightsExtract };
+use render::extract { extractSetViewProj, extractDisableCulling };
 use render::debug_draw { debugSetViewProj, debugGrid, debugAxes, debugLine };
 use render::material { materialCreate, materialSetBaseColor };
 use render::camera {
@@ -244,6 +245,10 @@ pub void demoUpdate(rawptr ctx, f32 dt)
         bgfx_set_uniform(DemoUView, (rawptr)&view, 1);
         bgfx_set_uniform(DemoUProj, (rawptr)&proj, 1);
         debugSetViewProj(view, proj);
+        if (cvarGetBool("render.frustumCulling"))
+            extractSetViewProj(view, proj);
+        else
+            extractDisableCulling();
         lightsExtract(DemoScene, DemoCamera->position);
 
         // Debug overlay: ground grid, origin axes, and a line to the

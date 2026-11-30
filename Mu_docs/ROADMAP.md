@@ -102,8 +102,8 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Debug draw (`render/debug_draw.crl`): `debugLine`/`debugBox`/
   `debugAxes`/`debugGrid` via transient buffers + own cooked shader.
   Remaining: collider/query visualizers driven from physics contacts
-- [ ] Render: frustum culling in `extractDrawList` (sphere-vs-frustum reject
-  before submit — biggest available render win)
+- [x] Render: frustum culling in `extractDrawList` (sphere-vs-frustum reject
+  before submit — biggest available render win) — windowed verify pending
 - [ ] Render: directional shadow maps with PCF, then cascaded shadows
 - [ ] Render: skybox, fog, HDR, tonemap, bloom, FXAA/MSAA, post-processing
 - [ ] Render: instancing/batching, LOD, occlusion culling (forward+/
