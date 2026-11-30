@@ -6,6 +6,11 @@
    later. Pure CPU state — no bgfx calls needed to build materials. */
 
 use math::math { Vec4 };
+use bgfx::types {
+    BGFX_STATE_WRITE_RGB, BGFX_STATE_WRITE_A, BGFX_STATE_WRITE_Z,
+    BGFX_STATE_DEPTH_TEST_LESS, BGFX_STATE_CULL_CW, BGFX_STATE_CULL_CCW,
+    BGFX_STATE_BLEND_ALPHA
+};
 use render::resources {
     MaterialHandle, MaterialRecord, ProgramHandle, TextureHandle,
     INVALID_MATERIAL, INVALID_TEXTURE, defaultRenderResources, RenderResources
@@ -152,4 +157,25 @@ pub bool materialSetDepth(MaterialHandle mh, bool test, bool write)
     if (write) flags |= MU_STATE_DEPTH_WRITE;
     rec->stateFlags = flags;
     return true;
+}
+
+/// Translates a material's semantic flags into the bgfx render-state word
+/// the draw path passes to `bgfx_set_state`. Pure function of the record —
+/// headless tests exercise it without a device. Alpha MASK has no state
+/// bits: the lit shader discards via the uAlphaState uniform instead.
+pub u64 materialDrawState(MaterialRecord* rec)
+{
+    u64 state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+    if ((rec->stateFlags & MU_STATE_DEPTH_WRITE) != 0)
+        state = state | BGFX_STATE_WRITE_Z;
+    if ((rec->stateFlags & MU_STATE_DEPTH_TEST) != 0)
+        state = state | BGFX_STATE_DEPTH_TEST_LESS;
+    i32 cull = (i32)(rec->stateFlags & MU_STATE_CULL_MASK);
+    if (cull == MU_CULL_BACK)
+        state = state | BGFX_STATE_CULL_CW;
+    else if (cull == MU_CULL_FRONT)
+        state = state | BGFX_STATE_CULL_CCW;
+    if (rec->alphaMode == MU_ALPHA_BLEND)
+        state = state | BGFX_STATE_BLEND_ALPHA;
+    return state;
 }

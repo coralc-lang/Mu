@@ -458,6 +458,18 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Material alpha → draw path** — `materialDrawState(rec)` in
+  `render/material.crl` is the single semantic-flags→bgfx-state
+  translation (pure, headless-tested): depth test/write →
+  `DEPTH_TEST_LESS`/`WRITE_Z`, cull → `CULL_CW`/`CULL_CCW`,
+  `MU_ALPHA_BLEND` → `BGFX_STATE_BLEND_ALPHA` (new blend constants in
+  `thirdparty/bgfx/types.crl`, values verified against upstream
+  `defines.h`). MASK has no fixed-function state in bgfx, so the lit
+  shader gained a `uAlphaState` vec4 (mode, cutoff) that discards below
+  cutoff; `bgfx.crl` sets it per draw alongside the existing uniforms.
+  Shader recooked via `tools/cook_shaders.sh`. Covered by `render_test`
+  (state-word equality per mode); windowed blend/mask visual verify
+  pending.
 - **Character stairs verified** — `physics_test` now walks a capsule up
   four 0.3 m static-box risers using the stock
   `ExtendedUpdateSettings` walk-stairs defaults (no tuning needed at this

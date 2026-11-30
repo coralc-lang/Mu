@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform U {
     vec4 uViewPos;
     vec4 uPointPos[4];
     vec4 uPointColor[4];
+    vec4 uAlphaState;
 } u;
 
 void main() {
@@ -31,5 +32,10 @@ void main() {
     }
     float checker = mod(floor(v_texcoord0.x * 8.0) + floor(v_texcoord0.y * 8.0), 2.0);
     vec3 albedo = u.uBaseColor.rgb * (0.85 + 0.15 * checker);
-    o_color = vec4(albedo * light, u.uBaseColor.a);
+    vec4 col = vec4(albedo * light, u.uBaseColor.a);
+    // uAlphaState.x: 0 opaque, 1 mask, 2 blend. MASK discards below y.
+    if (u.uAlphaState.x > 0.5 && u.uAlphaState.x < 1.5 &&
+        col.a < u.uAlphaState.y)
+        discard;
+    o_color = col;
 }

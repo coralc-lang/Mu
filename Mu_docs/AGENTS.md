@@ -70,6 +70,11 @@ Done by agent 1: **engine lane — deterministic headless frame-step API**
 Done by agent 1: **core lane — cvar change watchers** — `cvarWatch`
 callback table fired on every successful set; covered by `cvar_test`.
 
+Done by agent 1: **render lane — materials alpha/cull/depth → bgfx draw
+state** — `materialDrawState` + `BGFX_STATE_BLEND_*` constants +
+`uAlphaState` shader uniform for MASK discard; covered by `render_test`.
+Windowed verify pending.
+
 Current picked task by agent 1: **platform lane — mouse capture/clip**
 (SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 

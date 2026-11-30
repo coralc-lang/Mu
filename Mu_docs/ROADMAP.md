@@ -125,8 +125,12 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [ ] Render: instancing/batching, LOD, occlusion culling (forward+/
   clustered lighting, decals, lightmaps/GI are later still)
 - [ ] Render: shader/material graph
-- [ ] Materials → draw path: translate `MaterialRecord` alpha/cull/depth bits
-  into bgfx render state (modeled, not yet consumed)
+- [x] Materials → draw path: `materialDrawState` translates
+  `MaterialRecord` alpha/cull/depth bits into the bgfx state word —
+  BLEND adds `BGFX_STATE_BLEND_ALPHA`, MASK discards in the lit shader
+  via the `uAlphaState` uniform (mode + cutoff), cull/depth map to
+  CW/CCW + WRITE_Z/DEPTH_TEST_LESS. Covered by `render_test`; windowed
+  visual verify pending
 
 ## Lane: engine — `src/engine/` (active)
 

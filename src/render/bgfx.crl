@@ -11,9 +11,7 @@ use bgfx::types {
     BGFX_RENDERER_TYPE_VULKAN, BGFX_RENDERER_TYPE_WEBGPU,
     BGFX_RENDERER_TYPE_COUNT, BGFX_RESET_VSYNC, BGFX_CLEAR_COLOR,
     BGFX_CLEAR_DEPTH, BGFX_INVALID_HANDLE, BGFX_UNIFORM_TYPE_MAT4,
-    BGFX_UNIFORM_TYPE_VEC4, BGFX_STATE_WRITE_RGB, BGFX_STATE_WRITE_A,
-    BGFX_STATE_WRITE_Z, BGFX_STATE_DEPTH_TEST_LESS, BGFX_STATE_CULL_CW,
-    BGFX_STATE_CULL_CCW, BGFX_DISCARD_ALL
+    BGFX_UNIFORM_TYPE_VEC4, BGFX_DISCARD_ALL
 };
 use bgfx::init {
     bgfx_init_ctor, bgfx_init, bgfx_reset, bgfx_shutdown, bgfx_frame,
@@ -39,8 +37,7 @@ use render::resources {
     defaultRenderResources
 };
 use render::material {
-    MU_STATE_CULL_MASK, MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE,
-    MU_CULL_BACK, MU_CULL_FRONT
+    materialDrawState
 };
 import core::cchar { cchar };
 import std::ios { println };
@@ -56,6 +53,7 @@ bgfx_uniform_handle_t MuUniformLightColor = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformViewPos = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformPointPos = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformPointColor = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t MuUniformAlphaState = BGFX_INVALID_HANDLE;
 bool MuDrawUniformsReady = false;
 
 void _bgfxDrawUniformsInit()
@@ -74,6 +72,8 @@ void _bgfxDrawUniformsInit()
         C"uPointPos", BGFX_UNIFORM_TYPE_VEC4, 4);
     MuUniformPointColor = bgfx_create_uniform(
         C"uPointColor", BGFX_UNIFORM_TYPE_VEC4, 4);
+    MuUniformAlphaState = bgfx_create_uniform(
+        C"uAlphaState", BGFX_UNIFORM_TYPE_VEC4, 1);
     MuDrawUniformsReady = true;
     if (MuUniformModel == BGFX_INVALID_HANDLE
         || MuUniformBaseColor == BGFX_INVALID_HANDLE
@@ -81,7 +81,8 @@ void _bgfxDrawUniformsInit()
         || MuUniformLightColor == BGFX_INVALID_HANDLE
         || MuUniformViewPos == BGFX_INVALID_HANDLE
         || MuUniformPointPos == BGFX_INVALID_HANDLE
-        || MuUniformPointColor == BGFX_INVALID_HANDLE)
+        || MuUniformPointColor == BGFX_INVALID_HANDLE
+        || MuUniformAlphaState == BGFX_INVALID_HANDLE)
         println("[mu:error] renderer: draw uniform creation failed");
 }
 
@@ -262,22 +263,17 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
                 ProgramRecord* program = res->getProgram(mat->program);
                 if (program == null) continue;
 
-                u64 state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
-                if ((mat->stateFlags & MU_STATE_DEPTH_WRITE) != 0)
-                    state = state | BGFX_STATE_WRITE_Z;
-                if ((mat->stateFlags & MU_STATE_DEPTH_TEST) != 0)
-                    state = state | BGFX_STATE_DEPTH_TEST_LESS;
-                i32 cull = (i32)(mat->stateFlags & MU_STATE_CULL_MASK);
-                if (cull == MU_CULL_BACK)
-                    state = state | BGFX_STATE_CULL_CW;
-                else if (cull == MU_CULL_FRONT)
-                    state = state | BGFX_STATE_CULL_CCW;
-
-                bgfx_set_state(state, 0xffffffff);
+                bgfx_set_state(materialDrawState(mat), 0xffffffff);
+                f32[4] alphaParams;
+                alphaParams[0] = (f32)mat->alphaMode;
+                alphaParams[1] = mat->alphaCutoff;
+                alphaParams[2] = 0.0f;
+                alphaParams[3] = 0.0f;
                 bgfx_set_vertex_buffer(0, mesh->vbh, 0, mesh->vertexCount);
                 bgfx_set_index_buffer(mesh->ibh, 0, mesh->indexCount);
                 bgfx_set_uniform(MuUniformModel, (rawptr)&item->transform, 1);
                 bgfx_set_uniform(MuUniformBaseColor, (rawptr)&mat->baseColorFactor, 1);
+                bgfx_set_uniform(MuUniformAlphaState, (rawptr)alphaParams, 1);
                 bgfx_submit(0, program->bgfxHandle, 0, BGFX_DISCARD_ALL);
             }
         }
@@ -316,8 +312,11 @@ void _bgfxRendererShutdown(rawptr ctx)
             bgfx_destroy_uniform(MuUniformPointPos);
         if (MuUniformPointColor != BGFX_INVALID_HANDLE)
             bgfx_destroy_uniform(MuUniformPointColor);
+        if (MuUniformAlphaState != BGFX_INVALID_HANDLE)
+            bgfx_destroy_uniform(MuUniformAlphaState);
         MuUniformPointPos = BGFX_INVALID_HANDLE;
         MuUniformPointColor = BGFX_INVALID_HANDLE;
+        MuUniformAlphaState = BGFX_INVALID_HANDLE;
         MuUniformModel = BGFX_INVALID_HANDLE;
         MuUniformBaseColor = BGFX_INVALID_HANDLE;
         MuUniformLightDir = BGFX_INVALID_HANDLE;
