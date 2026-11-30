@@ -191,6 +191,11 @@ Every unit of work is one commit, and every commit must:
   (parser reads, counter bumps), bind it to a local first. Multiple
   side-effecting args in one call = scrambled order, silently.
 - `C"..."` is `cstr`; `"..."` is `str`. They do not mix.
+- **Never hand-roll byte compares.** `str.equals` is optimized
+  (word-at-a-time) and is the only correct way to compare strings;
+  `equalsIgnoreCase` for case-insensitive. `memcmp` from
+  `std::intrinsics::memory` is fine for binary blobs — a manual
+  `while` loop over `ptr[i]` for equality is not.
 - Arrays: `T[N] name;` — no `new[]`, no nested `[]` literals.
 - No nested functions, no closures, no `static` locals.
 - Braceless `if`/`else` takes exactly ONE statement — use `{}` for more.
