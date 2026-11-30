@@ -1,0 +1,42 @@
+/* Texture upload path: CPU pixels -> bgfx texture -> owner-agnostic
+   TextureHandle in the default resource table. Loaders (assets lane) decode
+   with their codec and hand the pixels here; this file owns the bgfx ABI
+   details and nothing else. */
+
+use bgfx::types {
+    bgfx_texture_handle_t, bgfx_texture_format_t, bgfx_memory_t,
+    BGFX_TEXTURE_FORMAT_RGBA8, BGFX_INVALID_HANDLE
+};
+use bgfx::init { bgfx_make_ref };
+use bgfx::resources { bgfx_create_texture_2d, bgfx_destroy_texture };
+use render::resources {
+    TextureHandle, INVALID_TEXTURE, defaultRenderResources
+};
+use render::bgfx_device { bgfxIsReady };
+
+/// Uploads tightly-packed 8-bit RGBA pixels as a single-layer 2D texture.
+/// `flags` is the bgfx sampler/texture flag word (0 = defaults). Returns
+/// INVALID_TEXTURE when bgfx is down, the input is empty, or the resource
+/// table is full.
+pub TextureHandle textureCreateRGBA8(
+    const rawptr pixels, u16 width, u16 height, u64 flags)
+{
+    if (!bgfxIsReady()) return INVALID_TEXTURE;
+    if (pixels == null || width == 0 || height == 0) return INVALID_TEXTURE;
+
+    u32 bytes = (u32)width * (u32)height * 4;
+    const bgfx_memory_t* mem = bgfx_make_ref(pixels, bytes);
+    bgfx_texture_format_t format = BGFX_TEXTURE_FORMAT_RGBA8;
+    bgfx_texture_handle_t bgfxHandle = bgfx_create_texture_2d(
+        width, height, 0, 1, format, flags, mem, 0);
+    if (bgfxHandle == BGFX_INVALID_HANDLE) return INVALID_TEXTURE;
+
+    TextureHandle handle = defaultRenderResources()->createTexture(
+        bgfxHandle, width, height, format, flags);
+    if (handle == INVALID_TEXTURE)
+    {
+        bgfx_destroy_texture(bgfxHandle);
+        return INVALID_TEXTURE;
+    }
+    return handle;
+}

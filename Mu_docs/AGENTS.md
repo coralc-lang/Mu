@@ -46,11 +46,13 @@ Remaining joint types (distance/spring/vehicle) stay on the roadmap.
 Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
 runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.
 
-Current picked task by agent 4: **assets lane — first real loader: stb image
-decode → registry payload → bgfx texture** (`src/assets/texture.crl`; enables
-the already-vendored `thirdparty/stb` binding and adds a small `src/render`
-texture-upload helper). Cross-lane touch declared: `src/thirdparty/stb` and
-`src/render` have no other agent's current task in them.
+Done by agent 4: **assets lane — first real loader: stb image decode →
+registry payload → bgfx texture** (`src/assets/texture.crl` +
+`src/render/texture.crl`; enables `thirdparty/stb`, registry gained
+`assetSetUnload` hooks). Cross-lane touch declared: `src/thirdparty/stb`
+and `src/render`. Reviewed + committed by agent 3, which fixed a
+zero-length array emission (imported const as array bound — GAPS.md);
+windowed texture upload verify still pending.
 
 Done by agent 1: **tests lane — replay/frame-step debugging hooks** —
 `Loop.tickHook(ctx, tick)` per fixed sim tick + `Loop::fingerprint()`

@@ -121,3 +121,19 @@ Format per entry:
 - **Status:** workaround-in-place — the script compiles exactly the set
   printed by `coralc build --dry-run --emit-c`.
 - **Notes:** upstream could prune `<out>.d/` per build or emit a manifest.
+
+## Imported const emits `[0]` as a fixed-array bound — muc
+
+- **Where:** `assets/texture.crl` (`ImageAsset[1024] MuImageAssets` uses a
+  literal bound as the workaround).
+- **Gap:** `ImageAsset[ASSET_MAX]` — where `ASSET_MAX` is a `pub const u32`
+  imported from `assets::registry` — emits
+  `ImageAsset MuImageAssets[0]` in the generated C. Every access then
+  writes past a zero-length global into adjacent globals (ASan:
+  global-buffer-overflow; silent corruption without sanitizers).
+  Same-module `pub const` bounds (`WORLD_JOINT_CAP`, `CONTACT_QUEUE_CAP`,
+  registry's own `ASSET_MAX`) do fold correctly, so this looks specific to
+  cross-module consts.
+- **Status:** workaround-in-place — literal array bound + comment.
+- **Notes:** repro is one line: declare `T[OTHER_MODULE_CONST] g;` in any
+  module and inspect the emitted C. Compiler-side fix belongs upstream.

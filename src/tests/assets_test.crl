@@ -4,6 +4,9 @@ use assets::registry {
     assetSetData, assetData, assetFind, assetCount, assetGuidFor,
     ASSET_MAX
 };
+use assets::texture { ImageAsset, assetLoadImage, assetLoadTexture, assetImage };
+use render::resources { TextureHandle };
+import std::string { String };
 
 pub void runAssets()
 {
@@ -52,6 +55,41 @@ pub void runAssets()
 
     // capacity bound is a constant; just ensure count is sane
     check(assetCount() >= 1 && assetCount() <= ASSET_MAX, "count in range");
+
+    // stb image -> registry payload (texture upload needs a live bgfx device)
+    str imgPath = "assets/textures/test_4x4.png";
+    Result<ImageAsset*, String> imgR = assetLoadImage(imgPath);
+    check(imgR.isOk(), "image load ok");
+    if (imgR.isErr())
+    {
+        suiteEnd();
+        return;
+    }
+    ImageAsset* img = imgR.unwrap();
+    check(img != null, "image record");
+    check(img->width == 4 && img->height == 4, "image dimensions 4x4");
+    check(img->channels == 4, "image decoded RGBA8");
+    check(img->pixels != null, "image pixels decoded");
+    check(assetFind(imgPath) >= 0, "image registered");
+    check(assetData(imgPath) == (rawptr)img, "image payload in registry");
+    check(assetImage(imgPath) == img, "image lookup by path");
+
+    Result<ImageAsset*, String> again = assetLoadImage(imgPath);
+    check(again.isOk(), "image reload ok");
+    if (again.isOk()) check(again.unwrap() == img, "image reload dedups payload");
+
+    check(assetRelease(imgPath) == 1, "image release keeps payload");
+    check(assetImage(imgPath) != null, "image alive while referenced");
+    check(assetRelease(imgPath) == 0, "image release unloads");
+    check(assetFind(imgPath) < 0, "image unregistered after unload");
+    check(assetImage(imgPath) == null, "image gone after unload");
+
+    check(assetLoadImage("assets/textures/missing.png").isErr(), "missing image errors");
+    check(assetFind("assets/textures/missing.png") < 0, "failed load not registered");
+
+    Result<TextureHandle, String> texR = assetLoadTexture(imgPath);
+    check(texR.isErr(), "texture upload needs a bgfx device");
+    check(assetFind(imgPath) < 0, "failed texture load releases image");
 
     suiteEnd();
 }

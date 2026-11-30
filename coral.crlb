@@ -5,6 +5,7 @@ strict = true;
 
 alias sdl = "thirdparty/sdl";
 alias bgfx = "thirdparty/bgfx";
+alias stb = "thirdparty/stb";
 
 build "MuEngine" {
     root       = "src/";
@@ -32,14 +33,14 @@ build "MuEngine" {
         "thirdparty",
         "thirdparty/sdl",
         "thirdparty/bgfx",
-        "thirdparty/jolt"
+        "thirdparty/jolt",
+        "thirdparty/stb"
         # "thirdparty/cgltf",
         # "thirdparty/drlibs",
         # "thirdparty/fastnoise",
         # "thirdparty/ktx",
         # "thirdparty/mikktspace",
         # "thirdparty/miniz",
-        # "thirdparty/stb",
         # "thirdparty/tinyexr",
         # "thirdparty/tracy",
         # "thirdparty/zstd",

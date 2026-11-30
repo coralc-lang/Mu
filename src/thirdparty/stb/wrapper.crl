@@ -1,7 +1,10 @@
 // Engine wrappers (ENGINE.md §3 error convention) over the raw stb externs.
 
 import core::cchar { cchar };
-use image { stbi_load, stbi_failure_reason, stbi_image_free };
+import std::string { String };
+use image {
+    stbi_load, stbi_load_from_memory, stbi_failure_reason, stbi_image_free
+};
 
 // Decoded image buffer. @drop owns it (DESIGN §6): pixels free when the
 // Image goes out of scope, so don't call stbi_image_free yourself.
@@ -11,14 +14,38 @@ pub struct Image
     i32 width;
     i32 height;
     i32 channels;
+
+    /// Hands pixel ownership to the caller. The Image drops empty, so a
+    /// loader that keeps the buffer alive past the decode scope uses this
+    /// and frees with freeImagePixels when the payload unloads.
+    rawptr detach()
+    {
+        rawptr px = self.pixels;
+        self.pixels = null;
+        return px;
+    }
 }
 
-pub extend Image : @drop
+pub extend Image : drop
 {
     void drop()
     {
-        stbi_image_free(self.pixels);
+        if (self.pixels != null) stbi_image_free(self.pixels);
     }
+}
+
+/// Frees a buffer detached from an Image (or any stbi_load allocation).
+pub void freeImagePixels(rawptr pixels)
+{
+    if (pixels != null) stbi_image_free(pixels);
+}
+
+Result<Image, String> _decodeError()
+{
+    const cchar* why = stbi_failure_reason();
+    if (why != null)
+        return Result<Image, String>::Err { .error = String::fromCstr(why) };
+    return Result<Image, String>::Err { .error = String::from("stb_image: decode failed") };
 }
 
 // Decode any stb_image format (PNG, JPEG, BMP, TGA, GIF, HDR, ...) in one
@@ -35,12 +62,20 @@ pub Result<Image, String> loadImage(const cchar* path, i32 wantChannels)
     i32 h = 0;
     i32 c = 0;
     rawptr px = stbi_load(path, &w, &h, &c, wantChannels);
-    if (px == null)
-    {
-        const cchar* why = stbi_failure_reason();
-        if (why != null)
-            return Result<Image, String>::Err { .error = String::fromCstr(why) };
-        return Result<Image, String>::Err { .error = String::from("stb_image: decode failed") };
-    }
+    if (px == null) return _decodeError();
+    return Result<Image, String>::Ok { .value = Image { .pixels = px, .width = w, .height = h, .channels = c } };
+}
+
+// Same decode path for in-memory bytes (asset loaders read through
+// std::fs so runtime paths stay str and never round-trip through cstr).
+pub Result<Image, String> loadImageFromMemory(const rawptr data, i32 len, i32 wantChannels)
+{
+    if (data == null || len <= 0)
+        return Result<Image, String>::Err { .error = String::from("stb_image: empty buffer") };
+    i32 w = 0;
+    i32 h = 0;
+    i32 c = 0;
+    rawptr px = stbi_load_from_memory(data, len, &w, &h, &c, wantChannels);
+    if (px == null) return _decodeError();
     return Result<Image, String>::Ok { .value = Image { .pixels = px, .width = w, .height = h, .channels = c } };
 }

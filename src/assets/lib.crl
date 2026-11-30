@@ -1,1 +1,2 @@
 pub mod registry = use registry;
+pub mod texture = use texture;

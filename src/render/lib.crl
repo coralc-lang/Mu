@@ -7,6 +7,7 @@ pub mod camera = use camera;
 pub mod primitives = use primitives;
 
 pub mod resources = use resources;
+pub mod texture = use texture;
 pub mod extract = use extract;
 pub mod lights = use lights;
 pub mod debug_draw = use debug_draw;

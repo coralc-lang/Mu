@@ -1,0 +1,164 @@
+/* First real asset loader (ROADMAP M5): decode an image with stb_image,
+   register/refcount it in the asset registry, and upload the decoded RGBA
+   pixels as a bgfx texture on first use.
+
+   Payload records live in a static table keyed by registry index. A
+   successful load takes one registry reference; the registry's unload hook
+   frees the pixel buffer and destroys the texture at refcount zero.
+   Decoding is CPU-only (headless-safe); the texture handle appears only
+   when a bgfx device is up. */
+
+import std::fs { readFileToString, IoError };
+import std::string { String };
+import std::result { Result };
+
+use assets::registry {
+    ASSET_TYPE_IMAGE,
+    assetFind, assetRegister, assetAcquire, assetRelease,
+    assetSetData, assetSetUnload
+};
+use stb::wrapper {
+    Image, loadImageFromMemory, freeImagePixels
+};
+use render::texture { textureCreateRGBA8 };
+use render::resources {
+    TextureHandle, INVALID_TEXTURE, defaultRenderResources
+};
+
+const u32 IMAGE_CHANNELS = 4;
+
+/// Decoded, registry-owned image payload. `channels` is the decoded output
+/// channel count (always RGBA8 today), not the source file's channel count.
+pub struct ImageAsset
+{
+    rawptr pixels;
+    u32 width;
+    u32 height;
+    u32 channels;
+    TextureHandle texture;   // INVALID_TEXTURE until uploaded
+    bool alive;
+}
+
+// Bound matches registry ASSET_MAX; must be a literal — the imported
+// ASSET_MAX emitted as `[0]` in the C output and the table wrote into
+// adjacent globals (GAPS.md).
+ImageAsset[1024] MuImageAssets;
+
+void _imageAssetUnload(rawptr data)
+{
+    if (data == null) return;
+    ImageAsset* rec = (ImageAsset*)data;
+    if (rec->texture != INVALID_TEXTURE)
+        defaultRenderResources()->destroyTexture(rec->texture);
+    freeImagePixels(rec->pixels);
+    rec->pixels = null;
+    rec->width = 0;
+    rec->height = 0;
+    rec->channels = 0;
+    rec->texture = INVALID_TEXTURE;
+    rec->alive = false;
+}
+
+Result<ImageAsset*, String> _loadImage(str path)
+{
+    if (path.len == 0)
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: empty path") };
+
+    i32 existing = assetFind(path);
+    if (existing >= 0)
+    {
+        ImageAsset* rec = &MuImageAssets[(u32)existing];
+        if (rec->alive)
+        {
+            if (assetAcquire(path) < 0)
+                return Result<ImageAsset*, String>::Err { .error = String::from("image: acquire failed") };
+            return Result<ImageAsset*, String>::Ok { .value = rec };
+        }
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: path already registered") };
+    }
+
+    Result<String, IoError> file = readFileToString(path);
+    if (!file.isOk())
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: file read failed") };
+    String bytes = file.unwrap();
+    i32 byteCount = (i32)bytes.len;
+    Result<Image, String> decoded = loadImageFromMemory(
+        (const rawptr)bytes.ptr, byteCount, (i32)IMAGE_CHANNELS);
+    if (!decoded.isOk())
+    {
+        String why = decoded.unwrapErr();
+        return Result<ImageAsset*, String>::Err { .error = why };
+    }
+
+    Image img = decoded.unwrap();
+    if (img.width <= 0 || img.height <= 0 || img.width > 65535 || img.height > 65535)
+    {
+        freeImagePixels(img.detach());
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: dimensions unsupported") };
+    }
+
+    i32 idx = assetRegister(path, ASSET_TYPE_IMAGE);
+    if (idx < 0)
+    {
+        freeImagePixels(img.detach());
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: registry full") };
+    }
+
+    ImageAsset* rec = &MuImageAssets[(u32)idx];
+    rec->pixels = img.detach();
+    rec->width = (u32)img.width;
+    rec->height = (u32)img.height;
+    rec->channels = IMAGE_CHANNELS;
+    rec->texture = INVALID_TEXTURE;
+    rec->alive = true;
+    assetSetData(path, (rawptr)rec);
+    assetSetUnload(path, _imageAssetUnload);
+    if (assetAcquire(path) < 0)
+    {
+        _imageAssetUnload((rawptr)rec);
+        return Result<ImageAsset*, String>::Err { .error = String::from("image: acquire failed") };
+    }
+    return Result<ImageAsset*, String>::Ok { .value = rec };
+}
+
+/// Loads (or re-acquires) an image asset. Each successful call adds one
+/// registry reference — pair it with `assetRelease(path)`.
+pub Result<ImageAsset*, String> assetLoadImage(str path)
+{
+    return _loadImage(path);
+}
+
+/// Loads an image and ensures its bgfx texture exists, returning the render
+/// handle. Each successful call adds one registry reference. Fails when the
+/// image cannot be decoded or no bgfx device is up.
+pub Result<TextureHandle, String> assetLoadTexture(str path)
+{
+    Result<ImageAsset*, String> loaded = _loadImage(path);
+    if (!loaded.isOk())
+        return Result<TextureHandle, String>::Err { .error = loaded.unwrapErr() };
+
+    ImageAsset* rec = loaded.unwrap();
+    if (rec->texture != INVALID_TEXTURE)
+        return Result<TextureHandle, String>::Ok { .value = rec->texture };
+
+    TextureHandle tex = textureCreateRGBA8(
+        rec->pixels, (u16)rec->width, (u16)rec->height, 0);
+    if (tex == INVALID_TEXTURE)
+    {
+        assetRelease(path);
+        return Result<TextureHandle, String>::Err { .error = String::from("texture: upload failed") };
+    }
+    rec->texture = tex;
+    return Result<TextureHandle, String>::Ok { .value = tex };
+}
+
+/// Live decoded image table entry for a path/alias, or null when the path is
+/// not a loaded image.
+pub ImageAsset* assetImage(str key)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return null;
+    ImageAsset* rec = &MuImageAssets[(u32)idx];
+    if (!rec->alive) return null;
+    return rec;
+}

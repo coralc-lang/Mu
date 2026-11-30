@@ -13,7 +13,12 @@ pub const u32 ASSET_MAX = 1024;
 /// Caller-chosen type tag (mesh, texture, audio, scene, ...).
 pub typedef AssetType = u32;
 
-/// One registered asset. `data` is loader-owned; the registry never frees.
+pub const AssetType ASSET_TYPE_UNKNOWN = 0;
+pub const AssetType ASSET_TYPE_IMAGE = 1;
+pub const AssetType ASSET_TYPE_TEXTURE = 2;
+
+/// One registered asset. `data` is loader-owned; `unload` (when set) frees
+/// it at refcount zero before the slot clears.
 pub struct AssetEntry
 {
     str path;          // canonical path (dedup key)
@@ -22,6 +27,7 @@ pub struct AssetEntry
     AssetType type;
     u32 refcount;
     rawptr data;
+    void(rawptr) unload;
     bool loaded;       // a loader filled `data`
     bool alive;
 }
@@ -78,6 +84,7 @@ pub i32 assetRegister(str path, AssetType type)
     MuAssets[i].type = type;
     MuAssets[i].refcount = 0;
     MuAssets[i].data = null;
+    MuAssets[i].unload = null;
     MuAssets[i].loaded = false;
     MuAssets[i].alive = true;
     MuAssetCount = MuAssetCount + 1;
@@ -121,9 +128,13 @@ pub i32 assetRelease(str key)
     MuAssets[idx].refcount = MuAssets[idx].refcount - 1;
     if (MuAssets[idx].refcount == 0)
     {
+        void(rawptr) unloadFn = MuAssets[idx].unload;
+        rawptr payload = MuAssets[idx].data;
+        if (unloadFn != null) unloadFn(payload);
         MuAssets[idx].alive = false;
         MuAssets[idx].loaded = false;
         MuAssets[idx].data = null;
+        MuAssets[idx].unload = null;
     }
     return (i32)MuAssets[idx].refcount;
 }
@@ -135,6 +146,16 @@ pub bool assetSetData(str key, rawptr data)
     if (idx < 0) return false;
     MuAssets[idx].data = data;
     MuAssets[idx].loaded = data != null;
+    return true;
+}
+
+/// Loader hook: registers the callback that frees `data` when the entry
+/// reaches refcount zero. Pass null to clear it.
+pub bool assetSetUnload(str key, void(rawptr) unload)
+{
+    i32 idx = assetFind(key);
+    if (idx < 0) return false;
+    MuAssets[idx].unload = unload;
     return true;
 }
 
