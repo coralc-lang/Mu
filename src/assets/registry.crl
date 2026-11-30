@@ -104,6 +104,9 @@ pub u64 assetGuidResolve(str path)
 /// Writes `<path>.guid` with the entry's guid as 16 lowercase hex digits
 /// plus a newline. Import tooling calls this once per source asset;
 /// re-running rewrites the same value. False when `path` is unregistered.
+/// Ordering contract: the guid resolves at register time, so persist
+/// sidecars BEFORE renaming/moving assets — a sidecar written after
+/// registration does not retroactively update the entry.
 pub bool assetGuidPersist(str path)
 {
     i32 idx = assetFind(path);

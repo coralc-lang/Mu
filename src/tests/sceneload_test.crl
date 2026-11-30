@@ -164,6 +164,16 @@ pub void runSceneLoad()
     check(scene4.alive(2), "unknown prefab entity alive");
     check(!colliderStore()->has(2), "unknown prefab bare entity");
 
+    // a non-name token after `prefab` is rejected and its body skipped,
+    // so parsing continues into the next definition
+    str badPrefab = "scene \"B\" version=1 prefab { collider { shape = box } } prefab \"Good\" { } entity \"After\" { }";
+    Scene scene6 = Scene::new(MuLoadEntities, MuLoadAliveIds,
+        MuLoadAlivePos, 32);
+    Result<u32, str> res6 = sceneLoadText(&scene6, badPrefab);
+    check(res6.isOk(), "bad prefab name parse ok");
+    check(res6.unwrap() == 1, "bad prefab skipped, entity loaded");
+    check(scene6.alive(0), "entity after bad prefab alive");
+
     // names that can't appear in the grammar fall back to Entity<slot>
     Option<EntityId> q = scene.create();
     check(q.isSome(), "quote-name entity created");

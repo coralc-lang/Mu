@@ -508,6 +508,11 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Review leftovers** — `_readPrefab` now rejects non-name tokens
+  (ident/string only) and skips the malformed body brace-balanced, so
+  a bad `prefab {` line can't swallow a slot; `assetGuidPersist` doc
+  records the ordering contract (sidecars before renames — guids
+  resolve at register time). Covered by `sceneload_test`.
 - **Flycam tuning cvars** — `flycam.lookSensitivity`,
   `flycam.minSpeed`, `flycam.maxSpeed`, and `flycam.pitchLimitDeg`
   (degrees, converted to radians) join the existing `flycam.speed`;

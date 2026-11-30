@@ -637,6 +637,26 @@ void _applyPrefab(Scene* scene, EntityId id, PrefabDef* def)
 void _readPrefab()
 {
     Tok nameTok = _takeTok();
+    if (nameTok.kind != TK_IDENT && nameTok.kind != TK_STRING)
+    {
+        println("[mu:error] scene: prefab name must be an identifier or string");
+        // skip the malformed definition's brace-balanced body
+        while (_peekTok().kind != TK_LBRACE && _peekTok().kind != TK_EOF)
+            _takeTok();
+        if (_peekTok().kind == TK_LBRACE)
+        {
+            _takeTok();
+            u32 depth = 1;
+            while (depth > 0)
+            {
+                Tok t = _takeTok();
+                if (t.kind == TK_LBRACE) depth = depth + 1;
+                else if (t.kind == TK_RBRACE) depth = depth - 1;
+                else if (t.kind == TK_EOF) break;
+            }
+        }
+        return;
+    }
     str pname = nameTok.text;
 
     PrefabDef* def = _findPrefab(pname);
