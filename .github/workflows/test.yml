@@ -1,0 +1,38 @@
+name: Engine tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  mu-test:
+    name: MU_TEST=1 headless suite (linux-x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # coralc has no releases and no CI of its own; dist/coralc-linux.c is
+      # the only bootstrap artifact. It predates coral.crlb schema=2, so it
+      # can build the compiler (schema=1) but not this repo — the freshly
+      # built compiler is what compiles the engine. See Mu_docs/GAPS.md.
+      - name: Build coralc from source
+        run: |
+          git clone --depth 1 https://github.com/coralc-lang/coralc.git /tmp/coralc
+          mkdir -p "$HOME/.coral/bin"
+          cc -std=gnu11 -O2 -o "$HOME/.coral/bin/coralc" \
+            /tmp/coralc/dist/coralc-linux.c -lm
+          cp -R /tmp/coralc/lib "$HOME/.coral/lib"
+          cd /tmp/coralc/compiler
+          coralc build
+          cp build/coralc "$HOME/.coral/bin/coralc"
+
+      # packaged/*/lib and build/native/*.a are committed, so the link
+      # needs no cmake/native build — only cc for coralc's C backend.
+      - name: Build engine
+        run: coralc build
+
+      - name: Run headless test suite
+        run: MU_TEST=1 ./build/muengine

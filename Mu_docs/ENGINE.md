@@ -458,6 +458,11 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **CI test workflow** — `.github/workflows/test.yml` runs `MU_TEST=1`
+  on every push/PR. coralc has no releases and its `dist/*.c` bootstrap
+  predates `coral.crlb` schema=2, so the workflow compiles the seed
+  compiler, self-compiles `compiler/coral.crlb`, then builds the engine
+  (all native libs are committed under `packaged/` + `build/native/`).
 - **Contact queue policy** — `physics/contacts.crl` gained `ContactStats`
   counters (pushed/dropped/filtered/drained), an explicit drop-newest
   overflow policy, a per-entity watch filter (`contactWatchEnable/Add/

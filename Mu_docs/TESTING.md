@@ -13,6 +13,10 @@ MU_TEST=1 ./build/muengine        # full suite, exits nonzero on failure
 coralc task test                  # same, via build file
 ```
 
+CI: `.github/workflows/test.yml` runs the same suite on every push/PR
+(bootstraps coralc from `coralc-lang/coralc` sources first — see
+`Mu_docs/GAPS.md`).
+
 `MU_TEST=1` runs after `engineInitCore` and exits **before** renderer,
 physics world, scripts, or the game loop start — suites must be fully
 headless (no window, no GPU). Suites that need Jolt bring up their own

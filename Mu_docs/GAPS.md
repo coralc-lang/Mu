@@ -72,6 +72,22 @@ Format per entry:
 - **Status:** workaround-in-place — braces always used for clarity.
 - **Notes:** a lint/dangling-else warning upstream would help.
 
+## `dist/coralc-linux.c` bootstrap predates `coral.crlb` schema=2 — toolchain
+
+- **Where:** `.github/workflows/test.yml` bootstraps coralc by compiling
+  `coralc-lang/coralc@main:dist/coralc-linux.c`, then self-compiling
+  `compiler/coral.crlb` (schema=1) to get a current compiler.
+- **Gap:** the packaged C bootstrap (last regenerated 2026-11-20) cannot
+  parse this repo's `coral.crlb` (`schema = 2`; `target`/`platform`/
+  `link`/`task` blocks → "unknown block name"). No GitHub releases or CI
+  artifacts provide a prebuilt coralc.
+- **Status:** workaround-in-place — CI builds the seed coralc from the C
+  source, uses it to self-compile the compiler from `compiler/` sources,
+  then builds the engine with the result. Adds ~1–2 min to CI.
+- **Notes:** whenever `package.sh` next regenerates `dist/*.c`, the CI
+  can drop the self-compile step. Until then every fresh machine/CI needs
+  this two-stage bootstrap.
+
 ## `.sc` uniform `num` field width vs packaged bgfx — thirdparty ABI
 
 - **Where:** `tools/cook_shaders.cpp` emits u8 `num`; upstream master

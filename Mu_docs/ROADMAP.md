@@ -159,8 +159,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 - [~] Test module: 9 suites / 189 checks headless via `MU_TEST=1`
   (see `Mu_docs/TESTING.md`). Remaining: coverage gaps per lane — each new
   subsystem lands with a suite per the AGENTS.md protocol
-- [ ] Testing: CI wiring — run `MU_TEST=1` in `build-bgfx.yml` (or a new
-  workflow) on every push
+- [x] Testing: CI wiring — `.github/workflows/test.yml` bootstraps coralc
+  (dist C seed → self-compile), builds the engine, runs `MU_TEST=1` on
+  every push/PR. Steps verified locally end-to-end; first Actions run
+  pending
 - [ ] Testing: replay/frame-step debugging hooks (depends on engine lane
   deterministic step API)
 

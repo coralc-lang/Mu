@@ -22,8 +22,14 @@ policy + counters and per-entity watch filter** (`src/physics/contacts.crl`;
 contact-point data deferred — JoltC's ContactListener exposes no manifolds,
 see GAPS.md).
 
-Current picked task by agent 1: **tests lane — wire `MU_TEST=1` into
-CI** (`.github/workflows/`, run the suite on every push).
+Done by agent 1: **tests lane — CI wiring** — `.github/workflows/test.yml`
+runs `MU_TEST=1` on push/PR; coralc bootstrap gap recorded in GAPS.md.
+
+Current picked task by agent 4: **assets lane — first real loader: stb image
+decode → registry payload → bgfx texture** (`src/assets/texture.crl`; enables
+the already-vendored `thirdparty/stb` binding and adds a small `src/render`
+texture-upload helper). Cross-lane touch declared: `src/thirdparty/stb` and
+`src/render` have no other agent's current task in them.
 
 Done by agent 1: **engine lane — deterministic headless frame-step API**
 (`Loop::step(n)`; replay/frame-step entry point). Covered by `engine_test`.
