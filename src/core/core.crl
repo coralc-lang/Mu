@@ -11,7 +11,7 @@ use platform::platform {
 use core::hash { FNV1A_OFFSET_BASIS, FNV1A_PRIME };
 import std::time { nowMonotonic, timespecToF64 };
 import std::ios { println };
-use core::profiler { profBegin, profEnd };
+use core::profiler { profBegin, profEnd, profFramePush };
 
 /// Simulation step used by the fixed-timestep loop.
 pub const f32 FIXED_DT = 1.0f / 60.0f;
@@ -87,6 +87,7 @@ pub struct Loop
     f64 lastTime;
     f64 accumulator;
     f64 worstFrame;
+    f64 lastPresentTime;
     bool running;
     f32 dt;
 
@@ -116,6 +117,7 @@ pub struct Loop
             .lastTime = start,
             .accumulator = 0.0,
             .worstFrame = 0.0,
+            .lastPresentTime = 0.0,
             .running = false,
             .dt = FIXED_DT
         };
@@ -176,6 +178,10 @@ pub struct Loop
         self.renderer->draw(
             self.renderer->ctx, (rawptr)&self.drawList, self.ui);
         profEnd();
+        f64 now = timespecToF64(nowMonotonic());
+        if (self.lastPresentTime > 0.0)
+            profFramePush((now - self.lastPresentTime) * 1000.0);
+        self.lastPresentTime = now;
         self.frameCount++;
         self._logStats();
     }

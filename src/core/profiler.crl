@@ -9,6 +9,8 @@ use core::cvar { cvarGetBool };
 
 pub const u32 PROF_ZONE_MAX = 32;
 pub const u32 PROF_STACK_MAX = 16;
+/// Frame-time history depth: ~4s at 60fps, enough for an overlay plot.
+pub const u32 PROF_FRAME_HISTORY = 240;
 
 /// Accumulated stats for one named zone.
 pub struct ProfZoneStat
@@ -30,6 +32,11 @@ ProfZoneStat[PROF_ZONE_MAX] MuProfZones;
 u32 MuProfZoneCount = 0;
 ProfFrame[PROF_STACK_MAX] MuProfStack;
 u32 MuProfDepth = 0;
+
+/// Per-present frame times in ms, oldest-first ring for plot data.
+f64[PROF_FRAME_HISTORY] MuProfFrameMs;
+u32 MuProfFrameCount = 0;
+u32 MuProfFrameNext = 0;
 
 i32 _zoneIndex(str name)
 {
@@ -89,6 +96,52 @@ pub void profReset()
         MuProfZones[i].calls = 0;
     }
     MuProfDepth = 0;
+}
+
+/// Records one present-to-present frame time in milliseconds. Called by
+/// the loop unconditionally — a ring write is cheap and the overlay wants
+/// history even when zone profiling is off.
+pub void profFramePush(f64 ms)
+{
+    MuProfFrameMs[MuProfFrameNext] = ms;
+    MuProfFrameNext = (MuProfFrameNext + 1) % PROF_FRAME_HISTORY;
+    if (MuProfFrameCount < PROF_FRAME_HISTORY)
+        MuProfFrameCount = MuProfFrameCount + 1;
+}
+
+/// Retained frame samples; i=0 is the oldest in the window.
+pub u32 profFrameCount()
+{
+    return MuProfFrameCount;
+}
+
+/// i-th oldest retained frame time in ms; 0.0 when out of range.
+pub f64 profFrameAt(u32 i)
+{
+    if (i >= MuProfFrameCount) return 0.0;
+    u32 slot = (MuProfFrameNext + PROF_FRAME_HISTORY - MuProfFrameCount + i)
+        % PROF_FRAME_HISTORY;
+    return MuProfFrameMs[slot];
+}
+
+/// Min/max/mean over the retained window. Outputs are untouched when the
+/// window is empty.
+pub void profFrameStats(f64* minMs, f64* maxMs, f64* avgMs)
+{
+    if (MuProfFrameCount == 0) return;
+    f64 lo = profFrameAt(0);
+    f64 hi = lo;
+    f64 sum = 0.0;
+    for (u32 i = 0; i < MuProfFrameCount; i++)
+    {
+        f64 v = profFrameAt(i);
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        sum = sum + v;
+    }
+    if (minMs != null) *minMs = lo;
+    if (maxMs != null) *maxMs = hi;
+    if (avgMs != null) *avgMs = sum / (f64)MuProfFrameCount;
 }
 
 /// Prints the zone table, sorted-ish by total time descending is overkill;

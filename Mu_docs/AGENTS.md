@@ -81,6 +81,10 @@ command registry + exec + history ring + output sink; builtins incl.
 `cvar list|get|set` via new `cvarEach`; covered by `console_test`.
 Text input/overlay still pending (platform IME).
 
+Done by agent 1: **core lane — profiler frame-time history** — 240-sample
+ring fed by `Loop._present` (`profFramePush/At/Stats`); covered by
+`profiler_test`. GPU zones and call graphs remain.
+
 Current picked task by agent 1: **platform lane — mouse capture/clip**
 (SDL relative mouse mode + flycam auto-engage) — committed `bc4a2a9`.
 

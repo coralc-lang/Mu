@@ -44,8 +44,9 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   successful set, case-insensitive, ≤32 watchers). Remaining: console
   command binding (`cvar set` from the debug console once it exists)
 - [~] Profiler (`core/profiler.crl`): named CPU zones gated by
-  `prof.enabled`, teardown dump. Remaining: GPU zones, frame-time plot data,
-  per-zone call graphs
+  `prof.enabled`, teardown dump, frame-time history ring
+  (`profFramePush`/`profFrameAt`/`profFrameStats`, 240 samples fed by
+  `Loop._present`). Remaining: GPU zones, per-zone call graphs
 - [~] Debug console: `core/console.crl` model — command registry, exec
   dispatch, 64-entry history ring, settable output sink, builtins
   (`help`/`echo`/`cvar list|get|set`/`history`) — covered by

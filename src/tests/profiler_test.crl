@@ -1,7 +1,8 @@
 use tests::harness { suiteBegin, suiteEnd, check };
 use core::cvar { cvarAddBool, cvarSetBool, cvarGetBool };
 use core::profiler {
-    profBegin, profEnd, profReset, profDump
+    profBegin, profEnd, profReset, profDump,
+    profFramePush, profFrameCount, profFrameAt, profFrameStats
 };
 
 pub void runProfiler()
@@ -39,6 +40,19 @@ pub void runProfiler()
     profDump();
     profReset();
     cvarSetBool("prof.enabled", false);
+
+    // frame-time plot ring: pushes land oldest->newest, stats cover them
+    u32 fbase = profFrameCount();
+    profFramePush(1.0); profFramePush(2.0); profFramePush(3.0);
+    profFramePush(4.0); profFramePush(5.0);
+    check(profFrameCount() == fbase + 5, "frame history grew");
+    u32 n = profFrameCount();
+    check(profFrameAt(n - 1) == 5.0 && profFrameAt(n - 5) == 1.0,
+        "frame samples ordered oldest to newest");
+    f64 flo = 0.0; f64 fhi = 0.0; f64 favg = 0.0;
+    profFrameStats(&flo, &fhi, &favg);
+    check(fhi >= 5.0 && flo <= fhi && favg > 0.0, "frame stats sane");
+    check(profFrameAt(n + 10) == 0.0, "out-of-range frame read is 0");
 
     suiteEnd();
 }

@@ -458,6 +458,14 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Profiler frame-time history** — `profFramePush`/`profFrameCount`/
+  `profFrameAt`/`profFrameStats` keep a 240-sample ring of
+  present-to-present frame times in ms (oldest-first reads, min/max/avg
+  over the window). `Loop._present` feeds it unconditionally on every
+  drive path — a ring write is cheap and the future stats overlay wants
+  history even with `prof.enabled` off. Deliberately excluded from
+  `Loop::fingerprint` (wall-clock, not sim state). Covered by
+  `profiler_test`.
 - **Debug console model** — `core/console.crl`: fixed-capacity command
   registry (`consoleAddCommand`, case-insensitive), `consoleExec` trims
   + records a 64-entry history ring + dispatches on the first token,
