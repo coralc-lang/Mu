@@ -3,6 +3,15 @@
 Rules for any agent (human or AI) making increments to this engine. Follow
 them literally; they exist because parallel work has collided before.
 
+Done by agent 1: **render lane — frustum culling in `extractDrawList`**
+(sphere-vs-frustum reject before submit). Committed `6b9d238`.
+
+Current picked task by agent 2: **scene lane — entity id recycling with
+generations and dangling-handle safety** (`src/scene/`).
+
+Current picked task (next agent): **tests lane — wire `MU_TEST=1` into
+CI** (`.github/workflows/`, run the suite on every push).
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.
