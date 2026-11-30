@@ -508,6 +508,12 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Frame limiter** — `render.maxFps` cvar (float, 0 = unlimited)
+  drives `Loop.maxFps`; `frame()` paces itself to the frame budget via
+  `_paceUntil` (SDL_Delay for whole ms through new
+  `platformDelayMs`, monotonic spin for the sub-ms tail). Live retune
+  via `loopWatchTiming`. `run()`/`step()` stay uncapped — pacing is an
+  interactive-path concern. Covered by `engine_test`.
 - **Script bridge expansion (batch 1–6)** — `__mu_*` surface grew by
   ~20 exports: scene names both ways (`find_by_name`, `entity_name`,
   `set_name`), `get_local_transform`, component-type enumeration
