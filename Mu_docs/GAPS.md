@@ -165,21 +165,3 @@ Format per entry:
   (AGENTS.md documents the `T[N] name;` rule for globals; locals and
   params follow the same form).
 - **Notes:** cosmetic; the error message already points at the fix.
-
-## Register allocator has no cost model — muc/mulang
-
-- **Where:** compiler trees (`coral`/`mulang`); surfaced as recurring
-  hand-optimizations in engine code (e.g. `ctx64`-style helpers written
-  to dodge expensive codegen patterns, repeated per site instead of
-  fixed once in the backend).
-- **Gap:** the register allocator appears to run its graph-coloring
-  pass unconditionally. Desired policy: graph allocation only at `-O3`
-  **and** only on large functions; linear-scan (or equivalent cheap
-  pass) everywhere else. Compile time and the pressure to hand-tune
-  around codegen both suffer today.
-- **Status:** open — needs backend work in the compiler trees; Mu-side
-  workaround is to keep generated-code hot spots small and avoid
-  patterns that trigger pathological allocation.
-- **Notes:** also track the `ctx64` pattern — every time an agent adds
-  a manual optimization shim for something the compiler should do,
-  note it here so the backend fix can retire the shim.
