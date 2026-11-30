@@ -249,7 +249,7 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
         sunRot = Quat::fromAxisAngle(axis.scale(1.0f / axisLen), angle);
     }
     if (_demoSpawnLight(scene, LIGHT_DIRECTIONAL,
-            Vec3::new(1.0f, 0.96f, 0.9f), 1.2f,
+            Vec3::new(1.0f, 0.96f, 0.9f), 2.0f,
             Vec3::zero(), sunRot) == NIL)
     {
         println("[mu:error] demo: sun light entity failed");

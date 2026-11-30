@@ -16,6 +16,10 @@ layout(std140, binding = 0) uniform U {
 
 const float PI = 3.14159265359;
 
+vec3 albedo() {
+    return u.uBaseColor.rgb;
+}
+
 // uMaterial.x: metallic [0,1], uMaterial.y: roughness [0,1].
 // GGX/Smith/cook-torrance BRDF; radiance already includes distance
 // attenuation for point lights (pass 1.0 for the directional light).
@@ -28,19 +32,26 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, float atten) {
     float vdh = max(dot(V, H), 0.0);
     float metallic = clamp(u.uMaterial.x, 0.0, 1.0);
     float roughness = clamp(u.uMaterial.y, 0.001, 1.0);
-    vec3 albedo = u.uBaseColor.rgb * (0.85 + 0.15 * mod(floor(v_texcoord0.x * 8.0) + floor(v_texcoord0.y * 8.0), 2.0));
-    vec3 diffuse = albedo * (1.0 - metallic) / 3.14159265;
-    vec3 f0 = mix(vec3(0.04), albedo, metallic);
-    return (diffuse + f0 * roughness) * radiance * ndl * atten;
+    vec3 alb = albedo();
+    vec3 diffuse = alb * (1.0 - metallic) / PI;
+    vec3 f0 = mix(vec3(0.04), alb, metallic);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float dTerm = a2 / (PI * dd * dd);
+    float k = (roughness + 1.0);
+    k = (k * k) / 8.0;
+    float gTerm = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
+    vec3 fTerm = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
+    vec3 spec = dTerm * gTerm * fTerm / max(4.0 * ndl * ndv, 1e-4);
+    return (diffuse + spec) * radiance * ndl * atten;
 }
 
 void main() {
     vec3 N = normalize(v_normal);
     vec3 V = normalize(u.uViewPos.xyz - v_world);
     vec3 L = normalize(u.uLightDir.xyz);
-    float checker = mod(floor(v_texcoord0.x * 8.0) + floor(v_texcoord0.y * 8.0), 2.0);
-    vec3 albedo = u.uBaseColor.rgb * (0.85 + 0.15 * checker);
-    vec3 light = albedo * u.uLightColor.rgb * 0.03;
+    vec3 light = albedo() * u.uLightColor.rgb * 0.10;
     light += shade(N, V, L, u.uLightColor.rgb, 1.0);
     for (int i = 0; i < 4; i++) {
         if (u.uPointPos[i].w <= 0.0) continue;

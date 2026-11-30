@@ -175,15 +175,19 @@ void _pushGridVert(u32 rows, u32 cols, u32 i, u32 j)
     else
     {
         f32 phi = 3.14159265f * (f32)i / (f32)rows;
-        f32 sp = F32::sqrt(1.0f - phi * phi);
-        pos = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), phi);
-        n = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), phi);
+        f32 sp = F32::sin(phi);
+        f32 cz = F32::cos(phi);
+        pos = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), cz);
+        n = Vec3::new(sp * F32::cos(theta), sp * F32::sin(theta), cz);
         uv = Vec2::new((f32)j / (f32)cols, (f32)i / (f32)rows);
     }
     _pushVert(pos, n, uv);
 }
 
-void _pushGridIndices(u32 rows, u32 cols, u32 baseV)
+// flip=true reverses winding for surfaces whose ring i sits above ring i+1
+// (the sphere's pole-to-pole parameterization); cylinder-style grids where
+// ring i is below i+1 take the default order.
+void _pushGridIndices(u32 rows, u32 cols, u32 baseV, bool flip)
 {
     for (u32 i = 0; i < rows; i++)
     {
@@ -193,28 +197,65 @@ void _pushGridIndices(u32 rows, u32 cols, u32 baseV)
             u32 b = baseV + i * cols + ((j + 1) % cols);
             u32 c = baseV + (i + 1) * cols + ((j + 1) % cols);
             u32 d = baseV + (i + 1) * cols + j;
-            _pushIndex(a);
-            _pushIndex(b);
-            _pushIndex(c);
-            _pushIndex(a);
-            _pushIndex(c);
-            _pushIndex(d);
+            if (flip)
+            {
+                _pushIndex(a);
+                _pushIndex(c);
+                _pushIndex(b);
+                _pushIndex(a);
+                _pushIndex(d);
+                _pushIndex(c);
+            }
+            else
+            {
+                _pushIndex(a);
+                _pushIndex(b);
+                _pushIndex(c);
+                _pushIndex(a);
+                _pushIndex(c);
+                _pushIndex(d);
+            }
         }
     }
 }
 
-void _fillSphere(u32 baseV, u32 baseI)
+void _fillSphere(u32 rows, u32 cols, u32 baseV, u32 baseI)
 {
     PrimVCnt = baseV;
     PrimICnt = baseI;
-    for (u32 i = 0; i <= 6; i++)
+    for (u32 i = 0; i <= rows; i++)
     {
-        for (u32 j = 0; j < 12; j++)
+        for (u32 j = 0; j < cols; j++)
         {
-            _pushGridVert(6, 12, i, j);
+            _pushGridVert(rows, cols, i, j);
         }
     }
-    _pushGridIndices(6, 12, baseV);
+    _pushGridIndices(rows, cols, baseV, true);
+}
+
+// Hemisphere cap for the capsule: radius 0.5 centered at (0,0,zc), opening
+// toward -dir*zc so its equator ring meets the cylinder end. rows span pole
+// to equator; normals point away from the cap center.
+void _fillCap(u32 rows, u32 cols, u32 baseV, u32 baseI, f32 zc, f32 dir,
+    bool flip)
+{
+    PrimVCnt = baseV;
+    PrimICnt = baseI;
+    for (u32 i = 0; i <= rows; i++)
+    {
+        f32 phi = 1.5707963f * (f32)i / (f32)rows;
+        for (u32 j = 0; j < cols; j++)
+        {
+            f32 theta = 6.2831853f * (f32)j / (f32)cols;
+            f32 sp = F32::cos(phi);
+            f32 z = zc + dir * 0.5f * F32::sin(phi);
+            Vec3 n = Vec3::new(sp * F32::cos(theta),
+                sp * F32::sin(theta), dir * F32::cos(phi));
+            _pushVert(Vec3::new(0.5f * n.x, 0.5f * n.y, z), n,
+                Vec2::new((f32)j / (f32)cols, (f32)i / (f32)rows));
+        }
+    }
+    _pushGridIndices(rows, cols, baseV, flip);
 }
 
 pub MeshHandle primitiveCube()
@@ -261,32 +302,32 @@ pub MeshHandle primitivePlane()
 
 pub MeshHandle primitiveSphere()
 {
-    _fillSphere(0, 0);
-    return _primUpload(84, 432);
+    _fillSphere(12, 24, 0, 0);
+    return _primUpload(13 * 24, 12 * 24 * 6);
 }
 
 pub MeshHandle primitiveCapsule()
 {
     PrimVCnt = 0;
     PrimICnt = 0;
-    // cylinder body: 5 rings x 12 segments
-    for (u32 k = 0; k < 5; k++)
+    // cylinder body: 7 rings x 16 segments, z in [-1, 1], radius 0.5
+    for (u32 k = 0; k < 7; k++)
     {
-        f32 z = -1.0f + 2.0f * (f32)k / 4.0f;
-        for (u32 j = 0; j < 12; j++)
+        f32 z = -1.0f + 2.0f * (f32)k / 6.0f;
+        for (u32 j = 0; j < 16; j++)
         {
-            f32 theta = 6.2831853f * (f32)j / 12.0f;
+            f32 theta = 6.2831853f * (f32)j / 16.0f;
             Vec3 pos = Vec3::new(0.5f * F32::cos(theta), 0.5f * F32::sin(theta), z);
             Vec3 n = Vec3::new(F32::cos(theta), F32::sin(theta), 0.0f);
-            Vec2 uv = Vec2::new((f32)j / 12.0f, (f32)k / 4.0f);
+            Vec2 uv = Vec2::new((f32)j / 16.0f, (f32)k / 6.0f);
             _pushVert(pos, n, uv);
         }
     }
-    _pushGridIndices(4, 12, 0);
-    // sphere caps: 288 cylinder indices, then 432 per cap
-    _fillSphere(60, 288);
-    _fillSphere(144, 720);
-    return _primUpload(228, 1152);
+    _pushGridIndices(6, 16, 0, false);
+    // hemisphere caps (radius 0.5) seated on the cylinder ends at z=+-1
+    _fillCap(8, 16, 112, 576, 1.0f, 1.0f, false);
+    _fillCap(8, 16, 256, 1344, -1.0f, -1.0f, true);
+    return _primUpload(7 * 16 + 2 * 9 * 16, 6 * 16 * 6 + 2 * 8 * 16 * 6);
 }
 
 /* Primitive kind ids stored in MeshRenderer.prim. 0 = no primitive; the
