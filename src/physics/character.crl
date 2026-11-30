@@ -4,7 +4,10 @@
 
 use math::math { Vec3, Quat, RVec3 };
 use scene::scene { Entity, EntityId, NIL, entityIndex };
-use physics::world { PhysicsWorld, Character, CharacterConfig, WORLD_CHAR_CAP };
+use physics::world {
+    PhysicsWorld, Character, CharacterConfig, WORLD_CHAR_CAP,
+    defaultCharacterConfig
+};
 use physics::layers {
     hasLayer, objectLayerFor, LayerFilters,
     layerFilters, layerFiltersReady, destroyLayerFilters
@@ -19,17 +22,12 @@ use thirdparty::jolt {
     JoltC_CharacterVirtual_GetGroundVelocity, JoltC_CharacterVirtual_GetGroundBodyID, BODY_ID_INVALID
 };
 
-/// Sensible human-scale defaults (about 1.8 m tall, 70 kg).
+/// Sensible human-scale defaults (about 1.8 m tall, 70 kg). Single source
+/// of truth lives in physics::world so PhysicsWorld.charDefaults and cvar
+/// overrides share it.
 pub CharacterConfig characterConfig()
 {
-    return CharacterConfig {
-        .radius = 0.35f,
-        .halfHeight = 0.55f,
-        .maxSlopeAngle = 0.8726646f,
-        .mass = 70.0f,
-        .maxStrength = 100.0f,
-        .layer = 0
-    };
+    return defaultCharacterConfig();
 }
 
 // Vec3 and RVec3 share a layout; this keeps the conversion explicit at the

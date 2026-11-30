@@ -41,6 +41,10 @@ pub struct RigidBody
     i32 motionType;
     f32 mass;
     Vec3 linearVelocity;
+    // -1 = inherit the world's physics.friction/restitution defaults;
+    // >= 0 overrides per body (see physicslink + setBodyMaterial).
+    f32 friction;
+    f32 restitution;
 }
 
 pub struct Collider

@@ -165,3 +165,16 @@ Format per entry:
   (AGENTS.md documents the `T[N] name;` rule for globals; locals and
   params follow the same form).
 - **Notes:** cosmetic; the error message already points at the fix.
+
+## `f32` field `==` float literal promotes to `f64` — language
+
+- **Where:** `src/tests/physics_test.crl` — `world.defaultConvexRadius
+  == 0.05f` and `world.charDefaults.radius == 0.35f` failed while
+  printing the expected values; `== 0.5f` and `== 70.0f` passed.
+- **Gap:** comparing an `f32` against a float literal promotes the
+  field to `f64`, so non-dyadic values never compare equal
+  (0.05f → 0.050000000745… ≠ 0.05). Silent wrong-answer, not an error.
+- **Status:** workaround-in-place — compare via `F32::abs(a - b) <
+  eps` (see physics_test tuning checks).
+- **Notes:** any f32/f64 mixed `==` has this hazard; a same-type
+  literal or an `f32`-typed expected variable would also work.

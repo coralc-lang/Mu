@@ -18,9 +18,10 @@ use scene::components {
 use math::math { Vec3 };
 use physics::world { PhysicsWorld };
 use physics::body {
-    addBox, addSphere, setLinearVelocity, bodyExists, destroyBody
+    addBox, addSphere, setLinearVelocity, setBodyMaterial, bodyExists,
+    destroyBody
 };
-use physics::character { characterCreate, characterConfig, characterExists };
+use physics::character { characterCreate, characterExists };
 import std::ios { println };
 
 /// Creates physics representations for every live scene entity that
@@ -36,6 +37,7 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
     {
         EntityId id = scene->aliveIds[i];
         if (!scene->alive(id)) continue;
+
         // character component wins: it is itself a physics object.
         // Dedup is per-representation so an entity that gains a
         // character component after already having a body still gets
@@ -46,7 +48,9 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
         {
             if (characterExists(world, id)) continue;
             if (bodyExists(world, id)) destroyBody(world, id);
-            var cfg = characterConfig();
+            // world->charDefaults carries the physics.character.* cvar
+            // preset; the component only overrides capsule dimensions.
+            var cfg = world->charDefaults;
             cfg.radius = ch->radius;
             cfg.halfHeight = ch->height * 0.5f;
             cfg.layer = 0;
@@ -63,11 +67,15 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
 
         bool dynamic = false;
         Vec3 velocity = Vec3::zero();
+        f32 friction = -1.0f;
+        f32 restitution = -1.0f;
         if (rigidBodyStore()->has(id))
         {
             RigidBody* body = (RigidBody*)rigidBodyStore()->get(id).unwrap();
             dynamic = body->motionType == BODY_DYNAMIC;
             velocity = body->linearVelocity;
+            friction = body->friction;
+            restitution = body->restitution;
         }
 
         Result<u32, str> added;
@@ -88,6 +96,12 @@ pub u32 sceneApplyPhysics(Scene* scene, PhysicsWorld* world)
             made = made + 1;
             if (dynamic && (velocity.x != 0.0f || velocity.y != 0.0f || velocity.z != 0.0f))
                 setLinearVelocity(world, id, velocity);
+            // negative component fields inherit the world defaults that
+            // body creation already used; explicit values override live.
+            if (friction >= 0.0f || restitution >= 0.0f)
+                setBodyMaterial(world, id,
+                    friction >= 0.0f ? friction : world->defaultFriction,
+                    restitution >= 0.0f ? restitution : world->defaultRestitution);
         }
         else
             println("[mu] physics: body spawn failed for slot {}", entityIndex(id));

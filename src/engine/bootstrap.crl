@@ -16,11 +16,13 @@
 use core::core { Loop, logInfo, logError, loopWatchTiming, FIXED_DT };
 use core::cvar {
     cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr, cvarDump, cvarCount,
-    cvarGetBool
+    cvarGetBool, cvarGetFloat, cvarGetInt, cvarFind, cvarWatch
 };
 use core::profiler { profDump };
 use math::math { Vec3 };
-use physics::world { physicsWorld, physicsSystem, start, stop };
+use physics::world {
+    PhysicsWorld, physicsWorld, physicsSystem, start, stop, setGravity
+};
 use physics::contacts { contactListenerInstall, contactListenerRemove };
 use engine::physicslink { sceneApplyPhysics };
 use physics::body { destroyBody };
@@ -104,6 +106,24 @@ pub void engineInitCore()
     cvarAddFloat("engine.fixedDt", FIXED_DT);
     cvarAddFloat("engine.maxFrameTime", 0.25f);
     cvarAddFloat("engine.statsInterval", 1.0f);
+    // Physics tuning (Mu_docs/HARDCODING.md): read once at world start,
+    // gravity is also live-tunable via watchers in engineInitPhysics.
+    cvarAddFloat("physics.gravityX", 0.0f);
+    cvarAddFloat("physics.gravityY", -9.81f);
+    cvarAddFloat("physics.gravityZ", 0.0f);
+    cvarAddInt("physics.maxBodyPairs", 1024);
+    cvarAddInt("physics.maxContactConstraints", 1024);
+    cvarAddInt("physics.tempAllocMB", 16);
+    cvarAddInt("physics.jobThreads", -1);
+    cvarAddInt("physics.collisionSteps", 1);
+    cvarAddFloat("physics.friction", 0.5f);
+    cvarAddFloat("physics.restitution", 0.0f);
+    cvarAddFloat("physics.convexRadius", 0.05f);
+    cvarAddFloat("character.radius", 0.35f);
+    cvarAddFloat("character.halfHeight", 0.55f);
+    cvarAddFloat("character.maxSlopeDeg", 50.0f);
+    cvarAddFloat("character.mass", 70.0f);
+    cvarAddFloat("character.maxStrength", 100.0f);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
     {
@@ -121,15 +141,86 @@ pub void engineInitScript()
     scriptLoadConfigured();
 }
 
+/// Positive-int cvar or fallback; sizes must never be zero.
+i32 _cvarPositive(str name, i32 fallback)
+{
+    if (cvarFind(name) < 0) return fallback;
+    i32 v = cvarGetInt(name);
+    return v > 0 ? v : fallback;
+}
+
+/// Float cvar or fallback; used for values where zero is meaningful
+/// (gravity axes) so no positivity guard.
+f32 _cvarFloatOr(str name, f32 fallback)
+{
+    if (cvarFind(name) < 0) return fallback;
+    return cvarGetFloat(name);
+}
+
+Vec3 _gravityFromCvars()
+{
+    return Vec3::new(
+        _cvarFloatOr("physics.gravityX", 0.0f),
+        _cvarFloatOr("physics.gravityY", -9.81f),
+        _cvarFloatOr("physics.gravityZ", 0.0f));
+}
+
+/// Any physics.gravity* change rebuilds the vector and pushes it into
+/// Jolt live (setGravity is a no-op pre-start, applied at init instead).
+void _onGravityCvar(rawptr ctx, str name)
+{
+    setGravity((PhysicsWorld*)ctx, _gravityFromCvars());
+}
+
+/// Copies the physics.*/character.* cvars into the world record. Init-time
+/// only: solver sizes and the job system can't change after Jolt starts;
+/// gravity/friction/restitution defaults apply live or at body creation.
+pub void engineApplyPhysicsCvars()
+{
+    MuPhysics.maxBodyPairs = (u32)_cvarPositive("physics.maxBodyPairs", 1024);
+    MuPhysics.maxContactConstraints =
+        (u32)_cvarPositive("physics.maxContactConstraints", 1024);
+    MuPhysics.tempAllocBytes =
+        (u32)_cvarPositive("physics.tempAllocMB", 16) * 1024u * 1024u;
+    if (cvarFind("physics.jobThreads") >= 0)
+        MuPhysics.jobThreads = cvarGetInt("physics.jobThreads");
+    MuPhysics.collisionSteps =
+        _cvarPositive("physics.collisionSteps", 1);
+    MuPhysics.defaultFriction =
+        _cvarFloatOr("physics.friction", 0.5f);
+    MuPhysics.defaultRestitution =
+        _cvarFloatOr("physics.restitution", 0.0f);
+    MuPhysics.defaultConvexRadius =
+        _cvarFloatOr("physics.convexRadius", 0.05f);
+    MuPhysics.charDefaults.radius =
+        _cvarFloatOr("character.radius", 0.35f);
+    MuPhysics.charDefaults.halfHeight =
+        _cvarFloatOr("character.halfHeight", 0.55f);
+    MuPhysics.charDefaults.maxSlopeAngle =
+        _cvarFloatOr("character.maxSlopeDeg", 50.0f) * 0.0174533f;
+    MuPhysics.charDefaults.mass =
+        _cvarFloatOr("character.mass", 70.0f);
+    MuPhysics.charDefaults.maxStrength =
+        _cvarFloatOr("character.maxStrength", 100.0f);
+}
+
 /// Physics: Jolt world with engine gravity; bodies are backed by
 /// MuPhysicsBodies and synced from the scene every sim tick.
 pub void engineInitPhysics()
 {
     MuPhysics = physicsWorld(MuPhysicsBodies, ENGINE_PHYSICS_CAPACITY);
-    if (!start(&MuPhysics, &MuScene, Vec3::new(0.0f, -9.81f, 0.0f)))
+    engineApplyPhysicsCvars();
+    Vec3 gravity = _gravityFromCvars();
+    if (!start(&MuPhysics, &MuScene, gravity))
     {
         logError("physics: Jolt start failed");
         return;
+    }
+    for (u32 i = 0; i < 3; i++)
+    {
+        str axis = i == 0 ? "physics.gravityX" : (i == 1 ? "physics.gravityY" : "physics.gravityZ");
+        if (cvarFind(axis) >= 0)
+            cvarWatch(axis, (rawptr)&MuPhysics, _onGravityCvar);
     }
     contactListenerInstall(&MuPhysics);
     sceneApplyPhysics(&MuScene, &MuPhysics);

@@ -53,6 +53,21 @@ pub struct CharacterConfig
     u32 layer;
 }
 
+/// The stock character preset (about 1.8 m tall, 70 kg). `characterConfig`
+/// and `PhysicsWorld.charDefaults` both derive from this so cvar overrides
+/// and direct callers share one source of truth.
+pub CharacterConfig defaultCharacterConfig()
+{
+    return CharacterConfig {
+        .radius = 0.35f,
+        .halfHeight = 0.55f,
+        .maxSlopeAngle = 0.8726646f,
+        .mass = 70.0f,
+        .maxStrength = 100.0f,
+        .layer = 0
+    };
+}
+
 /// A live character handle plus the cached state gameplay reads each
 /// frame. Canonical instances live in `PhysicsWorld.characters`; use
 /// `characterFor` to get a drivable pointer instead of a detached copy.
@@ -88,6 +103,17 @@ pub struct PhysicsWorld
     Character[WORLD_CHAR_CAP] characters;
     u32 charCount;
     Vec3 gravity;
+    // Runtime tuning, seeded with engine defaults; bootstrap feeds these
+    // from physics.* cvars before start(). See Mu_docs/HARDCODING.md.
+    u32 maxBodyPairs;
+    u32 maxContactConstraints;
+    u32 tempAllocBytes;
+    i32 jobThreads;        // -1 = Jolt auto-detect (hardware_concurrency)
+    i32 collisionSteps;
+    f32 defaultFriction;
+    f32 defaultRestitution;
+    f32 defaultConvexRadius;
+    CharacterConfig charDefaults;
     bool joltReady;
     bool started;
 }
@@ -162,6 +188,15 @@ pub PhysicsWorld physicsWorld(BodyRecord* records, u32 capacity)
         .capacity = capacity,
         .count = 0,
         .gravity = Vec3::new(0.0f, -9.81f, 0.0f),
+        .defaultConvexRadius = 0.05f,
+        .charDefaults = defaultCharacterConfig(),
+        .maxBodyPairs = 1024,
+        .maxContactConstraints = 1024,
+        .tempAllocBytes = 16u * 1024u * 1024u,
+        .jobThreads = -1,
+        .collisionSteps = 1,
+        .defaultFriction = 0.5f,
+        .defaultRestitution = 0.0f,
         .joltReady = false,
         .started = false
     };
@@ -206,8 +241,8 @@ pub bool start(PhysicsWorld* world, Scene* scene, Vec3 gravity)
     world->joltReady = true;
     println("[mu] physics: JoltC initialized");
 
-    world->temp = JoltC_TempAllocator_Create(16u * 1024u * 1024u);
-    world->jobs = JoltC_JobSystemThreadPool_Create(2048, 8, 1);
+    world->temp = JoltC_TempAllocator_Create(world->tempAllocBytes);
+    world->jobs = JoltC_JobSystemThreadPool_Create(2048, 8, world->jobThreads);
     world->objectFilter = layerObjectFilter();
     world->broadPhase = layerBroadPhase(&world->layers);
 
@@ -218,7 +253,9 @@ pub bool start(PhysicsWorld* world, Scene* scene, Vec3 gravity)
         stop(world);
         return false;
     }
-    println("[mu] physics: temp=16MiB jobs=2048 threads=8");
+    println("[mu] physics: temp={}B jobs=2048 threads={} pairs={} contacts={}",
+        world->tempAllocBytes, world->jobThreads,
+        world->maxBodyPairs, world->maxContactConstraints);
 
     world->broadPhaseFilter = layerBroadPhaseFilter(world->broadPhase);
     if (world->broadPhaseFilter == null)
@@ -238,7 +275,7 @@ pub bool start(PhysicsWorld* world, Scene* scene, Vec3 gravity)
 
     JoltC_PhysicsSystem_Init(
         world->system, world->capacity,
-        0, 1024, 1024, world->broadPhase,
+        0, world->maxBodyPairs, world->maxContactConstraints, world->broadPhase,
         world->broadPhaseFilter,
         world->objectFilter
     );
@@ -329,7 +366,8 @@ pub u32 step(PhysicsWorld* world, f32 dt)
     if (world == null || !world->started) return 0;
     if (dt <= 0.0f) return world->count;
 
-    u32 error = JoltC_PhysicsSystem_Update(world->system, dt, 1, world->temp, world->jobs);
+    u32 error = JoltC_PhysicsSystem_Update(world->system, dt,
+        world->collisionSteps, world->temp, world->jobs);
     if (error != 0) return world->count;
 
     for (u32 i = 0; i < world->count; i++)
@@ -351,4 +389,16 @@ pub u32 step(PhysicsWorld* world, f32 dt)
 pub void physicsSystem(rawptr ctx, f32 dt)
 {
     step((PhysicsWorld*)ctx, dt);
+}
+
+/// Updates gravity on a live (or pending) world. Safe before `start` —
+/// the value is stored and applied during init; after `start` it pushes
+/// straight into Jolt so cvar changes take effect mid-run.
+pub bool setGravity(PhysicsWorld* world, Vec3 gravity)
+{
+    if (world == null) return false;
+    world->gravity = gravity;
+    if (world->started && world->system != null)
+        JoltC_PhysicsSystem_SetGravity(world->system, gravity);
+    return true;
 }

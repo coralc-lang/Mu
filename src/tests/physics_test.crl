@@ -28,14 +28,14 @@ use thirdparty::jolt {
 };
 use thirdparty::jolt { MOTOR_STATE_VELOCITY };
 use physics::world {
-    PhysicsWorld, physicsWorld, start, stop, step, BodyRecord,
+    PhysicsWorld, physicsWorld, start, stop, step, setGravity, BodyRecord,
     configureLayers
 };
 use physics::layers { setLayerMask };
 use physics::body {
     addBox, addBoxOnLayer, addBoxNoSleep, addTriggerSphere,
-    addKinematicBox, setLinearVelocity, bodyIsAwake, bodyWake, bodyExists,
-    destroyBody
+    addKinematicBox, setLinearVelocity, setBodyMaterial, bodyIsAwake,
+    bodyWake, bodyExists, destroyBody
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -95,6 +95,35 @@ pub void runPhysics()
     check(addTriggerSphere(&world, te, 2.0f, 0).isOk(),
         "trigger sphere body");
     check(world.count == 3, "three body records");
+
+    // tuning fields: physicsWorld seeds engine defaults that bootstrap
+    // overwrites from physics.* cvars; setGravity/setBodyMaterial are the
+    // live-update paths.
+    // tuning fields: physicsWorld seeds engine defaults that bootstrap
+    // overwrites from physics.* cvars; setGravity/setBodyMaterial are the
+    // live-update paths. Float fields compare via F32::abs — f32 != f64
+    // promotion makes literal == unreliable for non-dyadic values.
+    check(F32::abs(world.defaultFriction - 0.5f) < 0.0001f,
+        "world friction default");
+    check(F32::abs(world.defaultRestitution - 0.0f) < 0.0001f,
+        "world restitution default");
+    check(F32::abs(world.defaultConvexRadius - 0.05f) < 0.0001f,
+        "world convex radius default");
+    check(world.collisionSteps == 1, "world collision steps default");
+    check(world.jobThreads == -1, "world job threads auto default");
+    check(F32::abs(world.charDefaults.radius - 0.35f) < 0.0001f
+        && F32::abs(world.charDefaults.mass - 70.0f) < 0.0001f,
+        "char defaults preset");
+    check(setGravity(&world, Vec3::new(0.0f, -1.0f, 0.0f)),
+        "setGravity live update");
+    check(world.gravity.y == -1.0f, "gravity stored on world");
+    check(setGravity(&world, Vec3::new(0.0f, -9.81f, 0.0f)),
+        "gravity restored");
+    check(setBodyMaterial(&world, be, 0.9f, 0.0f),
+        "setBodyMaterial on live body");
+    check(!setBodyMaterial(&world, 9999, 0.9f, 0.0f),
+        "setBodyMaterial rejects unknown entity");
+    check(!setGravity(null, Vec3::zero()), "setGravity null world");
 
     // step 2 simulated seconds; box must fall and rest on the ground
     f32 boxY = 4.0f;

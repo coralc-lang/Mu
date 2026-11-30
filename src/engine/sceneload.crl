@@ -495,6 +495,10 @@ void _bodyKeys(RigidBody* b)
         }
         else if (key.text.len >= 4 && key.text.ptr[0] == 'm')
             b->mass = v.num;
+        else if (key.text.len >= 8 && key.text.ptr[0] == 'f')
+            b->friction = v.num;
+        else if (key.text.len >= 11 && key.text.ptr[0] == 'r')
+            b->restitution = v.num;
         else if (key.text.len >= 8 && key.text.ptr[0] == 'v')
         {
             f32 vy = _numAfterEquals(); f32 vz = _numAfterEquals();
@@ -516,6 +520,8 @@ void _readRigidBody(EntityId id)
         b->motionType = BODY_STATIC;
         b->mass = 1.0f;
         b->linearVelocity = Vec3::zero();
+        b->friction = -1.0f;
+        b->restitution = -1.0f;
     }
     _bodyKeys(b);
     _accept(TK_RBRACE);
@@ -527,6 +533,8 @@ void _readPrefabBody(PrefabDef* def)
     def->body.motionType = BODY_STATIC;
     def->body.mass = 1.0f;
     def->body.linearVelocity = Vec3::zero();
+    def->body.friction = -1.0f;
+    def->body.restitution = -1.0f;
     _bodyKeys(&def->body);
     _accept(TK_RBRACE);
 }

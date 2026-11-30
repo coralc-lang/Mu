@@ -17,6 +17,8 @@ use thirdparty::jolt {
     JoltC_BodyInterface_CreateAndAddBody,
     JoltC_BodyInterface_DestroyBody,
     JoltC_BodyInterface_SetLinearVelocity,
+    JoltC_BodyInterface_SetFriction,
+    JoltC_BodyInterface_SetRestitution,
     JoltC_BodyInterface_ActivateBody,
     JoltC_BodyInterface_IsActive,
     JoltC_BodyInterface_ResetSleepTimer,
@@ -25,7 +27,7 @@ use thirdparty::jolt {
     JoltC_Shape_Release
 };
 
-Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i32 motion, u32 layer, bool sensor, bool allowSleep)
+Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i32 motion, u32 layer, bool sensor, bool allowSleep, f32 friction, f32 restitution)
 {
     if (world == null || !world->started)
         return Result<u32, str>::Err { .error = "physics: world not started" };
@@ -59,9 +61,8 @@ Result<u32, str> _addShape(PhysicsWorld* world, EntityId entity, Shape shape, i3
         return Result<u32, str>::Err { .error = "physics: body settings creation failed" };
     }
 
-    // Conservative defaults for now; per-material tuning comes later.
-    JoltC_BodyCreationSettings_SetFriction(settings, 0.5f);
-    JoltC_BodyCreationSettings_SetRestitution(settings, 0.0f);
+    JoltC_BodyCreationSettings_SetFriction(settings, friction);
+    JoltC_BodyCreationSettings_SetRestitution(settings, restitution);
     if (sensor) JoltC_BodyCreationSettings_SetIsSensor(settings, 1);
     if (!allowSleep) JoltC_BodyCreationSettings_SetAllowSleeping(settings, 0);
 
@@ -92,16 +93,16 @@ pub Result<u32, str> addBoxOnLayer(PhysicsWorld* world, EntityId entity, Vec3 ha
 {
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
-    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, motion, layer, false, true);
+    Shape shape = JoltC_BoxShape_Create(halfExtent, world->defaultConvexRadius);
+    return _addShape(world, entity, shape, motion, layer, false, true, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Creates a kinematic box: moved only by setLinearVelocity, never by
 /// forces — the moving-platform primitive characters can ride.
 pub Result<u32, str> addKinematicBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent)
 {
-    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, MOTION_KINEMATIC, 0, false, true);
+    Shape shape = JoltC_BoxShape_Create(halfExtent, world->defaultConvexRadius);
+    return _addShape(world, entity, shape, MOTION_KINEMATIC, 0, false, true, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Creates a sphere body on layer 0.
@@ -116,7 +117,7 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, motion, layer, false, true);
+    return _addShape(world, entity, shape, motion, layer, false, true, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Creates a static box trigger: it reports contacts but never collides.
@@ -124,15 +125,15 @@ pub Result<u32, str> addSphereOnLayer(PhysicsWorld* world, EntityId entity, f32 
 /// contactEntityIsSensor to tell trigger pairs apart.
 pub Result<u32, str> addTriggerBox(PhysicsWorld* world, EntityId entity, Vec3 halfExtent, u32 layer)
 {
-    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true);
+    Shape shape = JoltC_BoxShape_Create(halfExtent, world->defaultConvexRadius);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Creates a static sphere trigger (see addTriggerBox).
 pub Result<u32, str> addTriggerSphere(PhysicsWorld* world, EntityId entity, f32 radius, u32 layer)
 {
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true);
+    return _addShape(world, entity, shape, MOTION_STATIC, layer, true, true, world->defaultFriction, world->defaultRestitution);
 }
 
 i32 _find(PhysicsWorld* world, EntityId entity)
@@ -166,6 +167,20 @@ pub bool bodyExists(PhysicsWorld* world, EntityId entity)
     return _find(world, entity) >= 0;
 }
 
+/// Overrides friction/restitution on a live body (Jolt allows changing
+/// both post-creation). Per-body material without respawning.
+pub bool setBodyMaterial(PhysicsWorld* world, EntityId entity,
+    f32 friction, f32 restitution)
+{
+    i32 index = _find(world, entity);
+    if (index < 0) return false;
+    JoltC_BodyInterface_SetFriction(world->bodies,
+        world->records[index].body, friction);
+    JoltC_BodyInterface_SetRestitution(world->bodies,
+        world->records[index].body, restitution);
+    return true;
+}
+
 /// Overwrites the linear velocity of an entity's body.
 pub bool setLinearVelocity(PhysicsWorld* world, EntityId entity, Vec3 velocity)
 {
@@ -181,8 +196,8 @@ pub Result<u32, str> addBoxNoSleep(PhysicsWorld* world, EntityId entity, Vec3 ha
 {
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
-    Shape shape = JoltC_BoxShape_Create(halfExtent, 0.05f);
-    return _addShape(world, entity, shape, motion, 0, false, false);
+    Shape shape = JoltC_BoxShape_Create(halfExtent, world->defaultConvexRadius);
+    return _addShape(world, entity, shape, motion, 0, false, false, world->defaultFriction, world->defaultRestitution);
 }
 
 /// Sphere variant of addBoxNoSleep.
@@ -191,7 +206,7 @@ pub Result<u32, str> addSphereNoSleep(PhysicsWorld* world, EntityId entity, f32 
     i32 motion = MOTION_STATIC;
     if (dynamic) motion = MOTION_DYNAMIC;
     Shape shape = JoltC_SphereShape_Create(radius);
-    return _addShape(world, entity, shape, motion, 0, false, false);
+    return _addShape(world, entity, shape, motion, 0, false, false, world->defaultFriction, world->defaultRestitution);
 }
 
 /// True while Jolt is actively simulating the body. Sleeping bodies are

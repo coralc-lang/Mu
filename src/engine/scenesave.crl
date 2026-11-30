@@ -197,6 +197,8 @@ void _writeRigidBody(String* out, EntityId id)
     out->appendView("\n");
     _kvF32(out, "mass", b->mass);
     _kvVec3(out, "velocity", b->linearVelocity);
+    _kvF32(out, "friction", b->friction);
+    _kvF32(out, "restitution", b->restitution);
     _pad(out, 1);
     out->appendView("}\n");
 }
