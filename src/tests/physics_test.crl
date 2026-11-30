@@ -42,7 +42,10 @@ use physics::queries {
 };
 use physics::vehicle {
     VehicleDesc, vehicleCreate, vehicleDrive, vehicleThrottle,
-    vehicleDestroy, vehicleWheelCount, defaultVehicleDesc
+    vehicleDestroy, vehicleWheelCount, defaultVehicleDesc,
+    vehicleWheelSteer, vehicleWheelSetSteer, vehicleWheelSpin,
+    vehicleWheelSetSpin, vehicleWheelRotation, vehicleWheelHasContact,
+    vehicleWheelSuspension, vehicleWheelContactNormal
 };
 use physics::contacts {
     contactListenerInstall, contactListenerRemove, contactDrain,
@@ -870,6 +873,20 @@ pub void runPhysics()
     VehicleDesc vdesc = defaultVehicleDesc();
     check(vehicleCreate(&world, ve, &vdesc), "vehicle created");
     check(vehicleWheelCount(&world, ve) == 4, "vehicle has 4 wheels");
+    // per-wheel API: steer set/get roundtrip, bounds-checked accessors
+    check(vehicleWheelSetSteer(&world, ve, 0, 0.3f), "wheel steer set");
+    check(F32::abs(vehicleWheelSteer(&world, ve, 0) - 0.3f) < 0.001f,
+        "wheel steer reads back");
+    check(vehicleWheelSetSteer(&world, ve, 99, 0.3f) == false,
+        "wheel steer rejects bad index");
+    check(vehicleWheelSpin(&world, ve, 0) == 0.0f, "wheel spin starts zero");
+    check(vehicleWheelSetSpin(&world, ve, 2, 5.0f), "wheel spin set");
+    check(F32::abs(vehicleWheelSpin(&world, ve, 2) - 5.0f) < 0.001f,
+        "wheel spin reads back");
+    check(vehicleWheelSuspension(&world, ve, 0) > 0.0f,
+        "wheel suspension queryable");
+    check(vehicleWheelContactNormal(&world, ve, 0).lengthSq() < 0.01f,
+        "airborne wheel normal is zero");
     check(vehicleDrive(&world, ve, 1.0f, 0.0f, 0.0f, 0.0f),
         "vehicle drive input accepted");
     f32 vz0 = scene.entities[entityIndex(ve)].local.position.z;
@@ -881,6 +898,25 @@ pub void runPhysics()
     Vec3 vpos = scene.entities[entityIndex(ve)].local.position;
     check(vpos.z - vz0 > 0.5f, "vehicle drove forward");
     check(vpos.y > 0.2f && vpos.y < 2.0f, "vehicle stayed on ground");
+    // after driving: at least one wheel reports ground contact with a
+    // unit normal; driven wheels accumulate rotation
+    bool anyContact = false;
+    for (u32 wi = 0; wi < 4; wi++)
+        if (vehicleWheelHasContact(&world, ve, wi)) anyContact = true;
+    check(anyContact, "wheels report ground contact");
+    check(F32::abs(vehicleWheelRotation(&world, ve, 2)) > 0.1f,
+        "driven wheel rotation accumulates");
+    check(vehicleWheelSuspension(&world, ve, 0) > 0.0f &&
+        vehicleWheelSuspension(&world, ve, 0) <= vdesc.suspensionMax + 0.01f,
+        "suspension length within travel");
+    for (u32 wi = 0; wi < 4; wi++)
+    {
+        if (!vehicleWheelHasContact(&world, ve, wi)) continue;
+        Vec3 wnorm = vehicleWheelContactNormal(&world, ve, wi);
+        check(F32::abs(wnorm.length() - 1.0f) < 0.01f,
+            "contact normal is unit length");
+        break;
+    }
     check(vehicleDestroy(&world, ve), "vehicle detached");
     check(vehicleWheelCount(&world, ve) == 0, "vehicle gone after destroy");
     check(vehicleThrottle(&world, ve, 1.0f) == false,

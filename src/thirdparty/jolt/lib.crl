@@ -400,6 +400,7 @@ pub extern f32 JoltC_DistanceConstraint_GetMaxDistance(const Constraint constrai
 
 pub typedef WheelSettings = rawptr;
 pub typedef WheelSettingsWV = rawptr;
+pub typedef Wheel = rawptr;
 pub typedef VehicleConstraint = rawptr;
 pub typedef VehicleController = rawptr;
 pub typedef WheeledVehicleController = rawptr;
@@ -458,6 +459,16 @@ pub extern VehicleConstraint JoltC_VehicleConstraint_Create(Body body, const Veh
 pub extern Constraint JoltC_VehicleConstraint_AsConstraint(VehicleConstraint vc);
 pub extern void JoltC_VehicleConstraint_Destroy(VehicleConstraint vc);
 pub extern u32 JoltC_VehicleConstraint_GetWheelsCount(VehicleConstraint vc);
+pub extern Wheel JoltC_VehicleConstraint_GetWheel(VehicleConstraint vc, u32 index);
+pub extern f32 JoltC_Wheel_GetSteerAngle(const Wheel wheel);
+pub extern void JoltC_Wheel_SetSteerAngle(Wheel wheel, f32 value);
+pub extern f32 JoltC_Wheel_GetAngularVelocity(const Wheel wheel);
+pub extern void JoltC_Wheel_SetAngularVelocity(Wheel wheel, f32 value);
+pub extern f32 JoltC_Wheel_GetRotationAngle(const Wheel wheel);
+pub extern CBool JoltC_Wheel_HasContact(const Wheel wheel);
+pub extern f32 JoltC_Wheel_GetSuspensionLength(const Wheel wheel);
+pub extern Vec3 JoltC_Wheel_GetContactNormal(const Wheel wheel);
+pub extern RVec3 JoltC_Wheel_GetContactPosition(const Wheel wheel);
 pub extern VehicleController JoltC_VehicleConstraint_GetController(VehicleConstraint vc);
 pub extern void JoltC_PhysicsSystem_AddVehicleStepListener(PhysicsSystem system, VehicleConstraint vc);
 pub extern void JoltC_PhysicsSystem_RemoveVehicleStepListener(PhysicsSystem system, VehicleConstraint vc);

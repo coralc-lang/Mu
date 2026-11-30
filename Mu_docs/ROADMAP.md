@@ -137,8 +137,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   lifecycle (tracked in the world's vehicle table, cleaned in `stop()`).
   Gotcha encoded: Jolt leaves `mVehicleCollisionTester` null — a ray
   tester on the chassis' object layer is mandatory or `OnStep` segfaults.
-  Covered by `physics_test` (attach, wheel count, drive input). Remaining:
-  per-wheel tuning API, trailers/tracked vehicles
+  Per-wheel API: steer/spin get+set, rotation, contact state,
+  suspension length, contact normal (`vehicleWheel*`). Covered by
+  `physics_test` (attach, wheel count, drive input, per-wheel state).
+  Remaining: trailers/tracked vehicles, per-wheel drive/brake split
 - [~] Gameplay: Jolt character controller (`physics/character.crl` over
   CharacterVirtual) — create/move/jump/teleport/ground-state API;
   `physics_test` covers landing, walking, wall blocking, jump, stairs

@@ -10,7 +10,7 @@ import std::ios { println };
 use math::math { Vec3 };
 use scene::scene { EntityId, entityIndex };
 use thirdparty::jolt {
-    VehicleConstraint, Constraint, Body,
+    VehicleConstraint, Constraint, Body, Wheel,
     WheelSettings, WheelSettingsWV, VehicleController,
     WheeledVehicleController, WheeledVehicleControllerSettings,
     VehicleConstraintSettings, VehicleDifferentialSettings, SpringSettings,
@@ -38,6 +38,11 @@ use thirdparty::jolt {
     JoltC_VehicleConstraint_Create, JoltC_VehicleConstraint_AsConstraint,
     JoltC_VehicleConstraint_Destroy,
     JoltC_VehicleConstraint_GetWheelsCount,
+    JoltC_VehicleConstraint_GetWheel,
+    JoltC_Wheel_GetSteerAngle, JoltC_Wheel_SetSteerAngle,
+    JoltC_Wheel_GetAngularVelocity, JoltC_Wheel_SetAngularVelocity,
+    JoltC_Wheel_GetRotationAngle, JoltC_Wheel_HasContact,
+    JoltC_Wheel_GetSuspensionLength, JoltC_Wheel_GetContactNormal,
     JoltC_VehicleConstraint_GetController,
     JoltC_PhysicsSystem_AddVehicleStepListener,
     JoltC_PhysicsSystem_RemoveVehicleStepListener,
@@ -308,4 +313,89 @@ pub u32 vehicleWheelCount(PhysicsWorld* world, EntityId entity)
     WorldVehicle* v = worldVehicleFind(world, entity);
     if (v == null) return 0;
     return JoltC_VehicleConstraint_GetWheelsCount(v->vc);
+}
+
+/// Wheel handle for `index`, or null when the entity has no vehicle or
+/// the index is out of range.
+Wheel _wheelFor(PhysicsWorld* world, EntityId entity, u32 index)
+{
+    WorldVehicle* v = worldVehicleFind(world, entity);
+    if (v == null) return null;
+    if (index >= JoltC_VehicleConstraint_GetWheelsCount(v->vc))
+        return null;
+    return JoltC_VehicleConstraint_GetWheel(v->vc, index);
+}
+
+/// Front-wheel steer angle in radians. Returns 0 when unavailable.
+pub f32 vehicleWheelSteer(PhysicsWorld* world, EntityId entity, u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return 0.0f;
+    return JoltC_Wheel_GetSteerAngle(w);
+}
+
+/// Overrides the wheel's steer angle directly (bypasses the controller's
+/// steering input — useful for scripted alignment or crash recovery).
+pub bool vehicleWheelSetSteer(PhysicsWorld* world, EntityId entity,
+    u32 index, f32 radians)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return false;
+    JoltC_Wheel_SetSteerAngle(w, radians);
+    return true;
+}
+
+/// Wheel spin rate in radians/second.
+pub f32 vehicleWheelSpin(PhysicsWorld* world, EntityId entity, u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return 0.0f;
+    return JoltC_Wheel_GetAngularVelocity(w);
+}
+
+/// Overrides the wheel's angular velocity (e.g. crash rollback).
+pub bool vehicleWheelSetSpin(PhysicsWorld* world, EntityId entity,
+    u32 index, f32 radiansPerSec)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return false;
+    JoltC_Wheel_SetAngularVelocity(w, radiansPerSec);
+    return true;
+}
+
+/// Accumulated wheel rotation in radians.
+pub f32 vehicleWheelRotation(PhysicsWorld* world, EntityId entity,
+    u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return 0.0f;
+    return JoltC_Wheel_GetRotationAngle(w);
+}
+
+/// True while the wheel's suspension ray touches a body.
+pub bool vehicleWheelHasContact(PhysicsWorld* world, EntityId entity,
+    u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return false;
+    return JoltC_Wheel_HasContact(w) != 0;
+}
+
+/// Current suspension length in metres (max length when airborne).
+pub f32 vehicleWheelSuspension(PhysicsWorld* world, EntityId entity,
+    u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return 0.0f;
+    return JoltC_Wheel_GetSuspensionLength(w);
+}
+
+/// World-space contact normal of the wheel, or Vec3::zero() when the
+/// wheel is airborne / unavailable.
+pub Vec3 vehicleWheelContactNormal(PhysicsWorld* world, EntityId entity,
+    u32 index)
+{
+    Wheel w = _wheelFor(world, entity, index);
+    if (w == null) return Vec3::zero();
+    return JoltC_Wheel_GetContactNormal(w);
 }

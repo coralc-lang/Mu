@@ -508,6 +508,14 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Vehicle per-wheel API** — `physics/vehicle.crl` gained
+  `vehicleWheelSteer`/`SetSteer`, `vehicleWheelSpin`/`SetSpin`,
+  `vehicleWheelRotation`, `vehicleWheelHasContact`,
+  `vehicleWheelSuspension`, `vehicleWheelContactNormal` over JoltC's
+  `VehicleConstraint_GetWheel` + `Wheel_*` accessors (wheel handles
+  are borrowed — valid while the constraint lives). Test note: wheel
+  contact is per-wheel bookkeeping, so assertions aggregate across
+  the four wheels rather than pinning one index.
 - **Physics query visualizers** — `physicsdebug.crl` gained
   `physicsDebugRay`/`physicsDebugSphereCast`/`physicsDebugOverlap`:
   each runs the real narrow-phase query and draws the result
