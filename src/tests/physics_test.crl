@@ -49,7 +49,13 @@ use physics::contacts {
     contactEventIsTrigger, contactEntityIsSensor,
     contactStats, contactInject, contactPointDrain,
     contactWatchEnable, contactWatchAdd, contactWatchRemove, contactWatchClear,
-    ContactEvent, ContactStats, ContactPointEvent, CONTACT_ADDED, CONTACT_QUEUE_CAP
+    ContactEvent, ContactStats, ContactPointEvent, CONTACT_ADDED,
+    CONTACT_PERSISTED, CONTACT_REMOVED, CONTACT_QUEUE_CAP
+};
+use engine::contactboard {
+    contactBoardUpdate, contactBoardPairCount, contactBoardHas,
+    contactBoardTouching, contactBoardTouchingFor, contactBoardClear,
+    BoardTouch
 };
 use scene::scene { Scene, Entity, EntityId, entityIndex };
 use scene::components {
@@ -225,6 +231,36 @@ pub void runPhysics()
     contactStats(&s5);
     check(s5.drained == s4.drained + (u64)drained,
         "drain counter matches copies");
+
+    // contact board: per-step fan-out into queryable storage. The ring
+    // is empty here, so injected pairs are the only snapshot content.
+    contactBoardClear();
+    contactInject(be, ge, CONTACT_ADDED);
+    contactInject(te, ue, CONTACT_PERSISTED);
+    contactBoardUpdate();
+    check(contactBoardPairCount() == 2, "board snapshots step events");
+    check(contactBoardHas(be, ge), "board has added pair");
+    check(contactBoardHas(ge, be), "board pair match is unordered");
+    check(!contactBoardHas(be, te), "board rejects absent pair");
+    check(contactBoardTouching(be, ge), "added pair enters touch set");
+    check(!contactBoardTouching(te, ue),
+        "persisted-only pair not touching");
+
+    contactInject(be, ge, CONTACT_PERSISTED);
+    contactBoardUpdate();
+    check(contactBoardTouching(be, ge), "persisted keeps touch set");
+
+    BoardTouch[8] touches;
+    u32 tn = contactBoardTouchingFor(be, &touches[0], 8);
+    check(tn == 1, "touchingFor lists entity pairs");
+    if (tn == 1)
+        check((touches[0].a == be && touches[0].b == ge) ||
+            (touches[0].a == ge && touches[0].b == be),
+            "touchingFor pair endpoints");
+
+    contactInject(be, ge, CONTACT_REMOVED);
+    contactBoardUpdate();
+    check(!contactBoardTouching(be, ge), "removed pair leaves touch set");
 
     // joints: point pulls bodies together, fixed weld holds position,
     // hinge/slider create with the right subtypes, remove/enable work

@@ -28,6 +28,7 @@ use engine::physicslink { sceneApplyPhysics };
 use physics::body { destroyBody };
 use physics::character { Character, characterFor, characterDestroy };
 use engine::physicsdebug { physicsDebugDraw };
+use engine::contactboard { contactBoardUpdate, contactBoardClear };
 use platform::platform {
     platformInit, platformShutdown, platformSdlWindow,
     platformNativeWindow, platformNativeDisplay, platformNativeType,
@@ -440,6 +441,7 @@ pub void engineLoadSceneFile()
 pub void enginePhysicsStep(rawptr ctx, f32 dt)
 {
     physicsSystem(ctx, dt);
+    contactBoardUpdate();
     if (cvarGetBool("debug.physics"))
         physicsDebugDraw(&MuScene);
 }
@@ -474,6 +476,7 @@ pub void engineTeardown()
     logInfo("engine: shutting down");
     if (cvarGetBool("prof.enabled")) profDump();
     contactListenerRemove(MuPhysics.system);
+    contactBoardClear();
     stop(&MuPhysics);
     scriptShutdown();
     println("[mu] engine: script host released");

@@ -6,4 +6,5 @@ pub mod sceneload = use sceneload;
 pub mod scenesave = use scenesave;
 pub mod physicslink = use physicslink;
 pub mod physicsdebug = use physicsdebug;
+pub mod contactboard = use contactboard;
 pub mod main = use main;

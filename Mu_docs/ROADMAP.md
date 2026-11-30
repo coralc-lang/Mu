@@ -118,8 +118,10 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
   `ContactManifold` normal + world contact points land in a second
   entity-pair ring drained via `contactPointDrain`, point counters in
   `ContactStats`. Triggers via `addTriggerBox`/`addTriggerSphere` +
-  `contactEventIsTrigger`. Remaining: per-frame drain fan-out into
-  scene arrays
+  `contactEventIsTrigger`. `engine/contactboard.crl` fans the rings
+  out per sim tick into a queryable snapshot + persistent touching
+  set (`contactBoardTouching`/`TouchingFor`); `physicsdebug` reads the
+  board instead of draining the ring itself
 - [~] Physics: joints (`physics/joints.crl`) — point/fixed/hinge/slider/
   distance/spring via JoltC constraints, world-space anchors,
   enable/remove/subtype queries; per-joint live tuning (hinge angle/

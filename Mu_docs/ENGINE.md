@@ -508,6 +508,18 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Contact board (per-step fan-out)** — `engine/contactboard.crl`:
+  `enginePhysicsStep` now calls `contactBoardUpdate()` after every
+  `physicsSystem` tick, draining both contact rings into a stable
+  snapshot (`contactBoardPairAt`/`PointAt`) regardless of
+  `debug.physics`. A persistent touching-pair set folds ADDED/REMOVED
+  across steps so `contactBoardTouching(a,b)` answers "touching now?"
+  while `contactBoardHas` answers "touched this step?";
+  `contactBoardTouchingFor` lists an entity's partners. Overflow is
+  counted (`contactBoardTouchStats`); `contactBoardClear` runs at
+  teardown. `physicsdebug` consumes the board instead of draining the
+  ring — queue pressure no longer depends on the debug cvar.
+  `physics_test` covers snapshot/touch-set lifecycle via `contactInject`.
 - **`.scene` character blocks + component-slot zeroing** — the
   `Character` component grew to the full tuning set (radius, height,
   speed, slope, mass, strength, layer) and `sceneload` parses

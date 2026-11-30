@@ -1,0 +1,154 @@
+/* Per-step contact fan-out: `enginePhysicsStep` calls contactBoardUpdate
+   once per sim tick, draining the physics contact rings into a stable
+   snapshot that gameplay, debug draw, and scripts can query without
+   racing the producer ring. The board also maintains a persistent
+   touching-pair set: ADDED inserts, REMOVED deletes, PERSISTED is a
+   no-op, so `contactBoardTouching` answers "are these touching now?"
+   across steps rather than "did they touch this step?". */
+
+use physics::contacts {
+    ContactEvent, ContactPointEvent, contactDrain, contactPointDrain,
+    CONTACT_ADDED, CONTACT_REMOVED
+};
+use scene::scene { EntityId };
+
+/// Latest-step event snapshot capacity. Overflow keeps the newest
+/// events only insofar as contactDrain's own ring cap allows; pairs
+/// beyond this are still reflected in the touching set.
+pub const u32 BOARD_PAIR_CAP = 1024;
+pub const u32 BOARD_POINT_CAP = 512;
+/// Persistent touching-set capacity.
+pub const u32 BOARD_TOUCH_CAP = 4096;
+
+ContactEvent[BOARD_PAIR_CAP] MuBoardPairs;
+u32 MuBoardPairCount = 0;
+ContactPointEvent[BOARD_POINT_CAP] MuBoardPoints;
+u32 MuBoardPointCount = 0;
+
+pub struct BoardTouch
+{
+    EntityId a;
+    EntityId b;
+}
+BoardTouch[BOARD_TOUCH_CAP] MuBoardTouch;
+u32 MuBoardTouchCount = 0;
+
+u64 MuBoardTouchInserts = 0;
+u64 MuBoardTouchRemoves = 0;
+u64 MuBoardTouchOverflows = 0;
+
+bool _pairEq(EntityId a, EntityId b, EntityId x, EntityId y)
+{
+    return (a == x && b == y) || (a == y && b == x);
+}
+
+u32 _touchFind(EntityId a, EntityId b)
+{
+    for (u32 i = 0; i < MuBoardTouchCount; i++)
+        if (_pairEq(MuBoardTouch[i].a, MuBoardTouch[i].b, a, b))
+            return i;
+    return BOARD_TOUCH_CAP;
+}
+
+/// Drains this step's contact events into the board, replacing last
+/// step's snapshot and folding ADDED/REMOVED into the touching set.
+/// Call once per sim tick after the physics step.
+pub void contactBoardUpdate()
+{
+    MuBoardPairCount = contactDrain(&MuBoardPairs[0], BOARD_PAIR_CAP);
+    MuBoardPointCount = contactPointDrain(&MuBoardPoints[0], BOARD_POINT_CAP);
+
+    for (u32 i = 0; i < MuBoardPairCount; i++)
+    {
+        ContactEvent* ev = &MuBoardPairs[i];
+        if (ev->kind == CONTACT_ADDED)
+        {
+            if (_touchFind(ev->a, ev->b) != BOARD_TOUCH_CAP) continue;
+            if (MuBoardTouchCount >= BOARD_TOUCH_CAP)
+            {
+                MuBoardTouchOverflows++;
+                continue;
+            }
+            MuBoardTouch[MuBoardTouchCount].a = ev->a;
+            MuBoardTouch[MuBoardTouchCount].b = ev->b;
+            MuBoardTouchCount++;
+            MuBoardTouchInserts++;
+        }
+        else if (ev->kind == CONTACT_REMOVED)
+        {
+            u32 idx = _touchFind(ev->a, ev->b);
+            if (idx == BOARD_TOUCH_CAP) continue;
+            MuBoardTouch[idx] = MuBoardTouch[MuBoardTouchCount - 1];
+            MuBoardTouchCount--;
+            MuBoardTouchRemoves++;
+        }
+    }
+}
+
+/// Events captured in the latest step's snapshot.
+pub u32 contactBoardPairCount() { return MuBoardPairCount; }
+pub u32 contactBoardPointCount() { return MuBoardPointCount; }
+
+/// Pair snapshot entry; null when out of range.
+pub ContactEvent* contactBoardPairAt(u32 i)
+{
+    if (i >= MuBoardPairCount) return null;
+    return &MuBoardPairs[i];
+}
+
+/// Point snapshot entry; null when out of range.
+pub ContactPointEvent* contactBoardPointAt(u32 i)
+{
+    if (i >= MuBoardPointCount) return null;
+    return &MuBoardPoints[i];
+}
+
+/// True when the pair appears in the latest step's snapshot (any kind).
+pub bool contactBoardHas(EntityId a, EntityId b)
+{
+    for (u32 i = 0; i < MuBoardPairCount; i++)
+        if (_pairEq(MuBoardPairs[i].a, MuBoardPairs[i].b, a, b))
+            return true;
+    return false;
+}
+
+/// True when the pair is currently touching — persists across steps
+/// until a REMOVED event arrives. Order-insensitive.
+pub bool contactBoardTouching(EntityId a, EntityId b)
+{
+    return _touchFind(a, b) != BOARD_TOUCH_CAP;
+}
+
+/// Copies up to `capacity` currently-touching pairs involving `entity`
+/// into `out` (unordered, deduplicated). Returns the count written.
+pub u32 contactBoardTouchingFor(EntityId entity,
+    BoardTouch* out, u32 capacity)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < MuBoardTouchCount && n < capacity; i++)
+    {
+        if (MuBoardTouch[i].a != entity && MuBoardTouch[i].b != entity)
+            continue;
+        out[n].a = MuBoardTouch[i].a;
+        out[n].b = MuBoardTouch[i].b;
+        n++;
+    }
+    return n;
+}
+
+/// Touching-set health: inserts/removes/overflows since boot.
+pub void contactBoardTouchStats(u64* inserts, u64* removes, u64* overflows)
+{
+    if (inserts != null) *inserts = MuBoardTouchInserts;
+    if (removes != null) *removes = MuBoardTouchRemoves;
+    if (overflows != null) *overflows = MuBoardTouchOverflows;
+}
+
+/// Clears the touching set without touching the snapshot (scene/world
+/// teardown path).
+pub void contactBoardClear()
+{
+    MuBoardPairCount = 0;
+    MuBoardPointCount = 0;
+    MuBoardTouchCount = 0;
+}
