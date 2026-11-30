@@ -955,8 +955,11 @@ debug draw → GUID/deps → coverage → character registry)
 - **MeshRenderer.prim** — entities declare `PRIM_CUBE/PLANE/SPHERE/CAPSULE`;
   `primMesh()` lazily caches primitive meshes at extract time.
 - **Lighting** — `render/lights.crl` extracts scene `Light` components into
-  the frame uniform block; `lit_cube` does directional + 4-point Blinn-Phong
-  (unrolled uniforms; array uniforms work on rebuilt bgfx).
+  the frame uniform block; `lit_cube` shades directional + 4-point lights
+  with a metallic/roughness GGX/Smith/cook-torrance BRDF. `uMaterial`
+  (metallic, roughness) is set per draw from `MaterialRecord`; diffuse
+  scales by `1-metallic`, specular F0 mixes 0.04→albedo. (unrolled
+  uniforms; array uniforms work on rebuilt bgfx).
 - **C API dump** — `tools/dump_api.py` parses `__mu_*` exports + signatures
   from `src/script/*.crl` → `api/muengine_api.{h,json}`.
 - **Coral `mu` lib split** (coral repo): `lib/mu/runtime.crl` →

@@ -156,9 +156,11 @@ Checkbox legend: `[x]` done · `[~]` partially done (reason on the line) ·
 ## Lane: render — `src/render/` (active)
 
 - [~] Lighting (`render/lights.crl` + `lit_cube`): directional + 4 point
-  lights extracted from scene `Light` components; Blinn-Phong.
-  Remaining: tangents, physically based shading baseline (metallic/
-  roughness already modeled on `MaterialRecord`, not yet consumed by shader)
+  lights extracted from scene `Light` components; `lit_cube` is now
+  metallic/roughness PBR (GGX/Smith/cook-torrance) fed by the
+  `uMaterial` uniform from `MaterialRecord` factors — windowed visual
+  verification pending. Remaining: tangents, texture sampling
+  (baseColor/normal/metallicRoughness slots exist, not yet bound)
 - [~] Debug draw (`render/debug_draw.crl`): `debugLine`/`debugBox`/
   `debugAxes`/`debugGrid` via transient buffers + own cooked shader.
   Collider wireframes + new-contact flashes shipped via
