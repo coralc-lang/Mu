@@ -128,6 +128,12 @@ Done by agent 2: **assets lane — dependency graph** (`assets/registry.crl`):
 `assetDependency`; canonical-path edges, dedup, cap. Eviction remains.
 Covered by `assets_test`.
 
+Open (unclaimed, compiler trees — not a Mu lane): **register allocator
+cost model** — graph coloring should run only at `-O3` on large
+functions, linear scan elsewhere; and audit `ctx64`-style manual
+optimization shims that keep getting re-invented per site instead of
+being fixed once in the backend. See `GAPS.md` entry.
+
 ## Repos and boundaries
 
 - **This repo** (`/home/cerie/Documents/Mu`, branch `main`): the engine.
@@ -170,6 +176,12 @@ limitation you hit while working belongs in **`Mu_docs/GAPS.md`** — add
 an entry in the format shown there in the same commit as the workaround.
 Never fix compiler/library bugs inside this repo; record them and move
 on.
+
+**Caveats must be written down, not just reported.** Any workaround,
+known issue, deferred verification, or "watch out for X" you discover
+belongs in `GAPS.md`, `ROADMAP.md`, `ENGINE.md`, or `TESTING.md` in the
+same commit — a caveat that only lives in chat or a commit message gets
+forgotten and re-discovered expensively later.
 
 ## The increment protocol
 
