@@ -458,6 +458,12 @@ Deferred features, kept here so they are not forgotten:
 
 ## 18. Implementation log
 
+- **Loop timing cvars** — `engine.fixedDt`, `engine.maxFrameTime`, and
+  `engine.statsInterval` are registered in `engineInitCore`;
+  `Loop::new` adopts them (falling back to the 1/60, 0.25 s, 1 s
+  defaults when absent or non-positive) and `loopWatchTiming` retunes a
+  live loop on `cvar set`. `Loop` gained `maxFrameTime`/`statsInterval`
+  fields replacing the file-scope constants.
 - **Physics spawn dedup + character registry** — `PhysicsWorld` gained a
   `Character[64]` table keyed by entity: `characterCreate` rejects
   duplicate entities and stores the canonical `Character` (structs moved

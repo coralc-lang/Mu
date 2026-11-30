@@ -13,7 +13,7 @@
      engineTeardown      — reverse-order shutdown
 */
 
-use core::core { Loop, logInfo, logError };
+use core::core { Loop, logInfo, logError, loopWatchTiming, FIXED_DT };
 use core::cvar {
     cvarAddBool, cvarAddInt, cvarAddFloat, cvarAddStr, cvarDump, cvarCount,
     cvarGetBool
@@ -86,6 +86,9 @@ pub void engineInitCore()
     cvarAddBool("render.frustumCulling", true);
     cvarAddBool("debug.physics", false);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
+    cvarAddFloat("engine.fixedDt", FIXED_DT);
+    cvarAddFloat("engine.maxFrameTime", 0.25f);
+    cvarAddFloat("engine.statsInterval", 1.0f);
     Option<String> dumpCvars = get("MU_CVARS");
     if (dumpCvars.isSome() && dumpCvars.unwrap().len > 0)
     {
@@ -264,6 +267,7 @@ pub void engineRunLoop(bool demoStarted)
 {
     MuLoop = Loop::new(
         &MuScene, &MuRenderer, (rawptr)&MuPhysics, enginePhysicsStep);
+    loopWatchTiming(&MuLoop);
     MuLoop.scriptCtx = scriptContext();
     MuLoop.scriptUpdate = scriptUpdate;
     if (demoStarted)

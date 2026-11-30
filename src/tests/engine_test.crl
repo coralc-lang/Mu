@@ -2,7 +2,8 @@ use tests::harness { suiteBegin, suiteEnd, check };
 use math::math { Vec3 };
 use scene::scene { Scene, Entity, EntityId, Transform };
 use render::render { Renderer, nullRenderer };
-use core::core { Loop };
+use core::core { Loop, loopWatchTiming, FIXED_DT };
+use core::cvar { cvarAddFloat, cvarSetFloat };
 
 Entity[8] MuEngineEntities;
 EntityId[8] MuEngineAliveIds;
@@ -14,6 +15,9 @@ u32[8] MuEngineAlivePos2;
 u64 MuEngineTestPhysicsCalls = 0;
 u64 MuTickHookCalls = 0;
 u64 MuTickHookLastTick = 0;
+// Static so cvar watchers installed by the timing checks never hold a
+// pointer into dead stack storage after the suite returns.
+pub Loop MuEngineLoopC;
 
 void _countPhysics(rawptr ctx, f32 dt)
 {
@@ -110,6 +114,31 @@ pub void runEngine()
     loopB.step(1);
     check(loopA.fingerprint() != loopB.fingerprint(),
         "divergent runs fingerprint differ");
+
+    // Timing cvars: Loop::new picks up registered values, watchers
+    // retune a live loop, and non-positive values fall back to defaults.
+    cvarAddFloat("engine.fixedDt", FIXED_DT);
+    cvarAddFloat("engine.maxFrameTime", 0.25f);
+    cvarAddFloat("engine.statsInterval", 1.0f);
+    cvarSetFloat("engine.fixedDt", 0.5f);
+    cvarSetFloat("engine.maxFrameTime", 0.75f);
+    cvarSetFloat("engine.statsInterval", 2.0f);
+    Scene sceneC = Scene::new(MuEngineEntities, MuEngineAliveIds,
+        MuEngineAlivePos, 8);
+    Renderer rendererC = nullRenderer();
+    MuEngineLoopC = Loop::new(&sceneC, &rendererC, null, _countPhysics);
+    Loop* loopC = &MuEngineLoopC;
+    check(loopC->dt == 0.5f, "loop adopts engine.fixedDt cvar");
+    check(loopC->maxFrameTime == 0.75, "loop adopts maxFrameTime cvar");
+    check(loopC->statsInterval == 2.0, "loop adopts statsInterval cvar");
+    loopWatchTiming(loopC);
+    cvarSetFloat("engine.fixedDt", 0.25f);
+    check(loopC->dt == 0.25f, "fixedDt watcher retunes live loop");
+    cvarSetFloat("engine.fixedDt", 0.0f);
+    check(loopC->dt == FIXED_DT, "non-positive fixedDt falls back");
+    cvarSetFloat("engine.fixedDt", FIXED_DT);
+    cvarSetFloat("engine.maxFrameTime", 0.25f);
+    cvarSetFloat("engine.statsInterval", 1.0f);
 
     suiteEnd();
 }
