@@ -184,9 +184,10 @@ void _pushGridVert(u32 rows, u32 cols, u32 i, u32 j)
     _pushVert(pos, n, uv);
 }
 
-// flip=true reverses winding for surfaces whose ring i sits above ring i+1
-// (the sphere's pole-to-pole parameterization); cylinder-style grids where
-// ring i is below i+1 take the default order.
+// bgfx's front face is CW (y-up view space); flip selects the winding for
+// surfaces whose ring i sits above ring i+1 (the sphere's pole-to-pole
+// parameterization). Cylinder-style grids where ring i is below i+1 take
+// the default order.
 void _pushGridIndices(u32 rows, u32 cols, u32 baseV, bool flip)
 {
     for (u32 i = 0; i < rows; i++)
@@ -200,20 +201,20 @@ void _pushGridIndices(u32 rows, u32 cols, u32 baseV, bool flip)
             if (flip)
             {
                 _pushIndex(a);
-                _pushIndex(c);
                 _pushIndex(b);
-                _pushIndex(a);
-                _pushIndex(d);
                 _pushIndex(c);
+                _pushIndex(a);
+                _pushIndex(c);
+                _pushIndex(d);
             }
             else
             {
                 _pushIndex(a);
+                _pushIndex(c);
                 _pushIndex(b);
-                _pushIndex(c);
                 _pushIndex(a);
-                _pushIndex(c);
                 _pushIndex(d);
+                _pushIndex(c);
             }
         }
     }
@@ -265,43 +266,43 @@ pub MeshHandle primitiveCube()
     // +Z
     _quad(
         Vec3::new(0, 0, 1),
-        Vec3::new(-1, -1, 1), Vec3::new(1, -1, 1),
-        Vec3::new(1, 1, 1), Vec3::new(-1, 1, 1),
+        Vec3::new(-1, 1, 1), Vec3::new(1, 1, 1),
+        Vec3::new(1, -1, 1), Vec3::new(-1, -1, 1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     // -Z
     _quad(
         Vec3::new(0, 0, -1),
-        Vec3::new(1, -1, -1), Vec3::new(-1, -1, -1),
-        Vec3::new(-1, 1, -1), Vec3::new(1, 1, -1),
+        Vec3::new(1, 1, -1), Vec3::new(-1, 1, -1),
+        Vec3::new(-1, -1, -1), Vec3::new(1, -1, -1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     // +X
     _quad(
         Vec3::new(1, 0, 0),
-        Vec3::new(1, -1, -1), Vec3::new(1, 1, -1),
-        Vec3::new(1, 1, 1), Vec3::new(1, -1, 1),
+        Vec3::new(1, -1, 1), Vec3::new(1, 1, 1),
+        Vec3::new(1, 1, -1), Vec3::new(1, -1, -1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     // -X
     _quad(
         Vec3::new(-1, 0, 0),
-        Vec3::new(-1, -1, 1), Vec3::new(-1, 1, 1),
-        Vec3::new(-1, 1, -1), Vec3::new(-1, -1, -1),
+        Vec3::new(-1, -1, -1), Vec3::new(-1, 1, -1),
+        Vec3::new(-1, 1, 1), Vec3::new(-1, -1, 1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     // +Y
     _quad(
         Vec3::new(0, 1, 0),
-        Vec3::new(-1, 1, -1), Vec3::new(-1, 1, 1),
-        Vec3::new(1, 1, 1), Vec3::new(1, 1, -1),
+        Vec3::new(1, 1, -1), Vec3::new(1, 1, 1),
+        Vec3::new(-1, 1, 1), Vec3::new(-1, 1, -1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     // -Y
     _quad(
         Vec3::new(0, -1, 0),
-        Vec3::new(-1, -1, -1), Vec3::new(1, -1, -1),
-        Vec3::new(1, -1, 1), Vec3::new(-1, -1, 1),
+        Vec3::new(-1, -1, 1), Vec3::new(-1, -1, -1),
+        Vec3::new(1, -1, -1), Vec3::new(1, -1, 1),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     return _primUpload(24, 36);
@@ -313,8 +314,8 @@ pub MeshHandle primitivePlane()
     PrimICnt = 0;
     _quad(
         Vec3::new(0, 0, 1),
-        Vec3::new(0, 0, 0), Vec3::new(1, 0, 0),
-        Vec3::new(1, 1, 0), Vec3::new(0, 1, 0),
+        Vec3::new(0, 1, 0), Vec3::new(1, 1, 0),
+        Vec3::new(1, 0, 0), Vec3::new(0, 0, 0),
         Vec2::new(0, 0), Vec2::new(1, 0), Vec2::new(1, 1), Vec2::new(0, 1)
     );
     return _primUpload(4, 6);

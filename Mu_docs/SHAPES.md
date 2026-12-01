@@ -49,9 +49,13 @@ static staging buffers, then uploaded once and cached:
   pole rings** (all `cols` verts at the same point — wasted verts,
   harmless pinch at the poles in UV space).
 - `_pushGridIndices` (primitives.crl:190) — quad → 2 tris per cell.
-  **`flip` reverses winding**: needed when ring `i` sits *above* ring
-  `i+1` (sphere pole-to-pole). Cylinder-style grids (ring i below i+1)
-  take `flip=false`. Wrong flip = inside-out shape, culled invisible.
+  **bgfx's front face is CW** (y-up view space, per bgfx docs + the
+  `01-cubes` example winding); all emitted tris must wind CW when seen
+  from outside. **`flip` selects winding**: needed when ring `i` sits
+  *above* ring `i+1` (sphere pole-to-pole). Cylinder-style grids (ring
+  i below i+1) take `flip=false`. Wrong flip = inside-out shape,
+  culled invisible. Cube/plane quads go through `_quad`, whose corner
+  order must likewise be CW-from-outside.
 - `_fillSphere` (primitives.crl:222) — full sphere, calls
   `_pushGridIndices(..., true)`.
 - `_fillCap` (primitives.crl:239) — hemisphere for capsule ends;
