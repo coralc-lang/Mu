@@ -284,11 +284,12 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
                 alphaParams[1] = mat->alphaCutoff;
                 alphaParams[2] = 0.0f;
                 alphaParams[3] = 0.0f;
-                f32[4] matParams;
-                matParams[0] = mat->metallicFactor;
-                matParams[1] = mat->roughnessFactor;
-                matParams[2] = 0.0f;
-                matParams[3] = 0.0f;
+                f32[4] matParams = {
+                    mat->metallicFactor,
+                    mat->roughnessFactor,
+                    0.0f,
+                    0.0f
+                };
                 bgfx_set_vertex_buffer(0, mesh->vbh, 0, mesh->vertexCount);
                 bgfx_set_index_buffer(mesh->ibh, 0, mesh->indexCount);
                 bgfx_set_uniform(MuUniformModel, (rawptr)&item->transform, 1);
