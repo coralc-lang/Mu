@@ -250,7 +250,7 @@ void _fillCap(u32 rows, u32 cols, u32 baseV, u32 baseI, f32 zc, f32 dir,
             f32 sp = F32::cos(phi);
             f32 z = zc + dir * 0.5f * F32::sin(phi);
             Vec3 n = Vec3::new(sp * F32::cos(theta),
-                sp * F32::sin(theta), dir * F32::cos(phi));
+                sp * F32::sin(theta), dir * F32::sin(phi));
             _pushVert(Vec3::new(0.5f * n.x, 0.5f * n.y, z), n,
                 Vec2::new((f32)j / (f32)cols, (f32)i / (f32)rows));
         }
