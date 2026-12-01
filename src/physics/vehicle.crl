@@ -222,10 +222,10 @@ pub bool vehicleCreate(PhysicsWorld* world, EntityId entity, VehicleDesc* desc)
     settings.forward = desc->forward;
     settings.maxPitchRollAngle = 3.14159265f;
     settings.wheelsCount = 4;
-    settings.wheels = (rawptr)&wptrs[0];
+    settings.wheels = (void*)&wptrs[0];
     settings.antiRollBarsCount = 0;
     settings.antiRollBars = null;
-    settings.controller = (rawptr)ctrl;
+    settings.controller = (void*)ctrl;
 
     VehicleConstraint vc = JoltC_VehicleConstraint_Create(body, &settings);
 

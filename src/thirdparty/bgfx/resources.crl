@@ -50,4 +50,4 @@ pub extern void bgfx_destroy_texture(bgfx_texture_handle_t handle);
 pub extern bgfx_frame_buffer_handle_t bgfx_create_frame_buffer(u16 width, u16 height, bgfx_texture_format_t format, u64 textureFlags);
 pub extern void bgfx_destroy_frame_buffer(bgfx_frame_buffer_handle_t handle);
 pub extern void bgfx_blit(bgfx_view_id_t id, const bgfx_texture_region_t* dst, const bgfx_texture_region_t* src);
-pub extern u32 bgfx_read_texture(const bgfx_texture_region_t* src, rawptr data);
+pub extern u32 bgfx_read_texture(const bgfx_texture_region_t* src, void* data);

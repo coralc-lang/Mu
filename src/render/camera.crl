@@ -143,7 +143,7 @@ pub bool cameraApply(Camera* cam)
     if (cam == null || !cam->active || !bgfxIsReady()) return false;
     Mat4 view = cameraViewMatrix(cam);
     Mat4 proj = cameraProjMatrix(cam);
-    bgfx_set_view_transform(cam->viewId, (rawptr)&view, (rawptr)&proj);
+    bgfx_set_view_transform(cam->viewId, (void*)&view, (void*)&proj);
     bgfx_set_view_rect(cam->viewId, 0, 0,
         cam->viewportWidth, cam->viewportHeight, 0.0f, 1.0f);
     bgfx_set_view_clear(cam->viewId,

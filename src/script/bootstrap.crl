@@ -196,13 +196,13 @@ pub void scriptLoadConfigured()
 }
 
 /// Loop wiring: scriptSystem's context pointer.
-pub rawptr scriptContext()
+pub void* scriptContext()
 {
-    return (rawptr)&MuHost;
+    return (void*)&MuHost;
 }
 
 /// Per-frame tick entry for Loop.scriptUpdate.
-pub void scriptUpdate(rawptr ctx, f32 dt)
+pub void scriptUpdate(void* ctx, f32 dt)
 {
     scriptSystem(ctx, dt);
 }

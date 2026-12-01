@@ -35,7 +35,7 @@ void muLogReserve(usize n)
     if (nc == 0) nc = 256;
     while (nc < _muLogLen + n) nc = nc * 2;
     Allocator a = gameAllocator();
-    _muLogBuf = (usize)a.realloc(a.ctx, (rawptr)_muLogBuf, nc);
+    _muLogBuf = (usize)a.realloc(a.ctx, (void*)_muLogBuf, nc);
     _muLogCap = nc;
 }
 
@@ -43,7 +43,7 @@ void muLogPut(usize p, usize n)
 {
     if (n == 0 || p == 0) return;
     muLogReserve(n);
-    memcpy((rawptr)(_muLogBuf + _muLogLen), (const rawptr)p, n);
+    memcpy((void*)(_muLogBuf + _muLogLen), (const void*)p, n);
     _muLogLen = _muLogLen + n;
 }
 

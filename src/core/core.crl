@@ -66,17 +66,17 @@ pub void logError(str msg)
     println("[mu:error] {}", msg);
 }
 
-void _nullScriptUpdate(rawptr ctx, f32 dt)
+void _nullScriptUpdate(void* ctx, f32 dt)
 {
     // no script host wired (M1 default) - engine/main swaps in scriptSystem
 }
 
-void _nullPresentUpdate(rawptr ctx, f32 dt)
+void _nullPresentUpdate(void* ctx, f32 dt)
 {
     // no per-frame prepare hook wired - engine/main may swap in a demo
 }
 
-void _nullTickHook(rawptr ctx, u64 tick)
+void _nullTickHook(void* ctx, u64 tick)
 {
     // no replay/debug hook wired - assign Loop.tickHook to install one
 }
@@ -107,15 +107,15 @@ pub struct Loop
     Scene* scene;
     Renderer* renderer;
     DrawList drawList;
-    rawptr scriptCtx;                // ScriptHost* - wired by engine/main (M1)
-    void(rawptr, f32) scriptUpdate;  // script.update(dt); null host until wired
-    rawptr physicsCtx;               // PhysicsWorld* - supplied by the caller
-    void(rawptr, f32) physicsUpdate; // physics.step(dt)
-    rawptr ui;            // null until M6, passed through to the renderer
-    rawptr presentCtx;    // per-frame prepare hook context (camera, demo)
-    void(rawptr, f32) presentUpdate;
-    rawptr tickCtx;       // replay/debug hook context (recorder, inspector)
-    void(rawptr, u64) tickHook;  // fired once per fixed sim tick
+    void* scriptCtx;                // ScriptHost* - wired by engine/main (M1)
+    void(void*, f32) scriptUpdate;  // script.update(dt); null host until wired
+    void* physicsCtx;               // PhysicsWorld* - supplied by the caller
+    void(void*, f32) physicsUpdate; // physics.step(dt)
+    void* ui;            // null until M6, passed through to the renderer
+    void* presentCtx;    // per-frame prepare hook context (camera, demo)
+    void(void*, f32) presentUpdate;
+    void* tickCtx;       // replay/debug hook context (recorder, inspector)
+    void(void*, u64) tickHook;  // fired once per fixed sim tick
     u64 frameCount;
     u64 statsFrame;
     u64 simTicks;
@@ -133,7 +133,7 @@ pub struct Loop
     /// Builds a loop with a required physics slot and a no-op script slot
     /// until a script host is wired.
     Loop new(Scene* scene, Renderer* renderer,
-        rawptr physicsCtx, void(rawptr, f32) physicsUpdate)
+        void* physicsCtx, void(void*, f32) physicsUpdate)
     {
         f64 start = timespecToF64(nowMonotonic());
         return Loop {
@@ -218,7 +218,7 @@ pub struct Loop
         profEnd();
         profBegin("render.draw");
         self.renderer->draw(
-            self.renderer->ctx, (rawptr)&self.drawList, self.ui);
+            self.renderer->ctx, (void*)&self.drawList, self.ui);
         profEnd();
         f64 now = timespecToF64(nowMonotonic());
         if (self.lastPresentTime > 0.0)
@@ -339,25 +339,25 @@ pub struct Loop
     }
 }
 
-void _watchFixedDt(rawptr ctx, str name)
+void _watchFixedDt(void* ctx, str name)
 {
     Loop* l = (Loop*)ctx;
     l->dt = _timingCvar(name, FIXED_DT);
 }
 
-void _watchMaxFrameTime(rawptr ctx, str name)
+void _watchMaxFrameTime(void* ctx, str name)
 {
     Loop* l = (Loop*)ctx;
     l->maxFrameTime = (f64)_timingCvar(name, (f32)MAX_FRAME_TIME);
 }
 
-void _watchStatsInterval(rawptr ctx, str name)
+void _watchStatsInterval(void* ctx, str name)
 {
     Loop* l = (Loop*)ctx;
     l->statsInterval = (f64)_timingCvar(name, (f32)STATS_INTERVAL_SECONDS);
 }
 
-void _watchMaxFps(rawptr ctx, str name)
+void _watchMaxFps(void* ctx, str name)
 {
     Loop* l = (Loop*)ctx;
     l->maxFps = _fpsCapCvar(0.0);
@@ -370,11 +370,11 @@ pub void loopWatchTiming(Loop* owner)
 {
     if (owner == null) return;
     if (cvarFind("engine.fixedDt") >= 0)
-        cvarWatch("engine.fixedDt", (rawptr)owner, _watchFixedDt);
+        cvarWatch("engine.fixedDt", (void*)owner, _watchFixedDt);
     if (cvarFind("engine.maxFrameTime") >= 0)
-        cvarWatch("engine.maxFrameTime", (rawptr)owner, _watchMaxFrameTime);
+        cvarWatch("engine.maxFrameTime", (void*)owner, _watchMaxFrameTime);
     if (cvarFind("engine.statsInterval") >= 0)
-        cvarWatch("engine.statsInterval", (rawptr)owner, _watchStatsInterval);
+        cvarWatch("engine.statsInterval", (void*)owner, _watchStatsInterval);
     if (cvarFind("render.maxFps") >= 0)
-        cvarWatch("render.maxFps", (rawptr)owner, _watchMaxFps);
+        cvarWatch("render.maxFps", (void*)owner, _watchMaxFps);
 }

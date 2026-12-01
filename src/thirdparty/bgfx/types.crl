@@ -268,7 +268,7 @@ pub typedef bgfx_vertex_layout_handle_t = u16;
 
 pub const u16 BGFX_INVALID_HANDLE = 0xFFFF;
 
-pub typedef bgfx_encoder_t = rawptr;   // opaque struct bgfx_encoder_s
+pub typedef bgfx_encoder_t = void*;   // opaque struct bgfx_encoder_s
 
 // --- structs (field order mirrors the IDL-generated header) ---
 
@@ -280,15 +280,15 @@ pub struct bgfx_memory_t
 
 pub struct bgfx_platform_data_t
 {
-    rawptr context;
-    rawptr queue;
+    void* context;
+    void* queue;
     bgfx_native_window_handle_type_t type;
 }
 
 pub struct bgfx_swap_chain_t
 {
-    rawptr nwh;
-    rawptr ndt;
+    void* nwh;
+    void* ndt;
     u32 width;
     u32 height;
     u32 flags;
@@ -314,18 +314,18 @@ pub struct bgfx_init_limits_t
 
 pub struct bgfx_callback_vtbl_t
 {
-    void(rawptr, const cchar*, u16, i32, const cchar*) fatal;
-    void(rawptr, const cchar*, u16, const cchar*, rawptr) traceVargs;
-    void(rawptr, const cchar*, u32, const cchar*, u16) profilerBegin;
-    void(rawptr, const cchar*, u32, const cchar*, u16) profilerBeginLiteral;
-    void(rawptr) profilerEnd;
-    u32(rawptr, u64) cacheReadSize;
-    u8(rawptr, u64, rawptr, u32) cacheRead;
-    void(rawptr, u64, rawptr, u32) cacheWrite;
-    void(rawptr, const cchar*, u32, u32, u32, i32, rawptr, u32, u8) screenShot;
-    void(rawptr, u32, u32, u32, i32, u8) captureBegin;
-    void(rawptr) captureEnd;
-    void(rawptr, rawptr, u32) captureFrame;
+    void(void*, const cchar*, u16, i32, const cchar*) fatal;
+    void(void*, const cchar*, u16, const cchar*, void*) traceVargs;
+    void(void*, const cchar*, u32, const cchar*, u16) profilerBegin;
+    void(void*, const cchar*, u32, const cchar*, u16) profilerBeginLiteral;
+    void(void*) profilerEnd;
+    u32(void*, u64) cacheReadSize;
+    u8(void*, u64, void*, u32) cacheRead;
+    void(void*, u64, void*, u32) cacheWrite;
+    void(void*, const cchar*, u32, u32, u32, i32, void*, u32, u8) screenShot;
+    void(void*, u32, u32, u32, i32, u8) captureBegin;
+    void(void*) captureEnd;
+    void(void*, void*, u32) captureFrame;
 }
 
 pub struct bgfx_callback_t
@@ -354,8 +354,8 @@ pub struct bgfx_init_t
     bgfx_swap_chain_t swapChain;
     u32 reset;
     bgfx_init_limits_t limits;
-    rawptr callback;
-    rawptr allocator;
+    void* callback;
+    void* allocator;
 }
 
 pub struct bgfx_vertex_layout_t
@@ -422,6 +422,6 @@ pub struct bgfx_caps_gpu_t
 
 pub struct bgfx_internal_data_t
 {
-    rawptr caps;      // const bgfx_caps_t*
-    rawptr context;
+    void* caps;      // const bgfx_caps_t*
+    void* context;
 }

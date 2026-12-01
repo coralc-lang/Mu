@@ -688,7 +688,7 @@ pub extend Parser
                         break;
                     }
                 }
-                listPush(decls, (rawptr)d);
+                listPush(decls, (void*)d);
             }
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
             if (!progressed && !self.atEnd()) self.advance();
@@ -757,7 +757,7 @@ pub extend Parser
                 }
                 Attr* a = self.parseAttr();
                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-                listPush(self.declAttrs, (rawptr)a);
+                listPush(self.declAttrs, (void*)a);
                 continue;
             }
             break;
@@ -884,7 +884,7 @@ pub extend Parser
             {
                 str* p = (str*)self.arena->alloc(@sizeof(str), 8);
                 *p = self.cur.text;
-                listPush(list, (rawptr)p);
+                listPush(list, (void*)p);
                 self.advance();
             }
             else
@@ -982,7 +982,7 @@ pub extend Parser
                     }
                 }
             }
-            listPush(list, (rawptr)p);
+            listPush(list, (void*)p);
             if (!self.match(TokenKind::Comma)) break;
         }
         return list;
@@ -1023,7 +1023,7 @@ pub extend Parser
                 }
                 Attr* ma = self.parseAttr();
                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-                listPush(self.declAttrs, (rawptr)ma);
+                listPush(self.declAttrs, (void*)ma);
             }
             if (self.cur.kind == TokenKind::KwFn)
             {
@@ -1041,7 +1041,7 @@ pub extend Parser
                         break;
                     }
                 }
-                listPush(d->members, (rawptr)m);
+                listPush(d->members, (void*)m);
             }
             else
             {
@@ -1078,7 +1078,7 @@ pub extend Parser
                         break;
                     }
                 }
-                listPush(d->fields, (rawptr)f);
+                listPush(d->fields, (void*)f);
             }
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
             if (!progressed)
@@ -1124,7 +1124,7 @@ pub extend Parser
                 if (self.cur.kind != TokenKind::RParen)
                 {
                     loop {
-                        listPush(c->payload, (rawptr)self.parseType());
+                        listPush(c->payload, (void*)self.parseType());
                         if (!self.match(TokenKind::Comma)) break;
                         if (self.cur.kind == TokenKind::RParen) break;
                     }
@@ -1144,7 +1144,7 @@ pub extend Parser
                     break;
                 }
             }
-            listPush(d->cases, (rawptr)c);
+            listPush(d->cases, (void*)c);
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
             if (!progressed)
             {
@@ -1200,7 +1200,7 @@ pub extend Parser
                 }
                 Attr* ma = self.parseAttr();
                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-                listPush(self.declAttrs, (rawptr)ma);
+                listPush(self.declAttrs, (void*)ma);
             }
             if (self.cur.kind == TokenKind::KwFn)
             {
@@ -1218,7 +1218,7 @@ pub extend Parser
                         break;
                     }
                 }
-                listPush(d->members, (rawptr)m);
+                listPush(d->members, (void*)m);
             }
             else
             {
@@ -1277,7 +1277,7 @@ pub extend Parser
                 }
                 Attr* ma = self.parseAttr();
                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-                listPush(self.declAttrs, (rawptr)ma);
+                listPush(self.declAttrs, (void*)ma);
             }
             if (self.cur.kind == TokenKind::KwFn)
             {
@@ -1295,7 +1295,7 @@ pub extend Parser
                         break;
                     }
                 }
-                listPush(d->members, (rawptr)m);
+                listPush(d->members, (void*)m);
             }
             else
             {
@@ -1355,7 +1355,7 @@ pub extend Parser
         if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
         d->specs = newList(self.arena);
         UseSpec* spec = self.parseUseSpec();
-        listPush(d->specs, (rawptr)spec);
+        listPush(d->specs, (void*)spec);
         if (spec->specs == null)
         {
             if (spec->alias.len > 0) d->name = spec->alias;
@@ -1385,7 +1385,7 @@ pub extend Parser
                     u8* ptr = self.cur.text.ptr;
                     TokenKind kb = self.cur.kind;
                     UseSpec* sub = self.parseUseSpec();
-                    listPush(s->specs, (rawptr)sub);
+                    listPush(s->specs, (void*)sub);
                     bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
                     if (!progressed) self.advance();
                 }
@@ -1416,7 +1416,7 @@ pub extend Parser
             a->args = newList(self.arena);
             while (self.cur.kind != TokenKind::RParen && !self.atEnd())
             {
-                listPush(a->args, (rawptr)self.parseAttrArg());
+                listPush(a->args, (void*)self.parseAttrArg());
                 if (!self.match(TokenKind::Comma)) break;
             }
             self.expect(TokenKind::RParen);
@@ -1932,7 +1932,7 @@ pub extend Parser
                 PtrList* args = newList(self.arena);
                 while (self.cur.kind != TokenKind::RParen && !self.atEnd())
                 {
-                    listPush(args, (rawptr)self.parseExpr());
+                    listPush(args, (void*)self.parseExpr());
                     if (!self.match(TokenKind::Comma)) break;
                 }
                 self.expect(TokenKind::RParen);
@@ -2227,11 +2227,11 @@ pub extend Parser
             if (self.cur.kind == TokenKind::Comma)
             {
                 PtrList* items = newList(self.arena);
-                listPush(items, (rawptr)first);
+                listPush(items, (void*)first);
                 while (self.match(TokenKind::Comma))
                 {
                     if (self.cur.kind == TokenKind::RParen) break;
-                    listPush(items, (rawptr)self.parseExpr());
+                    listPush(items, (void*)self.parseExpr());
                 }
                 self.expect(TokenKind::RParen);
                 self.noStruct = saved;
@@ -2273,7 +2273,7 @@ pub extend Parser
                         it->value = e;
                     }
                 }
-                listPush(items, (rawptr)it);
+                listPush(items, (void*)it);
                 if (!self.match(TokenKind::Comma)) break;
             }
             self.expect(TokenKind::RBracket);
@@ -2352,7 +2352,7 @@ pub extend Parser
                 self.whyFieldNameFound();
                 if (!self.isBoundary(self.cur.kind)) self.advance();
             }
-            listPush(e->list, (rawptr)f);
+            listPush(e->list, (void*)f);
             if (!self.match(TokenKind::Comma)) break;
         }
         self.expect(TokenKind::RBrace);
@@ -2390,7 +2390,7 @@ pub extend Parser
                     self.diags->warn(s->loc.line, s->loc.col, 1, "W0101", "unreachable code");
                     self.diags->why("control flow never reaches this statement");
                 }
-                listPush(b->list, (rawptr)s);
+                listPush(b->list, (void*)s);
                 if (s->kind == StmtKind::StReturn || s->kind == StmtKind::StBreak || s->kind == StmtKind::StContinue) term = true;
             }
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
@@ -2643,7 +2643,7 @@ pub extend Parser
                 }
                 if ((pr->flags & FL_ELSE) != 0) sawElse = true;
             }
-            listPush(s->prongs, (rawptr)pr);
+            listPush(s->prongs, (void*)pr);
             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
             if (!progressed)
             {
@@ -2817,7 +2817,7 @@ pub extend Parser
             if (self.cur.kind != TokenKind::RParen)
             {
                 loop {
-                    listPush(items, (rawptr)self.parseType());
+                    listPush(items, (void*)self.parseType());
                     if (!self.match(TokenKind::Comma)) break;
                     if (self.cur.kind == TokenKind::RParen) break;
                 }
@@ -2886,7 +2886,7 @@ pub extend Parser
         loop {
             TokenKind k = self.cur.kind;
             if (k == TokenKind::Greater || k == TokenKind::Shr || k == TokenKind::GreaterEqual || k == TokenKind::ShrEqual) break;
-            listPush(args, (rawptr)self.parseType());
+            listPush(args, (void*)self.parseType());
             if (!self.match(TokenKind::Comma)) break;
         }
         if (args->len == 0) self.perr("E0200", "expected a type argument");
@@ -2967,7 +2967,7 @@ pub extend Parser
                 if (self.cur.kind != TokenKind::RParen)
                 {
                     loop {
-                        listPush(p->items, (rawptr)self.parsePattern());
+                        listPush(p->items, (void*)self.parsePattern());
                         if (!self.match(TokenKind::Comma)) break;
                         if (self.cur.kind == TokenKind::RParen) break;
                     }
@@ -3010,7 +3010,7 @@ pub extend Parser
             if (self.cur.kind != TokenKind::RParen)
             {
                 loop {
-                    listPush(items, (rawptr)self.parsePattern());
+                    listPush(items, (void*)self.parsePattern());
                     if (!self.match(TokenKind::Comma)) break;
                     if (self.cur.kind == TokenKind::RParen) break;
                 }
@@ -3034,11 +3034,11 @@ pub extend Parser
                     self.advance();
                     Pattern* rest = self.parsePatternPrimary();
                     rest->flags |= FL_REST;
-                    listPush(p->items, (rawptr)rest);
+                    listPush(p->items, (void*)rest);
                 }
                 else
                 {
-                    listPush(p->items, (rawptr)self.parsePattern());
+                    listPush(p->items, (void*)self.parsePattern());
                 }
                 if (!self.match(TokenKind::Comma)) break;
             }
@@ -3743,7 +3743,7 @@ pub extend Parser
 //                         break;
 //                     }
 //                 }
-//                 listPush(decls, (rawptr)d);
+//                 listPush(decls, (void*)d);
 //             }
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
 //             if (!progressed && !self.atEnd()) self.advance();

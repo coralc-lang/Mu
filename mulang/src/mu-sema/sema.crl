@@ -258,7 +258,7 @@ pub struct Checker
                 BuiltinKind::String => { r = mkType(self.arena, RtKind::RtStr, 0, "string", null, null); },
                 else => { r = self.unknown(); }
             }
-            self.builtins->data[i] = (rawptr)r;
+            self.builtins->data[i] = (void*)r;
         }
         return r;
     }
@@ -324,7 +324,7 @@ pub struct Checker
             self.diags->help("rename or remove the second definition");
             return;
         }
-        listPush(self.globals, (rawptr)newSym(self.arena, k, name, d));
+        listPush(self.globals, (void*)newSym(self.arena, k, name, d));
     }
 
     bool isBuiltinContainer(str name)
@@ -383,8 +383,8 @@ pub struct Checker
     {
         str* p = (str*)self.arena->alloc(@sizeof(str), 8);
         *p = name;
-        listPush(self.substNames, (rawptr)p);
-        listPush(self.substVals, (rawptr)val);
+        listPush(self.substNames, (void*)p);
+        listPush(self.substVals, (void*)val);
     }
 
     usize substLen() { return self.substNames->len; }
@@ -405,7 +405,7 @@ pub struct Checker
         while (i < d->tparams->len)
         {
             str* p = (str*)d->tparams->data[i];
-            if (p != null) listPush(self.tparams, (rawptr)p);
+            if (p != null) listPush(self.tparams, (void*)p);
             i++;
         }
     }
@@ -448,7 +448,7 @@ pub struct Checker
         {
             str* p = (str*)d->tparams->data[i];
             if (p != null)
-                listPush(args, (rawptr)mkType(self.arena, RtKind::RtNamed, 0, *p, null, null));
+                listPush(args, (void*)mkType(self.arena, RtKind::RtNamed, 0, *p, null, null));
             i++;
         }
         return args;
@@ -470,7 +470,7 @@ pub struct Checker
             usize i = 0;
             while (i < t->args->len)
             {
-                listPush(args, (rawptr)self.resolveType((Type*)t->args->data[i]));
+                listPush(args, (void*)self.resolveType((Type*)t->args->data[i]));
                 i++;
             }
         }
@@ -493,7 +493,7 @@ pub struct Checker
                 usize i = 0;
                 while (i < t->items->len)
                 {
-                    listPush(items, (rawptr)self.resolveType((Type*)t->items->data[i]));
+                    listPush(items, (void*)self.resolveType((Type*)t->items->data[i]));
                     i++;
                 }
                 return mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, items);
@@ -532,7 +532,7 @@ pub struct Checker
                     usize i = 0;
                     while (i < t->args->len)
                     {
-                        listPush(args, (rawptr)self.resolveType((Type*)t->args->data[i]));
+                        listPush(args, (void*)self.resolveType((Type*)t->args->data[i]));
                         i++;
                     }
                 }
@@ -886,7 +886,7 @@ pub struct Checker
     // pushed after collect() so a script's own definition wins
     void addPreludeOne(str name)
     {
-        listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkUse, name, null));
+        listPush(self.globals, (void*)newSym(self.arena, SymKind::SkUse, name, null));
     }
 
     void addPrelude() // no prelude for funtions.
@@ -925,7 +925,7 @@ pub struct Checker
         {
             str* p = (str*)self.arena->alloc(@sizeof(str), 8);
             *p = tps[i];
-            listPush(d->tparams, (rawptr)p);
+            listPush(d->tparams, (void*)p);
             i++;
         }
         d->cases = newList(self.arena);
@@ -936,11 +936,11 @@ pub struct Checker
             c->name = caseNames[ci];
             c->loc = bl;
             if (payloads[ci] != null) c->payload = payloads[ci];
-            listPush(d->cases, (rawptr)c);
+            listPush(d->cases, (void*)c);
             ci++;
         }
-        listPush(self.decls, (rawptr)d);
-        listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkVariant, name, d));
+        listPush(self.decls, (void*)d);
+        listPush(self.globals, (void*)newSym(self.arena, SymKind::SkVariant, name, d));
     }
 
 
@@ -949,7 +949,7 @@ pub struct Checker
     void addBuiltin(str name)
     {
         Decl* d = null;
-        listPush(self.globals, (rawptr)newSym(self.arena, SymKind::SkStruct, name, d));
+        listPush(self.globals, (void*)newSym(self.arena, SymKind::SkStruct, name, d));
     }
 
     // declaration checking
@@ -1100,7 +1100,7 @@ pub struct Checker
                 {
                     str* tp = (str*)self.arena->alloc(@sizeof(str), 8);
                     *tp = at->text;
-                    listPush(d->tparams, (rawptr)tp);
+                    listPush(d->tparams, (void*)tp);
                 }
                 ai++;
             }
@@ -1233,8 +1233,8 @@ pub struct Checker
                     if (cn.equals("Map") && it->args != null && it->args->len > 1)
                     {
                         PtrList* ta = newList(self.arena);
-                        listPush(ta, (rawptr)(RType*)it->args->data[0]);
-                        listPush(ta, (rawptr)(RType*)it->args->data[1]);
+                        listPush(ta, (void*)(RType*)it->args->data[0]);
+                        listPush(ta, (void*)(RType*)it->args->data[1]);
                         elem = mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, ta);
                     }
                     else if (it->args != null && it->args->len > 0)
@@ -1666,7 +1666,7 @@ pub struct Checker
                 usize i = 0;
                 while (i < e->list->len)
                 {
-                    listPush(items, (rawptr)self.expr((Expr*)e->list->data[i]));
+                    listPush(items, (void*)self.expr((Expr*)e->list->data[i]));
                     i++;
                 }
                 return mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, items);
@@ -1687,8 +1687,8 @@ pub struct Checker
                 {
                     ArrayItem* it = (ArrayItem*)e->list->data[0];
                     PtrList* args = newList(self.arena);
-                    listPush(args, (rawptr)self.expr(it->key));
-                    listPush(args, (rawptr)self.expr(it->value));
+                    listPush(args, (void*)self.expr(it->key));
+                    listPush(args, (void*)self.expr(it->value));
                     return mkType(self.arena, RtKind::RtNamed, 0, "Map", null, args);
                 }
                 RType* elem = null;
@@ -2148,7 +2148,7 @@ pub struct Checker
             str* tp = (str*)d->tparams->data[ti];
             RType* bound = tp != null ? self.substLookup(*tp) : null;
             if (bound == null) bound = self.unknown();
-            listPush(varArgs, (rawptr)bound);
+            listPush(varArgs, (void*)bound);
             ti++;
         }
         self.substPopTo(sv);
@@ -2375,7 +2375,7 @@ pub struct Checker
             usize i = 0;
             while (i < pt->args->len)
             {
-                listPush(args, (rawptr)self.resolveType((Type*)pt->args->data[i]));
+                listPush(args, (void*)self.resolveType((Type*)pt->args->data[i]));
                 i++;
             }
         }
@@ -2410,7 +2410,7 @@ pub struct Checker
     RType* optTypeOf(RType* t)
     {
         PtrList* a = newList(self.arena);
-        listPush(a, (rawptr)t);
+        listPush(a, (void*)t);
         return mkType(self.arena, RtKind::RtNamed, 0, "Option", t, a);
     }
 
@@ -2724,7 +2724,7 @@ pub struct Checker
                 k++;
             }
         }
-        listPush(self.memSums, (rawptr)s);
+        listPush(self.memSums, (void*)s);
     }
 
     FnSum* memFindSum(Decl* d)
@@ -3330,7 +3330,7 @@ pub struct Checker
         o->flags &= ~SM_MOVED;
         if (self.memHasDrop(type)) o->flags |= SM_HAS_DROP; else o->flags &= ~SM_HAS_DROP;
         if (callInit) o->flags |= SM_CALL_INIT; else o->flags &= ~SM_CALL_INIT;
-        listPush(self.memOwns, (rawptr)o);
+        listPush(self.memOwns, (void*)o);
         return o;
     }
 
@@ -4118,7 +4118,7 @@ pub struct Checker
         arg->text = o->name;
         call->a = fn;
         call->list = newList(self.arena);
-        listPush(call->list, (rawptr)arg);
+        listPush(call->list, (void*)arg);
         s->expr = call;
         return s;
     }
@@ -4129,7 +4129,7 @@ pub struct Checker
         {
             usize newCap = 8;
             if (list->cap != 0) newCap = list->cap * 2;
-            rawptr* fresh = (rawptr*)list->arena->alloc(newCap * @sizeof(rawptr), 8);
+            void** fresh = (void**)list->arena->alloc(newCap * @sizeof(void*), 8);
             usize k = 0;
             while (k < list->len)
             {
@@ -4145,7 +4145,7 @@ pub struct Checker
             list->data[k] = list->data[k - 1];
             k = k - 1;
         }
-        list->data[at] = (rawptr)s;
+        list->data[at] = (void*)s;
         list->len = list->len + 1;
     }
 
@@ -4308,7 +4308,7 @@ pub struct Checker
                 MemQ* q = (MemQ*)self.arena->alloc(@sizeof(MemQ), 8);
                 q->site = e;
                 q->frame = self.memActive;
-                listPush(self.memQs, (rawptr)q);
+                listPush(self.memQs, (void*)q);
             },
             ExprKind::StructLit => {
                 if (e->list != null)

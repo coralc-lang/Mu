@@ -11,7 +11,7 @@
 //
 // Type letters: i8 a i16 s i32 i i64 x isize y
 //               u8 h u16 t u32 j u64 m usize z
-//               f32 f f64 d bool b void v str S rawptr r char c
+//               f32 f f64 d bool b void v str S void* r char c
 //   P<T> pointer   K<T> const   A<n>_<T> array   Y<params>_<ret>E fnptr
 //   N...E user type (struct/enum/variant), I<args>E generic args on segment
 //
@@ -60,7 +60,7 @@ pub struct Mangler
                 buf[(*op)++] = (t->width == 32) ? 'f' : 'd';
             },
             RtKind::RtNamed => {
-                if (t->name.equals("rawptr") || t->name.equals("ptr"))
+                if (t->name.equals("void*") || t->name.equals("ptr"))
                 {
                     buf[(*op)++] = 'r';
                     return;

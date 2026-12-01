@@ -30,7 +30,7 @@
 //             if (self.cur.kind != TokenKind::RParen)
 //             {
 //                 loop {
-//                     listPush(items, (rawptr)self.parseType());
+//                     listPush(items, (void*)self.parseType());
 //                     if (!self.match(TokenKind::Comma)) break;
 //                     if (self.cur.kind == TokenKind::RParen) break;
 //                 }
@@ -92,7 +92,7 @@
 //         loop {
 //             TokenKind k = self.cur.kind;
 //             if (k == TokenKind::Greater || k == TokenKind::Shr || k == TokenKind::GreaterEqual || k == TokenKind::ShrEqual) break;
-//             listPush(args, (rawptr)self.parseType());
+//             listPush(args, (void*)self.parseType());
 //             if (!self.match(TokenKind::Comma)) break;
 //         }
 //         if (args->len == 0) self.perr("E0200", "expected a type argument");

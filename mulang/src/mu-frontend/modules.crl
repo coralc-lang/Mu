@@ -16,7 +16,7 @@ import ast::ast {
 };
 
 // append `item` to `list` if not already present (pointer identity)
-void pushUnique(PtrList* list, rawptr item)
+void pushUnique(PtrList* list, void* item)
 {
     usize i = 0;
     while (i < list->len)
@@ -78,7 +78,7 @@ void splitSegs(Arena* arena, str path, PtrList* segs)
             {
                 str* s = (str*)arena->alloc(@sizeof(str), 8);
                 *s = str::fromParts(path.ptr + start, i - start);
-                listPush(segs, (rawptr)s);
+                listPush(segs, (void*)s);
             }
             i += 2;
             start = i;
@@ -233,7 +233,7 @@ bool loadFileModules(str path, str modPath, PtrList* rootDecls, Arena* arena, Pt
     }
     str* mark = (str*)arena->alloc(@sizeof(str), 8);
     *mark = path;
-    listPush(loaded, (rawptr)mark);
+    listPush(loaded, (void*)mark);
 
     Result<str, str> file = readFile(path);
     if (file.isErr()) { *failed = true; return false; }
@@ -288,7 +288,7 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots,
             if (rd->modPath.len == 0)
             {
                 rd->modPath = str::empty();
-                listPush(rootDeclsOnly, (rawptr)rd);
+                listPush(rootDeclsOnly, (void*)rd);
             }
         }
         ri++;
@@ -304,7 +304,7 @@ pub bool loadModules(str rootPath, PtrList* decls, Arena* arena, PtrList* roots,
             {
                 str* cp2 = (str*)arena->alloc(@sizeof(str), 8);
                 *cp2 = *p;
-                listPush(files, (rawptr)cp2);
+                listPush(files, (void*)cp2);
             }
             fi++;
         }

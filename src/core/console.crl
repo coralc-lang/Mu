@@ -18,8 +18,8 @@ pub const u32 CONSOLE_HISTORY_MAX = 64;
 pub struct ConsoleCommand
 {
     str name;
-    rawptr ctx;
-    void(rawptr, str) fn;
+    void* ctx;
+    void(void*, str) fn;
 }
 
 ConsoleCommand[CONSOLE_CMD_MAX] MuConsoleCmds;
@@ -31,13 +31,13 @@ u32 MuConsoleHistoryNext = 0;
 
 bool MuConsoleReady = false;
 
-void _consoleDefaultOut(rawptr ctx, str msg)
+void _consoleDefaultOut(void* ctx, str msg)
 {
     println("{}", msg);
 }
 
-rawptr MuConsoleOutCtx = null;
-void(rawptr, str) MuConsoleOutFn = _consoleDefaultOut;
+void* MuConsoleOutCtx = null;
+void(void*, str) MuConsoleOutFn = _consoleDefaultOut;
 
 /// Routes one output line through the registered sink.
 pub void consolePrint(str msg)
@@ -47,7 +47,7 @@ pub void consolePrint(str msg)
 
 /// Installs the output sink (console UI, test capture). null restores
 /// the default println sink.
-pub void consoleSetOutput(rawptr ctx, void(rawptr, str) fn)
+pub void consoleSetOutput(void* ctx, void(void*, str) fn)
 {
     MuConsoleOutCtx = ctx;
     MuConsoleOutFn = fn == null ? _consoleDefaultOut : fn;
@@ -86,7 +86,7 @@ pub str consoleHistoryAt(u32 i)
 }
 
 /// Registers a command; false on duplicate name or a full table.
-pub bool consoleAddCommand(str name, rawptr ctx, void(rawptr, str) fn)
+pub bool consoleAddCommand(str name, void* ctx, void(void*, str) fn)
 {
     if (MuConsoleCmdCount >= CONSOLE_CMD_MAX) return false;
     for (u32 k = 0; k < MuConsoleCmdCount; k++)
@@ -114,19 +114,19 @@ str _splitArgs(str t, str* head)
     return trim(str::fromParts(t.ptr + i, t.len - i));
 }
 
-void _cmdHelp(rawptr ctx, str args)
+void _cmdHelp(void* ctx, str args)
 {
     consolePrint("commands:");
     for (u32 k = 0; k < MuConsoleCmdCount; k++)
         consolePrint(MuConsoleCmds[k].name);
 }
 
-void _cmdEcho(rawptr ctx, str args)
+void _cmdEcho(void* ctx, str args)
 {
     consolePrint(args);
 }
 
-void _cvarLineOut(rawptr ctx, str line)
+void _cvarLineOut(void* ctx, str line)
 {
     consolePrint(line);
 }
@@ -137,7 +137,7 @@ struct _CvarGetCtx
     bool found;
 }
 
-void _cvarGetLine(rawptr ctx, str line)
+void _cvarGetLine(void* ctx, str line)
 {
     _CvarGetCtx* g = (_CvarGetCtx*)ctx;
     // line is "name = value"; compare the part before " = ".
@@ -154,7 +154,7 @@ void _cvarGetLine(rawptr ctx, str line)
     }
 }
 
-void _cmdCvar(rawptr ctx, str args)
+void _cmdCvar(void* ctx, str args)
 {
     str t = trim(args);
     if (t.len == 0)
@@ -181,7 +181,7 @@ void _cmdCvar(rawptr ctx, str args)
         _CvarGetCtx g;
         g.name = name;
         g.found = false;
-        cvarEach(_cvarGetLine, (rawptr)&g);
+        cvarEach(_cvarGetLine, (void*)&g);
         return;
     }
     if (equalsIgnoreCase(sub, "set"))
@@ -202,7 +202,7 @@ void _cmdCvar(rawptr ctx, str args)
     consolePrint("usage: cvar list | cvar get <name> | cvar set <name> <value>");
 }
 
-void _cmdHistory(rawptr ctx, str args)
+void _cmdHistory(void* ctx, str args)
 {
     u32 n = consoleHistoryCount();
     if (n == 0)

@@ -71,7 +71,7 @@ pub u32 extractDrawList(Scene* scene, ComponentStore* meshes, DrawList* list)
     for (u32 i = 0; i < scene->aliveCount; i++)
     {
         u32 id = scene->aliveIds[i];
-        Option<rawptr> found = meshes->get(id);
+        Option<void*> found = meshes->get(id);
         if (found.isNone()) continue;
 
         Transform world;

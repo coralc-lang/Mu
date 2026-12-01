@@ -19,9 +19,9 @@ pub extern void bgfx_set_dynamic_index_buffer(bgfx_dynamic_index_buffer_handle_t
 pub extern void bgfx_set_transient_index_buffer(const bgfx_transient_index_buffer_t* tib, u32 firstIndex, u32 numIndices);
 
 // --- uniforms / textures / transforms / state ---
-pub extern void bgfx_set_uniform(bgfx_uniform_handle_t handle, const rawptr value, u16 num);
+pub extern void bgfx_set_uniform(bgfx_uniform_handle_t handle, const void* value, u16 num);
 pub extern void bgfx_set_texture(u8 stage, bgfx_uniform_handle_t sampler, bgfx_texture_handle_t handle, u32 flags);
-pub extern u32 bgfx_set_transform(const rawptr mtx, u16 num);
+pub extern u32 bgfx_set_transform(const void* mtx, u16 num);
 pub extern void bgfx_set_state(u64 state, u32 rgba);
 
 // --- instancing ---
@@ -37,8 +37,8 @@ pub extern void bgfx_submit_occlusion_query(bgfx_view_id_t id, bgfx_program_hand
 pub extern void bgfx_encoder_end(bgfx_encoder_t* encoder);
 pub extern void bgfx_encoder_set_state(bgfx_encoder_t* this, u64 state, u32 rgba);
 pub extern u16 bgfx_encoder_set_scissor(bgfx_encoder_t* this, u16 x, u16 y, u16 width, u16 height);
-pub extern u32 bgfx_encoder_set_transform(bgfx_encoder_t* this, const rawptr mtx, u16 num);
-pub extern void bgfx_encoder_set_uniform(bgfx_encoder_t* this, bgfx_uniform_handle_t handle, const rawptr value, u16 num);
+pub extern u32 bgfx_encoder_set_transform(bgfx_encoder_t* this, const void* mtx, u16 num);
+pub extern void bgfx_encoder_set_uniform(bgfx_encoder_t* this, bgfx_uniform_handle_t handle, const void* value, u16 num);
 pub extern void bgfx_encoder_set_index_buffer(bgfx_encoder_t* this, bgfx_index_buffer_handle_t handle, u32 firstIndex, u32 numIndices);
 pub extern void bgfx_encoder_set_dynamic_index_buffer(bgfx_encoder_t* this, bgfx_dynamic_index_buffer_handle_t handle, u32 firstIndex, u32 numIndices);
 pub extern void bgfx_encoder_set_transient_index_buffer(bgfx_encoder_t* this, const bgfx_transient_index_buffer_t* tib, u32 firstIndex, u32 numIndices);

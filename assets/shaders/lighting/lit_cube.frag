@@ -50,10 +50,10 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, float atten) {
 
 void main() {
     vec3 N = normalize(v_normal);
-    // uDebug.x > 0.5: normals view — rgb encodes the shading normal so
-    // face orientation/winding problems are visible at a glance.
+    // uDebug.x > 0.5: channel probe — r proves the flag arrived,
+    // g = uBaseColor.r, b = lit(uLightDir.y). Magenta-ish readout.
     if (u.uDebug.x > 0.5) {
-        o_color = vec4(N * 0.5 + 0.5, 1.0);
+        o_color = vec4(1.0, u.uBaseColor.r, step(0.1, u.uLightDir.y), 1.0);
         return;
     }
     vec3 V = normalize(u.uViewPos.xyz - v_world);

@@ -5,7 +5,7 @@
 import core::cchar { cchar };
 
 /// Opaque SDL_Gamepad handle.
-pub typedef SDL_Gamepad = rawptr;
+pub typedef SDL_Gamepad = void*;
 
 /// SDL_JoystickID — Uint32 instance identifier carried by gamepad events.
 pub typedef SDL_JoystickID = u32;

@@ -284,21 +284,21 @@ pub bool runRenderResourceProbe()
         return false;
     }
 
-    if (meshSetVertexBuffer(bm, ProbeMeshVertices, 3, INVALID_LAYOUT) ||
+    if (meshSetVertexBuffer(bm, (const void*)ProbeMeshVertices, 3, INVALID_LAYOUT) ||
         meshSetVertexBuffer(bm, null, 3, la2) ||
-        meshSetVertexBuffer(bm, ProbeMeshVertices, 0, la2) ||
-        meshSetVertexBuffer(INVALID_MESH, ProbeMeshVertices, 3, la2) ||
-        meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la1)) // la1 is dead
+        meshSetVertexBuffer(bm, (const void*)ProbeMeshVertices, 0, la2) ||
+        meshSetVertexBuffer(INVALID_MESH, (const void*)ProbeMeshVertices, 3, la2) ||
+        meshSetVertexBuffer(bm, (const void*)ProbeMeshVertices, 3, la1)) // la1 is dead
     {
         println("[mu:error] render probe: meshSetVertexBuffer accepted invalid input");
         return false;
     }
-    if (!meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la2))
+    if (!meshSetVertexBuffer(bm, (const void*)ProbeMeshVertices, 3, la2))
     {
         println("[mu:error] render probe: meshSetVertexBuffer failed");
         return false;
     }
-    if (!meshSetVertexBuffer(bm, ProbeMeshVertices, 3, la2))
+    if (!meshSetVertexBuffer(bm, (const void*)ProbeMeshVertices, 3, la2))
     {
         println("[mu:error] render probe: meshSetVertexBuffer replace path failed");
         return false;
@@ -366,13 +366,13 @@ pub bool runRenderResourceProbe()
         return false;
     }
 
-    if (shaderRegister(-1, ProbeShaderJunk, 64) != INVALID_SHADER)
+    if (shaderRegister(-1, (const void*)ProbeShaderJunk, 64) != INVALID_SHADER)
     {
         println("[mu:error] render probe: shaderRegister accepted bad stage");
         return false;
     }
     if (shaderRegister(SHADER_STAGE_VERTEX, null, 64) != INVALID_SHADER ||
-        shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 0) != INVALID_SHADER)
+        shaderRegister(SHADER_STAGE_VERTEX, (const void*)ProbeShaderJunk, 0) != INVALID_SHADER)
     {
         println("[mu:error] render probe: shaderRegister accepted null/empty data");
         return false;
@@ -380,7 +380,7 @@ pub bool runRenderResourceProbe()
 
     // Garbage binary: bgfx may reject it (INVALID_SHADER) or accept it as an
     // empty shader; both are fine as long as handle state stays consistent.
-    ShaderHandle junkShader = shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 64);
+    ShaderHandle junkShader = shaderRegister(SHADER_STAGE_VERTEX, (const void*)ProbeShaderJunk, 64);
     if (junkShader != INVALID_SHADER && !defaultRenderResources()->isValidShader(junkShader))
     {
         println("[mu:error] render probe: registered shader handle is not valid");
@@ -433,7 +433,7 @@ pub bool runRenderResourceProbe()
     }
     usize vRead = vReadR.unwrap();
     fileClose(vFh);
-    ShaderHandle cookedV = shaderRegister(SHADER_STAGE_VERTEX, ProbeVertBlob, (u32)vRead);
+    ShaderHandle cookedV = shaderRegister(SHADER_STAGE_VERTEX, (const void*)ProbeVertBlob, (u32)vRead);
     if (cookedV == INVALID_SHADER)
     {
         println("[mu:error] render probe: cooked lit_cube.vert: bgfx rejected blob");
@@ -461,7 +461,7 @@ pub bool runRenderResourceProbe()
     }
     usize fRead = fReadR.unwrap();
     fileClose(fFh);
-    ShaderHandle cookedF = shaderRegister(SHADER_STAGE_FRAGMENT, ProbeFragBlob, (u32)fRead);
+    ShaderHandle cookedF = shaderRegister(SHADER_STAGE_FRAGMENT, (const void*)ProbeFragBlob, (u32)fRead);
     if (cookedF == INVALID_SHADER || !defaultRenderResources()->isValidShader(cookedF))
     {
         println("[mu:error] render probe: cooked lit_cube.frag rejected");
@@ -766,8 +766,8 @@ pub bool runRenderResourceProbe()
         println("[mu:error] render probe: smoke camera failed");
         return false;
     }
-    ShaderHandle jv = shaderRegister(SHADER_STAGE_VERTEX, ProbeShaderJunk, 64);
-    ShaderHandle jf = shaderRegister(SHADER_STAGE_FRAGMENT, ProbeShaderJunk, 64);
+    ShaderHandle jv = shaderRegister(SHADER_STAGE_VERTEX, (const void*)ProbeShaderJunk, 64);
+    ShaderHandle jf = shaderRegister(SHADER_STAGE_FRAGMENT, (const void*)ProbeShaderJunk, 64);
     ProgramHandle jprog = INVALID_PROGRAM;
     if (jv != INVALID_SHADER && jf != INVALID_SHADER)
         jprog = programLink(jv, jf);
@@ -776,11 +776,11 @@ pub bool runRenderResourceProbe()
         bgfx_uniform_handle_t uModel = bgfx_create_uniform(C"m", BGFX_UNIFORM_TYPE_MAT4, 1);
         Mat4 viewM = cameraViewMatrix(cam).transpose();
         Mat4 projM = cameraProjMatrix(cam).transpose();
-        bgfx_set_view_transform(0, (rawptr)&viewM, (rawptr)&projM);
+        bgfx_set_view_transform(0, (void*)&viewM, (void*)&projM);
         bgfx_set_vertex_buffer(0, cubeRec->vbh, 0, cubeRec->vertexCount);
         bgfx_set_index_buffer(cubeRec->ibh, 0, cubeRec->indexCount);
         Mat4 modelM = Mat4::identity();
-        bgfx_set_uniform(uModel, (rawptr)&modelM, 1);
+        bgfx_set_uniform(uModel, (void*)&modelM, 1);
         bgfx_submit(0, (bgfx_program_handle_t)jprog, 0, 0);
         bgfx_frame(0);
     }

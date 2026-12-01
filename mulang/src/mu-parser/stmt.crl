@@ -42,7 +42,7 @@
 //                     self.diags->warn(s->loc.line, s->loc.col, 1, "W0101", "unreachable code");
 //                     self.diags->why("control flow never reaches this statement");
 //                 }
-//                 listPush(b->list, (rawptr)s);
+//                 listPush(b->list, (void*)s);
 //                 if (s->kind == StmtKind::StReturn || s->kind == StmtKind::StBreak || s->kind == StmtKind::StContinue) term = true;
 //             }
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
@@ -295,7 +295,7 @@
 //                 }
 //                 if ((pr->flags & FL_ELSE) != 0) sawElse = true;
 //             }
-//             listPush(s->prongs, (rawptr)pr);
+//             listPush(s->prongs, (void*)pr);
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
 //             if (!progressed)
 //             {

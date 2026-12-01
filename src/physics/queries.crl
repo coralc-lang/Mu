@@ -99,7 +99,7 @@ EntityId _entityForBody(const BodyRecord* records, u32 count, BodyID body)
 
 // Jolt keeps calling after the output array is full; `found` still counts the
 // missed ones so callers can grow the buffer and retry.
-void _collectOverlap(rawptr userData, const CollideShapeResult* result)
+void _collectOverlap(void* userData, const CollideShapeResult* result)
 {
     _OverlapContext* ctx = (_OverlapContext*)userData;
     if (ctx == null || result == null) return;
@@ -266,7 +266,7 @@ u32 _overlapShape(PhysicsWorld* world, Shape shape, Vec3 position, Quat rotation
     Mat44 transform = _transform(position, rotation);
     JoltC_NarrowPhaseQuery_CollideShape(
         query, shape, Vec3::one(), transform, _zeroRVec(),
-        _collectOverlap, (rawptr)&ctx, broadPhase, object, null, null);
+        _collectOverlap, (void*)&ctx, broadPhase, object, null, null);
     return ctx.found;
 }
 

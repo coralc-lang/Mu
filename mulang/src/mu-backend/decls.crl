@@ -112,7 +112,7 @@ pub extend Backend
             str* es = (str*)self.arena->alloc(@sizeof(str), 8);
             *es = str::fromParts(eb, eo);
             if (self.entrySyms == null) self.entrySyms = newList(self.arena);
-            listPush(self.entrySyms, (rawptr)es);
+            listPush(self.entrySyms, (void*)es);
         }
         IrFunc* f = self.ctx->createFunc(fsym, retT, pt, np);
         if (f == null)
@@ -149,7 +149,7 @@ pub extend Backend
         FuncSym* sym = (FuncSym*)self.arena->alloc(@sizeof(FuncSym), 8);
         sym->declIndex = declIndex;
         sym->func = f;
-        listPush(self.funcSyms, (rawptr)sym);
+        listPush(self.funcSyms, (void*)sym);
     }
 
     bool hasAttr(Decl* d, str name)
@@ -253,7 +253,7 @@ pub extend Backend
             {
                 Param* p = (Param*)m->params->data[i];
                 if (p != null && (p->flags & FL_SELF) == 0 && p->type != null)
-                    listPush(ps, (rawptr)self.resolveTypeDeep(p->type, 0));
+                    listPush(ps, (void*)self.resolveTypeDeep(p->type, 0));
                 i++;
             }
         }
@@ -353,7 +353,7 @@ pub extend Backend
         MemberSym* ms = (MemberSym*)self.arena->alloc(@sizeof(MemberSym), 8);
         ms->symbol = sym;
         ms->func = f;
-        listPush(self.memberSyms, (rawptr)ms);
+        listPush(self.memberSyms, (void*)ms);
         // queue body lowering (dedup by func pointer)
         if (self.pendingMembers != null && m->body != null)
         {
@@ -372,7 +372,7 @@ pub extend Backend
                 job->ownerRt = ownerRt;
                 job->ownerDecl = owner;
                 job->func = f;
-                listPush(self.pendingMembers, (rawptr)job);
+                listPush(self.pendingMembers, (void*)job);
             }
         }
         return f;
@@ -434,7 +434,7 @@ pub extend Backend
         str* kp = (str*)self.arena->alloc(@sizeof(str), 8);
         *kp = sym;
         fs->key = kp;
-        listPush(self.externSyms, (rawptr)fs);
+        listPush(self.externSyms, (void*)fs);
         return f;
     }
 

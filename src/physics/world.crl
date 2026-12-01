@@ -460,7 +460,7 @@ pub u32 step(PhysicsWorld* world, f32 dt)
 }
 
 /// Loop slot adapter: the core loop only knows a context pointer and a tick.
-pub void physicsSystem(rawptr ctx, f32 dt)
+pub void physicsSystem(void* ctx, f32 dt)
 {
     step((PhysicsWorld*)ctx, dt);
 }

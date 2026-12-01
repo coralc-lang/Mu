@@ -330,13 +330,13 @@ pub struct Scene
 
 pub struct ComponentStore
 {
-    rawptr data;         // stride * capacity bytes, slot indexed by entity slot
+    void* data;         // stride * capacity bytes, slot indexed by entity slot
     u8* present;         // per-slot flag
     u32 stride;
     u32 capacity;
     u32 used;
 
-    ComponentStore new(rawptr data, u8* present, u32 capacity, u32 stride)
+    ComponentStore new(void* data, u8* present, u32 capacity, u32 stride)
     {
         var store = ComponentStore {
             .data = data, .present = present, .stride = stride,
@@ -388,12 +388,12 @@ pub struct ComponentStore
 
     // None when absent (lookup miss is data, not a failure - Option).
     // Caller casts to its component type.
-    Option<rawptr> get(EntityId id)
+    Option<void*> get(EntityId id)
     {
         u32 slot = entityIndex(id);
-        if (slot >= self.capacity) return Option<rawptr>::None;
-        if (self.present[slot] == 0) return Option<rawptr>::None;
-        return Option<rawptr>::Some { .value = (rawptr)((u8*)self.data + (slot * self.stride)) };
+        if (slot >= self.capacity) return Option<void*>::None;
+        if (self.present[slot] == 0) return Option<void*>::None;
+        return Option<void*>::Some { .value = (void*)((u8*)self.data + (slot * self.stride)) };
     }
 }
 

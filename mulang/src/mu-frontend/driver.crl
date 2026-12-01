@@ -409,7 +409,7 @@ i32 compileEntry(Arena* arena, Manifest* man, Options* o,
             {
                 str* libDir = (str*)arena->alloc(@sizeof(str), 8);
                 *libDir = str::fromParts(preludeUsed.ptr, pi);
-                listPush(useRoots, (rawptr)libDir);
+                listPush(useRoots, (void*)libDir);
                 break;
             }
         }
@@ -733,7 +733,7 @@ pub i32 cli()
     {
         str* e = (str*)arena.alloc(@sizeof(str), 8);
         *e = o.path;
-        listPush(entries, (rawptr)e);
+        listPush(entries, (void*)e);
     }
     else if (man.present)
     {

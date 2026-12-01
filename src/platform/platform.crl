@@ -115,19 +115,19 @@ pub bool platformReady()
 }
 
 /// The SDL_Window pointer, for backends (like SDL's renderer) that want it.
-pub rawptr platformSdlWindow()
+pub void* platformSdlWindow()
 {
-    return (rawptr)MuWindow.handle;
+    return (void*)MuWindow.handle;
 }
 
 /// Native window handle for bgfx.
-pub rawptr platformNativeWindow()
+pub void* platformNativeWindow()
 {
     return platformWindowNativeHandle(&MuWindow);
 }
 
 /// Native display handle for bgfx (X11/Wayland, null elsewhere).
-pub rawptr platformNativeDisplay()
+pub void* platformNativeDisplay()
 {
     return platformWindowNativeDisplay(&MuWindow);
 }

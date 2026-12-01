@@ -11,13 +11,13 @@
 // it; one-shots cover saves and whole-buffer pack entries.
 
 import core::cchar { cchar };
-pub extern usize ZSTD_compress(rawptr dst, usize dstCapacity, const rawptr src, usize srcSize, i32 compressionLevel);
-pub extern usize ZSTD_decompress(rawptr dst, usize dstCapacity, const rawptr src, usize compressedSize);
+pub extern usize ZSTD_compress(void* dst, usize dstCapacity, const void* src, usize srcSize, i32 compressionLevel);
+pub extern usize ZSTD_decompress(void* dst, usize dstCapacity, const void* src, usize compressedSize);
 pub extern usize ZSTD_compressBound(usize srcSize);
 pub extern u32 ZSTD_isError(usize code);
 pub extern cchar* ZSTD_getErrorName(usize code);
 pub extern u32 ZSTD_versionNumber(void);
 pub extern i32 ZSTD_minCLevel(void);
 pub extern i32 ZSTD_maxCLevel(void);
-pub extern usize ZSTD_findFrameCompressedSize(const rawptr src, usize srcSize);
-pub extern usize ZSTD_getFrameContentSize(const rawptr src, usize srcSize);
+pub extern usize ZSTD_findFrameCompressedSize(const void* src, usize srcSize);
+pub extern usize ZSTD_getFrameContentSize(const void* src, usize srcSize);

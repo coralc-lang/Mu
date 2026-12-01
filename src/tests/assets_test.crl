@@ -45,8 +45,8 @@ pub void runAssets()
 
     // data slot round-trip
     u8 payload = 42;
-    check(assetSetData("models/crate.mesh", (rawptr)&payload), "setData");
-    check(assetData("models/crate.mesh") == (rawptr)&payload, "getData");
+    check(assetSetData("models/crate.mesh", (void*)&payload), "setData");
+    check(assetData("models/crate.mesh") == (void*)&payload, "getData");
     check(assetData("missing") == null, "data missing null");
 
     // guid deterministic
@@ -76,7 +76,7 @@ pub void runAssets()
     check(img->channels == 4, "image decoded RGBA8");
     check(img->pixels != null, "image pixels decoded");
     check(assetFind(imgPath) >= 0, "image registered");
-    check(assetData(imgPath) == (rawptr)img, "image payload in registry");
+    check(assetData(imgPath) == (void*)img, "image payload in registry");
     check(assetImage(imgPath) == img, "image lookup by path");
 
     Result<ImageAsset*, String> again = assetLoadImage(imgPath);
@@ -192,7 +192,7 @@ pub void runAssets()
     // (windowed/asset verify pending — no font ships in the repo yet)
     u8[16] junk;
     for (u32 i = 0; i < 16; i++) junk[i] = (u8)(i * 37 + 1);
-    check(fontLoad(junk, 16) < 0, "fontLoad rejects garbage");
+    check(fontLoad((void*)junk, 16) < 0, "fontLoad rejects garbage");
     check(fontLoad(null, 0) < 0, "fontLoad rejects empty");
     check(fontScale(-1, 16.0f) == 0.0f, "fontScale bad handle");
 

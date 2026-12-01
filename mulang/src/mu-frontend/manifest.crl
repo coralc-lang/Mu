@@ -119,7 +119,7 @@ void pushStrList(Arena* arena, PtrList* list, str s)
 {
     str* rooted = (str*)arena->alloc(@sizeof(str), 8);
     *rooted = s;
-    listPush(list, (rawptr)rooted);
+    listPush(list, (void*)rooted);
 }
 
 // read a string array field into `out` (paths joined to baseDir when non-empty)

@@ -10,22 +10,22 @@
 import core::cchar { cchar };
 use math::math { Vec3, Quat, RVec3 };
 
-pub typedef PhysicsSystem = rawptr;
-pub typedef BodyInterface = rawptr;
-pub typedef TempAllocator = rawptr;
-pub typedef JobSystem = rawptr;
-pub typedef ObjectLayerPairFilter = rawptr;
-pub typedef BroadPhaseLayerInterface = rawptr;
-pub typedef ObjectVsBroadPhaseLayerFilter = rawptr;
-pub typedef Shape = rawptr;
-pub typedef BodyCreationSettings = rawptr;
-pub typedef NarrowPhaseQuery = rawptr;
-pub typedef BroadPhaseLayerFilter = rawptr;
-pub typedef ObjectLayerFilter = rawptr;
-pub typedef BodyFilter = rawptr;
-pub typedef ShapeFilter = rawptr;
-pub typedef ShapeCastSettings = rawptr;
-pub typedef CharacterVirtual = rawptr;
+pub typedef PhysicsSystem = void*;
+pub typedef BodyInterface = void*;
+pub typedef TempAllocator = void*;
+pub typedef JobSystem = void*;
+pub typedef ObjectLayerPairFilter = void*;
+pub typedef BroadPhaseLayerInterface = void*;
+pub typedef ObjectVsBroadPhaseLayerFilter = void*;
+pub typedef Shape = void*;
+pub typedef BodyCreationSettings = void*;
+pub typedef NarrowPhaseQuery = void*;
+pub typedef BroadPhaseLayerFilter = void*;
+pub typedef ObjectLayerFilter = void*;
+pub typedef BodyFilter = void*;
+pub typedef ShapeFilter = void*;
+pub typedef ShapeCastSettings = void*;
+pub typedef CharacterVirtual = void*;
 
 pub typedef BodyID = u32;
 pub typedef SubShapeID = u32;
@@ -193,7 +193,7 @@ pub extern void JoltC_Shape_Release(const Shape shape);
 
 pub extern NarrowPhaseQuery JoltC_PhysicsSystem_GetNarrowPhaseQueryNoLock(const PhysicsSystem system);
 pub extern CBool JoltC_NarrowPhaseQuery_CastRay(const NarrowPhaseQuery query, RVec3 origin, Vec3 direction, RayCastResult* outResult);
-pub extern void JoltC_NarrowPhaseQuery_CollideShape(const NarrowPhaseQuery query, const Shape shape, Vec3 scale, Mat44 centerOfMassTransform, RVec3 baseOffset, void(rawptr, const CollideShapeResult*) callback, rawptr userData, const BroadPhaseLayerFilter bpFilter, const ObjectLayerFilter olFilter, const BodyFilter bodyFilter, const ShapeFilter shapeFilter);
+pub extern void JoltC_NarrowPhaseQuery_CollideShape(const NarrowPhaseQuery query, const Shape shape, Vec3 scale, Mat44 centerOfMassTransform, RVec3 baseOffset, void(void*, const CollideShapeResult*) callback, void* userData, const BroadPhaseLayerFilter bpFilter, const ObjectLayerFilter olFilter, const BodyFilter bodyFilter, const ShapeFilter shapeFilter);
 pub extern CBool JoltC_NarrowPhaseQuery_CastShapeClosest(const NarrowPhaseQuery query, const Shape shape, Vec3 scale, Mat44 centerOfMassTransform, Vec3 direction, const ShapeCastSettings settings, RVec3 baseOffset, ShapeCastResult* outResult, const BroadPhaseLayerFilter bpFilter, const ObjectLayerFilter olFilter, const BodyFilter bodyFilter, const ShapeFilter shapeFilter);
 pub extern Mat44 JoltC_Mat4_RotationTranslation(Quat rotation, Vec3 translation);
 pub extern ObjectLayerPairFilter JoltC_ObjectLayerPairFilterMask_Create();
@@ -226,8 +226,8 @@ pub extern RVec3 JoltC_CharacterVirtual_GetGroundPosition(const CharacterVirtual
 pub extern Vec3 JoltC_CharacterVirtual_GetGroundNormal(const CharacterVirtual character);
 pub extern Vec3 JoltC_CharacterVirtual_GetGroundVelocity(const CharacterVirtual character);
 pub extern BodyID JoltC_CharacterVirtual_GetGroundBodyID(const CharacterVirtual character);
-pub typedef ContactListener = rawptr;
-pub extern ContactListener JoltC_ContactListener_Create(i32(rawptr, BodyID, BodyID) onValidate, void(rawptr, BodyID, BodyID) onAdded, void(rawptr, BodyID, BodyID) onPersisted, void(rawptr, BodyID, BodyID) onRemoved, rawptr userData);
+pub typedef ContactListener = void*;
+pub extern ContactListener JoltC_ContactListener_Create(i32(void*, BodyID, BodyID) onValidate, void(void*, BodyID, BodyID) onAdded, void(void*, BodyID, BodyID) onPersisted, void(void*, BodyID, BodyID) onRemoved, void* userData);
 pub extern void JoltC_ContactListener_Destroy(ContactListener listener);
 pub extern void JoltC_PhysicsSystem_SetContactListener(PhysicsSystem system, ContactListener listener);
 pub extern void JoltC_BodyCreationSettings_SetIsSensor(BodyCreationSettings settings, CBool value);
@@ -235,9 +235,9 @@ pub extern CBool JoltC_BodyInterface_IsSensor(BodyInterface iface, BodyID bodyID
 
 // --- enhanced contact listener (bodies + contact manifold) ---
 
-pub typedef Body = rawptr;
-pub typedef ContactManifold = rawptr;
-pub typedef ContactSettings = rawptr;
+pub typedef Body = void*;
+pub typedef ContactManifold = void*;
+pub typedef ContactSettings = void*;
 
 pub struct SubShapeIDPair {
     BodyID body1ID;
@@ -248,11 +248,11 @@ pub struct SubShapeIDPair {
 
 pub extern BodyID JoltC_Body_GetID(const Body body);
 pub extern ContactListener JoltC_ContactListener_CreateEnhanced(
-    i32(rawptr, Body, Body, RVec3, rawptr) onValidate,
-    void(rawptr, Body, Body, ContactManifold, ContactSettings) onAdded,
-    void(rawptr, Body, Body, ContactManifold, ContactSettings) onPersisted,
-    void(rawptr, rawptr) onRemoved,
-    rawptr userData);
+    i32(void*, Body, Body, RVec3, void*) onValidate,
+    void(void*, Body, Body, ContactManifold, ContactSettings) onAdded,
+    void(void*, Body, Body, ContactManifold, ContactSettings) onPersisted,
+    void(void*, void*) onRemoved,
+    void* userData);
 pub extern Vec3 JoltC_ContactManifold_GetWorldSpaceNormal(const ContactManifold manifold);
 pub extern f32 JoltC_ContactManifold_GetPenetrationDepth(const ContactManifold manifold);
 pub extern u32 JoltC_ContactManifold_GetPointCount(const ContactManifold manifold);
@@ -261,7 +261,7 @@ pub extern RVec3 JoltC_ContactManifold_GetWorldSpaceContactPointOn2(const Contac
 
 // --- constraints / joints (JoltC constraint.h) ---
 
-pub typedef Constraint = rawptr;
+pub typedef Constraint = void*;
 
 pub const i32 CONSTRAINT_SUB_TYPE_FIXED = 0;
 pub const i32 CONSTRAINT_SUB_TYPE_POINT = 1;
@@ -398,17 +398,17 @@ pub extern f32 JoltC_DistanceConstraint_GetMaxDistance(const Constraint constrai
 
 // --- vehicle constraint (JoltC vehicle.h) ---
 
-pub typedef WheelSettings = rawptr;
-pub typedef WheelSettingsWV = rawptr;
-pub typedef Wheel = rawptr;
-pub typedef VehicleConstraint = rawptr;
-pub typedef VehicleController = rawptr;
-pub typedef WheeledVehicleController = rawptr;
-pub typedef VehicleControllerSettings = rawptr;
-pub typedef WheeledVehicleControllerSettings = rawptr;
-pub typedef VehicleCollisionTester = rawptr;
-pub typedef BodyLockInterface = rawptr;
-pub typedef BodyLockRead = rawptr;
+pub typedef WheelSettings = void*;
+pub typedef WheelSettingsWV = void*;
+pub typedef Wheel = void*;
+pub typedef VehicleConstraint = void*;
+pub typedef VehicleController = void*;
+pub typedef WheeledVehicleController = void*;
+pub typedef VehicleControllerSettings = void*;
+pub typedef WheeledVehicleControllerSettings = void*;
+pub typedef VehicleCollisionTester = void*;
+pub typedef BodyLockInterface = void*;
+pub typedef BodyLockRead = void*;
 
 pub struct VehicleDifferentialSettings {
     i32 leftWheel;
@@ -421,16 +421,16 @@ pub struct VehicleDifferentialSettings {
 
 // wheels/antiRollBars are pointer-to-pointer arrays consumed synchronously
 // by JoltC_VehicleConstraint_Create (the constraint copies them into
-// refcounted settings), so rawptr fields are layout-correct.
+// refcounted settings), so void* fields are layout-correct.
 pub struct VehicleConstraintSettings {
     Vec3 up;
     Vec3 forward;
     f32 maxPitchRollAngle;
     u32 wheelsCount;
-    rawptr wheels;
+    void* wheels;
     u32 antiRollBarsCount;
-    rawptr antiRollBars;
-    rawptr controller;
+    void* antiRollBars;
+    void* controller;
 }
 
 pub extern WheelSettingsWV JoltC_WheelSettingsWV_Create();

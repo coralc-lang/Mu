@@ -71,7 +71,7 @@ use ast::ast {
 //                 }
 //                 Attr* a = self.parseAttr();
 //                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-//                 listPush(self.declAttrs, (rawptr)a);
+//                 listPush(self.declAttrs, (void*)a);
 //                 continue;
 //             }
 //             break;
@@ -274,7 +274,7 @@ use ast::ast {
 //                     }
 //                 }
 //             }
-//             listPush(list, (rawptr)p);
+//             listPush(list, (void*)p);
 //             if (!self.match(TokenKind::Comma)) break;
 //         }
 //         return list;
@@ -315,7 +315,7 @@ use ast::ast {
 //                 }
 //                 Attr* ma = self.parseAttr();
 //                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-//                 listPush(self.declAttrs, (rawptr)ma);
+//                 listPush(self.declAttrs, (void*)ma);
 //             }
 //             if (self.cur.kind == TokenKind::KwFn)
 //             {
@@ -333,7 +333,7 @@ use ast::ast {
 //                         break;
 //                     }
 //                 }
-//                 listPush(d->members, (rawptr)m);
+//                 listPush(d->members, (void*)m);
 //             }
 //             else
 //             {
@@ -370,7 +370,7 @@ use ast::ast {
 //                         break;
 //                     }
 //                 }
-//                 listPush(d->fields, (rawptr)f);
+//                 listPush(d->fields, (void*)f);
 //             }
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
 //             if (!progressed)
@@ -416,7 +416,7 @@ use ast::ast {
 //                 if (self.cur.kind != TokenKind::RParen)
 //                 {
 //                     loop {
-//                         listPush(c->payload, (rawptr)self.parseType());
+//                         listPush(c->payload, (void*)self.parseType());
 //                         if (!self.match(TokenKind::Comma)) break;
 //                         if (self.cur.kind == TokenKind::RParen) break;
 //                     }
@@ -436,7 +436,7 @@ use ast::ast {
 //                     break;
 //                 }
 //             }
-//             listPush(d->cases, (rawptr)c);
+//             listPush(d->cases, (void*)c);
 //             bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
 //             if (!progressed)
 //             {
@@ -492,7 +492,7 @@ use ast::ast {
 //                 }
 //                 Attr* ma = self.parseAttr();
 //                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-//                 listPush(self.declAttrs, (rawptr)ma);
+//                 listPush(self.declAttrs, (void*)ma);
 //             }
 //             if (self.cur.kind == TokenKind::KwFn)
 //             {
@@ -510,7 +510,7 @@ use ast::ast {
 //                         break;
 //                     }
 //                 }
-//                 listPush(d->members, (rawptr)m);
+//                 listPush(d->members, (void*)m);
 //             }
 //             else
 //             {
@@ -569,7 +569,7 @@ use ast::ast {
 //                 }
 //                 Attr* ma = self.parseAttr();
 //                 if (self.declAttrs == null) self.declAttrs = newList(self.arena);
-//                 listPush(self.declAttrs, (rawptr)ma);
+//                 listPush(self.declAttrs, (void*)ma);
 //             }
 //             if (self.cur.kind == TokenKind::KwFn)
 //             {
@@ -587,7 +587,7 @@ use ast::ast {
 //                         break;
 //                     }
 //                 }
-//                 listPush(d->members, (rawptr)m);
+//                 listPush(d->members, (void*)m);
 //             }
 //             else
 //             {
@@ -647,7 +647,7 @@ use ast::ast {
 //         if (isPub) d->flags |= FL_PUB; else d->flags &= ~FL_PUB;
 //         d->specs = newList(self.arena);
 //         UseSpec* spec = self.parseUseSpec();
-//         listPush(d->specs, (rawptr)spec);
+//         listPush(d->specs, (void*)spec);
 //         if (spec->specs == null)
 //         {
 //             if (spec->alias.len > 0) d->name = spec->alias;
@@ -677,7 +677,7 @@ use ast::ast {
 //                     u8* ptr = self.cur.text.ptr;
 //                     TokenKind kb = self.cur.kind;
 //                     UseSpec* sub = self.parseUseSpec();
-//                     listPush(s->specs, (rawptr)sub);
+//                     listPush(s->specs, (void*)sub);
 //                     bool progressed = self.lexer->pos != pos || self.cur.kind != kb || self.cur.text.ptr != ptr;
 //                     if (!progressed) self.advance();
 //                 }
@@ -708,7 +708,7 @@ use ast::ast {
 //             a->args = newList(self.arena);
 //             while (self.cur.kind != TokenKind::RParen && !self.atEnd())
 //             {
-//                 listPush(a->args, (rawptr)self.parseAttrArg());
+//                 listPush(a->args, (void*)self.parseAttrArg());
 //                 if (!self.match(TokenKind::Comma)) break;
 //             }
 //             self.expect(TokenKind::RParen);

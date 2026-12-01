@@ -97,7 +97,7 @@ pub void vertexLayoutShutdown()
 {
     if (!MuVertexLayoutsReady) return;
     Allocator alloc = gameAllocator();
-    alloc.free(alloc.ctx, MuVertexLayouts.layouts);
+    alloc.free(alloc.ctx, (void*)MuVertexLayouts.layouts);
     MuVertexLayouts.layouts = null;
     MuVertexLayouts.capacity = 0;
     MuVertexLayouts.count = 0;

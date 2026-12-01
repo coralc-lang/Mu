@@ -57,7 +57,7 @@ pub void lightsExtract(Scene* scene, Vec3 camPos)
     for (u32 i = 0; i < scene->aliveCount; i++)
     {
         u32 id = scene->aliveIds[i];
-        Option<rawptr> found = store->get(id);
+        Option<void*> found = store->get(id);
         if (found.isNone()) continue;
         Light* light = (Light*)found.unwrap();
 

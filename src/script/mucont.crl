@@ -50,7 +50,7 @@ void contFree(usize p)
 {
     if (p == 0) return;
     Allocator a = gameAllocator();
-    a.free(a.ctx, (rawptr)p);
+    a.free(a.ctx, (void*)p);
 }
 
 // find a free container slot -> handle (index+1), 0 on exhaustion
@@ -124,12 +124,12 @@ bool contSlotEq(usize a1, usize b1, usize a2, usize b2, usize elemSize)
     if (b1 == 0 && b2 == 0) return a1 == a2;
     if ((b1 == CONT_AGG_FLAG) != (b2 == CONT_AGG_FLAG)) return false;
     if (b1 == CONT_AGG_FLAG)
-        return memcmp((const rawptr)a1, (const rawptr)a2, elemSize) == 0;
+        return memcmp((const void*)a1, (const void*)a2, elemSize) == 0;
     // both str (or mixed str/agg already excluded)
     usize l1 = b1 & 0x3FFFFFFFFFFFFFFF;
     usize l2 = b2 & 0x3FFFFFFFFFFFFFFF;
     if (l1 != l2) return false;
-    return memcmp((const rawptr)a1, (const rawptr)a2, l1) == 0;
+    return memcmp((const void*)a1, (const void*)a2, l1) == 0;
 }
 
 // grow a {a,b} slot array
@@ -142,7 +142,7 @@ bool contGrow(ContSlot* c, usize need)
     if (nd == 0) return false;
     if (c->data != 0)
     {
-        memcpy((rawptr)nd, (const rawptr)c->data, c->len * 2 * @sizeof(usize));
+        memcpy((void*)nd, (const void*)c->data, c->len * 2 * @sizeof(usize));
         contFree((usize)c->data);
     }
     c->data = nd;
@@ -183,7 +183,7 @@ bool setRehash(ContSlot* c, usize ncap)
 {
     usize* nk = (usize*)contAlloc(ncap * @sizeof(usize));
     if (nk == 0) return false;
-    memset((rawptr)nk, 0, ncap * @sizeof(usize));
+    memset((void*)nk, 0, ncap * @sizeof(usize));
     usize mask = ncap - 1;
     usize i = 0;
     while (i < c->len)
@@ -220,7 +220,7 @@ bool setRehash(ContSlot* c, usize ncap)
     if (b == CONT_AGG_FLAG && c->elemSize > 0)
     {
         sa = contAlloc(c->elemSize);
-        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+        if (sa != 0) memcpy((void*)sa, (const void*)a, c->elemSize);
     }
     usize di = c->len;
     c->data[di * 2] = sa;
@@ -317,7 +317,7 @@ bool setRehash(ContSlot* c, usize ncap)
     if (b == CONT_AGG_FLAG && c->elemSize > 0)
     {
         sa = contAlloc(c->elemSize);
-        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+        if (sa != 0) memcpy((void*)sa, (const void*)a, c->elemSize);
     }
     c->data[tail * 2] = sa;
     c->data[tail * 2 + 1] = sb;
@@ -330,7 +330,7 @@ void contDecodeOut(usize out, usize a, usize b, usize elemSize)
 {
     if (b == CONT_AGG_FLAG)
     {
-        memcpy((rawptr)out, (const rawptr)a, elemSize);
+        memcpy((void*)out, (const void*)a, elemSize);
     }
     else if ((b & CONT_STR_FLAG) != 0 || b > 8)
     {
@@ -468,7 +468,7 @@ void contDecodeOut(usize out, usize a, usize b, usize elemSize)
     if (b == CONT_AGG_FLAG && c->elemSize > 0)
     {
         sa = contAlloc(c->elemSize);
-        if (sa != 0) memcpy((rawptr)sa, (const rawptr)a, c->elemSize);
+        if (sa != 0) memcpy((void*)sa, (const void*)a, c->elemSize);
     }
     c->data[i] = sa;
     c->data[i + 1] = sb;
@@ -508,7 +508,7 @@ bool mapRehash(ContSlot* c, usize ncap)
 {
     usize* nk = (usize*)contAlloc(ncap * @sizeof(usize));
     if (nk == 0) return false;
-    memset((rawptr)nk, 0, ncap * @sizeof(usize));
+    memset((void*)nk, 0, ncap * @sizeof(usize));
     usize mask = ncap - 1;
     usize i = 0;
     while (i < c->len)
@@ -546,7 +546,7 @@ bool mapRehash(ContSlot* c, usize ncap)
         if (vb == CONT_AGG_FLAG && c->valSize > 0)
         {
             sa = contAlloc(c->valSize);
-            if (sa != 0) memcpy((rawptr)sa, (const rawptr)va, c->valSize);
+            if (sa != 0) memcpy((void*)sa, (const void*)va, c->valSize);
         }
         c->data[vi] = sa;
         c->data[vi + 1] = sb;
@@ -560,7 +560,7 @@ bool mapRehash(ContSlot* c, usize ncap)
         if (nd == 0) return 0;
         if (c->data != 0)
         {
-            memcpy((rawptr)nd, (const rawptr)c->data, c->len * 4 * @sizeof(usize));
+            memcpy((void*)nd, (const void*)c->data, c->len * 4 * @sizeof(usize));
             contFree((usize)c->data);
         }
         c->data = nd;
@@ -571,12 +571,12 @@ bool mapRehash(ContSlot* c, usize ncap)
     if (kb == CONT_AGG_FLAG && c->elemSize > 0)
     {
         ska = contAlloc(c->elemSize);
-        if (ska != 0) memcpy((rawptr)ska, (const rawptr)ka, c->elemSize);
+        if (ska != 0) memcpy((void*)ska, (const void*)ka, c->elemSize);
     }
     if (vb == CONT_AGG_FLAG && c->valSize > 0)
     {
         sva = contAlloc(c->valSize);
-        if (sva != 0) memcpy((rawptr)sva, (const rawptr)va, c->valSize);
+        if (sva != 0) memcpy((void*)sva, (const void*)va, c->valSize);
     }
     usize di = c->len;
     usize base = di * 4;
@@ -659,7 +659,7 @@ pub struct MuBitsetRet
 #[[no_mangle]] pub MuBitsetRet __mu_bitset_new(usize nbits)
 {
     usize words = contAlloc(((nbits + 63) / 64) * @sizeof(usize));
-    if (words != 0) memset((rawptr)words, 0, ((nbits + 63) / 64) * @sizeof(usize));
+    if (words != 0) memset((void*)words, 0, ((nbits + 63) / 64) * @sizeof(usize));
     return MuBitsetRet { .words = words, .nbits = nbits };
 }
 

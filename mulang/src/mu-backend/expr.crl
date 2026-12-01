@@ -2203,7 +2203,7 @@ pub extend Backend
         fake->a = a; // will be treated as receiver below
         // simpler: build args list [b]
         PtrList* l = newList(self.arena);
-        listPush(l, (rawptr)b);
+        listPush(l, (void*)b);
         fake->list = l;
         // lowerVecMethod expects e->list args and recv separately — call it
         // with a fabricated Field callee is overkill; do it directly:
@@ -2785,7 +2785,7 @@ pub extend Backend
         if (optRet)
         {
             PtrList* oa = newList(self.arena);
-            listPush(oa, (rawptr)innerRt);
+            listPush(oa, (void*)innerRt);
             RType* ort = mkType(self.arena, RtKind::RtNamed, 0, "Option", innerRt, oa);
             IrType* vty = self.irTypeOf(ort);
             if (vty == null || vty->kind != IrTypeKind::Struct) return null;

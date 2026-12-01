@@ -31,7 +31,7 @@ const u32 IMAGE_CHANNELS = 4;
 /// channel count (always RGBA8 today), not the source file's channel count.
 pub struct ImageAsset
 {
-    rawptr pixels;
+    void* pixels;
     u32 width;
     u32 height;
     u32 channels;
@@ -44,7 +44,7 @@ pub struct ImageAsset
 // adjacent globals (GAPS.md).
 ImageAsset[1024] MuImageAssets;
 
-void _imageAssetUnload(rawptr data)
+void _imageAssetUnload(void* data)
 {
     if (data == null) return;
     ImageAsset* rec = (ImageAsset*)data;
@@ -83,7 +83,7 @@ Result<ImageAsset*, String> _loadImage(str path)
     String bytes = file.unwrap();
     i32 byteCount = (i32)bytes.len;
     Result<Image, String> decoded = loadImageFromMemory(
-        (const rawptr)bytes.ptr, byteCount, (i32)IMAGE_CHANNELS);
+        (const void*)bytes.ptr, byteCount, (i32)IMAGE_CHANNELS);
     if (!decoded.isOk())
     {
         String why = decoded.unwrapErr();
@@ -111,11 +111,11 @@ Result<ImageAsset*, String> _loadImage(str path)
     rec->channels = IMAGE_CHANNELS;
     rec->texture = INVALID_TEXTURE;
     rec->alive = true;
-    assetSetData(path, (rawptr)rec);
+    assetSetData(path, (void*)rec);
     assetSetUnload(path, _imageAssetUnload);
     if (assetAcquire(path) < 0)
     {
-        _imageAssetUnload((rawptr)rec);
+        _imageAssetUnload((void*)rec);
         return Result<ImageAsset*, String>::Err { .error = String::from("image: acquire failed") };
     }
     return Result<ImageAsset*, String>::Ok { .value = rec };

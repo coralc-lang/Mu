@@ -29,7 +29,7 @@ bool _validStage(i32 stage)
 /// Registers a cooked bgfx shader binary (shaderc output) as a shader
 /// handle tagged with its stage. Returns INVALID_SHADER when bgfx is not
 /// ready, on bad input, or when bgfx rejects the binary.
-pub ShaderHandle shaderRegister(i32 stage, const rawptr data, u32 size)
+pub ShaderHandle shaderRegister(i32 stage, const void* data, u32 size)
 {
     if (!bgfxIsReady()) return INVALID_SHADER;
     if (data == null || size == 0) return INVALID_SHADER;

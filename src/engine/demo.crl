@@ -94,7 +94,7 @@ EntityId _demoSpawn(Scene* scene, MeshHandle mesh, u32 prim, MaterialHandle mate
     };
     if (!scene->setLocal(id, local)) return NIL;
     if (meshRendererStore()->add(id).isErr()) return NIL;
-    Option<rawptr> slot = meshRendererStore()->get(id);
+    Option<void*> slot = meshRendererStore()->get(id);
     if (slot.isNone()) return NIL;
     MeshRenderer* renderer = (MeshRenderer*)slot.unwrap();
     renderer->mesh = (u32)mesh;
@@ -135,7 +135,7 @@ EntityId _demoSpawnLight(Scene* scene, i32 kind, Vec3 color, f32 intensity,
     };
     if (!scene->setLocal(id, local)) return NIL;
     if (lightStore()->add(id).isErr()) return NIL;
-    Option<rawptr> slot = lightStore()->get(id);
+    Option<void*> slot = lightStore()->get(id);
     if (slot.isNone()) return NIL;
     Light* light = (Light*)slot.unwrap();
     light->kind = kind;
@@ -161,10 +161,8 @@ pub bool demoStart(Scene* scene, i32 width, i32 height)
         return false;
     }
 
-    ShaderHandle vsh = shaderRegister(
-        SHADER_STAGE_VERTEX, DemoVertBlob, vertSize);
-    ShaderHandle fsh = shaderRegister(
-        SHADER_STAGE_FRAGMENT, DemoFragBlob, fragSize);
+    ShaderHandle vsh = shaderRegister(SHADER_STAGE_VERTEX, (const void*)DemoVertBlob, vertSize);
+    ShaderHandle fsh = shaderRegister(SHADER_STAGE_FRAGMENT, (const void*)DemoFragBlob, fragSize);
     if (vsh == INVALID_SHADER || fsh == INVALID_SHADER)
     {
         println("[mu:error] demo: shader registration failed");
@@ -315,7 +313,7 @@ void _demoDropNext(Scene* scene)
 }
 
 /// Per-frame prepare hook: refresh camera aspect/orbit and global uniforms.
-pub void demoUpdate(rawptr ctx, f32 dt)
+pub void demoUpdate(void* ctx, f32 dt)
 {
     if (!DemoReady || DemoCamera == null) return;
 
@@ -334,8 +332,8 @@ pub void demoUpdate(rawptr ctx, f32 dt)
     {
         Mat4 view = cameraViewMatrix(DemoCamera);
         Mat4 proj = cameraProjMatrix(DemoCamera);
-        bgfx_set_uniform(DemoUView, (rawptr)&view, 1);
-        bgfx_set_uniform(DemoUProj, (rawptr)&proj, 1);
+        bgfx_set_uniform(DemoUView, (void*)&view, 1);
+        bgfx_set_uniform(DemoUProj, (void*)&proj, 1);
         debugSetViewProj(view, proj);
         if (cvarGetBool("render.frustumCulling"))
             extractSetViewProj(view, proj);

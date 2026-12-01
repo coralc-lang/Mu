@@ -534,8 +534,8 @@ pub extend Backend
             krt = (RType*)it->args->data[0];
             vrt = (RType*)it->args->data[1];
             PtrList* ta = newList(self.arena);
-            listPush(ta, (rawptr)(RType*)krt);
-            listPush(ta, (rawptr)(RType*)vrt);
+            listPush(ta, (void*)(RType*)krt);
+            listPush(ta, (void*)(RType*)vrt);
             ert = mkType(self.arena, RtKind::RtTuple, 0, str::empty(), null, ta);
         }
         else if (it->args != null && it->args->len > 0)

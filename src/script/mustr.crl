@@ -32,7 +32,7 @@ i64 muStrCmp(usize ap, usize al, usize bp, usize bl)
     if (bl < n) n = bl;
     if (n > 0)
     {
-        i64 c = (i64)memcmp((const rawptr)ap, (const rawptr)bp, n);
+        i64 c = (i64)memcmp((const void*)ap, (const void*)bp, n);
         if (c != 0) return c;
     }
     if (al == bl) return 0;
@@ -61,7 +61,7 @@ usize muStrFind(usize hp, usize hl, usize np, usize nl)
     usize last = hl - nl;
     while (i <= last)
     {
-        if (memcmp((const rawptr)(hp + i), (const rawptr)np, nl) == 0) return i;
+        if (memcmp((const void*)(hp + i), (const void*)np, nl) == 0) return i;
         i++;
     }
     return ~(usize)0;
@@ -74,13 +74,13 @@ usize muStrHas(usize hp, usize hl, usize np, usize nl, i64 mode)
     if (mode == 1)
     {
         if (nl == 0) return 1;
-        if (memcmp((const rawptr)hp, (const rawptr)np, nl) == 0) return 1;
+        if (memcmp((const void*)hp, (const void*)np, nl) == 0) return 1;
         return 0;
     }
     if (mode == 2)
     {
         if (nl == 0) return 1;
-        if (memcmp((const rawptr)(hp + hl - nl), (const rawptr)np, nl) == 0) return 1;
+        if (memcmp((const void*)(hp + hl - nl), (const void*)np, nl) == 0) return 1;
         return 0;
     }
     if (muStrFind(hp, hl, np, nl) != ~(usize)0) return 1;
@@ -96,8 +96,8 @@ pub MuStrRet __mu_str_concat(usize lp, usize ll, usize rp, usize rl)
     usize np = muStrAlloc(n);
     if (n > 0 && np != 0)
     {
-        if (ll > 0) memcpy((rawptr)np, (const rawptr)lp, ll);
-        if (rl > 0) memcpy((rawptr)(np + ll), (const rawptr)rp, rl);
+        if (ll > 0) memcpy((void*)np, (const void*)lp, ll);
+        if (rl > 0) memcpy((void*)(np + ll), (const void*)rp, rl);
     }
     return MuStrRet {
         .data = np,

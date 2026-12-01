@@ -33,13 +33,13 @@ pub usize __mu_realloc(usize ptr, usize size)
         if (ptr != 0)
         {
             Allocator a = gameAllocator();
-            a.free(a.ctx, (rawptr)ptr);
+            a.free(a.ctx, (void*)ptr);
         }
         return 0;
     }
     if (ptr == 0) return __mu_alloc(size);
     Allocator a = gameAllocator();
-    return (usize)a.realloc(a.ctx, (rawptr)ptr, size);
+    return (usize)a.realloc(a.ctx, (void*)ptr, size);
 }
 
 // release an allocation (`size` kept for symmetry/future sized-delete)
@@ -48,7 +48,7 @@ pub void __mu_free(usize ptr, usize size)
 {
     if (ptr == 0) return;
     Allocator a = gameAllocator();
-    a.free(a.ctx, (rawptr)ptr);
+    a.free(a.ctx, (void*)ptr);
 }
 
 // copy `n` bytes between two raw addresses
@@ -56,7 +56,7 @@ pub void __mu_free(usize ptr, usize size)
 pub void __mu_memcpy(usize dst, usize src, usize n)
 {
     if (n == 0 || dst == 0 || src == 0) return;
-    memcpy((rawptr)dst, (const rawptr)src, n);
+    memcpy((void*)dst, (const void*)src, n);
 }
 
 // fill `n` bytes at `dst` with `v`
@@ -64,7 +64,7 @@ pub void __mu_memcpy(usize dst, usize src, usize n)
 pub void __mu_memset(usize dst, usize v, usize n)
 {
     if (n == 0 || dst == 0) return;
-    memset((rawptr)dst, (u8)v, n);
+    memset((void*)dst, (u8)v, n);
 }
 
 // Trap reports are collected engine-side, not printed: __mu_trap appends

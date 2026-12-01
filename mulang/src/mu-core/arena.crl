@@ -32,14 +32,14 @@ pub struct Arena
         if (size == 0) self.chunk = 65536;
     }
 
-    rawptr alloc(usize size, usize align)
+    void* alloc(usize size, usize align)
     {
         (void)align; // blocks hand out 8-byte-aligned words; every call site passes 8
         usize need = (size + 7) & ~(usize)7;
         if (self.cur != null && self.cur->used + need <= self.cur->cap)
         {
             u8* base = (u8*)self.cur + @sizeof(ArenaBlock);
-            rawptr p = (rawptr)(base + self.cur->used);
+            void* p = (void*)(base + self.cur->used);
             self.cur->used = self.cur->used + need;
             return p;
         }
@@ -49,7 +49,7 @@ pub struct Arena
         usize cap = self.chunk;
         if (cap < need) cap = need;
         
-        rawptr mem = defaultAllocator->alloc(defaultAllocator->ctx, @sizeof(ArenaBlock) + cap);
+        void* mem = defaultAllocator->alloc(defaultAllocator->ctx, @sizeof(ArenaBlock) + cap);
         if (mem == null) return null;
         
         ArenaBlock* b = (ArenaBlock*)mem;
@@ -61,7 +61,7 @@ pub struct Arena
         else self.cur->next = b;
         
         self.cur = b;
-        rawptr p = (rawptr)((u8*)b + @sizeof(ArenaBlock));
+        void* p = (void*)((u8*)b + @sizeof(ArenaBlock));
         b->used = need;
         return p;
     }
@@ -72,7 +72,7 @@ pub struct Arena
         while (b != null)
         {
             ArenaBlock* next = b->next;
-            if (defaultAllocator != null) defaultAllocator->free(defaultAllocator->ctx, (rawptr)b);
+            if (defaultAllocator != null) defaultAllocator->free(defaultAllocator->ctx, (void*)b);
             b = next;
         }
         self.first = null;

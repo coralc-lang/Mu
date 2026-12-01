@@ -108,62 +108,62 @@ void _bgfxDrawUniformsInit()
         println("[mu:error] renderer: draw uniform creation failed");
 }
 
-void _bgfxFatal(rawptr userData, const cchar* filePath, u16 line,
+void _bgfxFatal(void* userData, const cchar* filePath, u16 line,
     i32 code, const cchar* message)
 {
     println("[mu:error] bgfx fatal {}:{} code={} {}",
         filePath, line, code, message);
 }
 
-void _bgfxTrace(rawptr userData, const cchar* filePath, u16 line,
-    const cchar* format, rawptr args)
+void _bgfxTrace(void* userData, const cchar* filePath, u16 line,
+    const cchar* format, void* args)
 {
     println("[mu] bgfx trace {}:{} {}", filePath, line, format);
 }
 
-void _bgfxProfilerBegin(rawptr userData, const cchar* name, u32 abgr,
+void _bgfxProfilerBegin(void* userData, const cchar* name, u32 abgr,
     const cchar* filePath, u16 line)
 {
 }
 
-void _bgfxProfilerBeginLiteral(rawptr userData, const cchar* name, u32 abgr,
+void _bgfxProfilerBeginLiteral(void* userData, const cchar* name, u32 abgr,
     const cchar* filePath, u16 line)
 {
 }
 
-void _bgfxProfilerEnd(rawptr userData)
+void _bgfxProfilerEnd(void* userData)
 {
 }
 
-u32 _bgfxCacheReadSize(rawptr userData, u64 id)
-{
-    return 0;
-}
-
-u8 _bgfxCacheRead(rawptr userData, u64 id, rawptr data, u32 size)
+u32 _bgfxCacheReadSize(void* userData, u64 id)
 {
     return 0;
 }
 
-void _bgfxCacheWrite(rawptr userData, u64 id, rawptr data, u32 size)
+u8 _bgfxCacheRead(void* userData, u64 id, void* data, u32 size)
+{
+    return 0;
+}
+
+void _bgfxCacheWrite(void* userData, u64 id, void* data, u32 size)
 {
 }
 
-void _bgfxScreenShot(rawptr userData, const cchar* filePath, u32 width,
-    u32 height, u32 pitch, i32 format, rawptr data, u32 size, u8 flipV)
+void _bgfxScreenShot(void* userData, const cchar* filePath, u32 width,
+    u32 height, u32 pitch, i32 format, void* data, u32 size, u8 flipV)
 {
 }
 
-void _bgfxCaptureBegin(rawptr userData, u32 width, u32 height, u32 pitch,
+void _bgfxCaptureBegin(void* userData, u32 width, u32 height, u32 pitch,
     i32 format, u8 flipV)
 {
 }
 
-void _bgfxCaptureEnd(rawptr userData)
+void _bgfxCaptureEnd(void* userData)
 {
 }
 
-void _bgfxCaptureFrame(rawptr userData, rawptr data, u32 size)
+void _bgfxCaptureFrame(void* userData, void* data, u32 size)
 {
 }
 
@@ -202,8 +202,8 @@ pub i32 bgfxRendererTypeFromName(str name)
 
 /// Creates the bgfx device and its first swap chain. `nativeType` is bgfx's
 /// platform handle enum (0 default, 1 Wayland); width/height are pixels.
-pub bool bgfxStart(i32 width, i32 height, rawptr nativeWindow,
-    rawptr nativeDisplay, i32 nativeType, i32 rendererType, i32 fallback)
+pub bool bgfxStart(i32 width, i32 height, void* nativeWindow,
+    void* nativeDisplay, i32 nativeType, i32 rendererType, i32 fallback)
 {
     if (bgfxIsReady()) return true;
     if (width <= 0 || height <= 0)
@@ -219,7 +219,7 @@ pub bool bgfxStart(i32 width, i32 height, rawptr nativeWindow,
     bgfx_init_t init;
     bgfx_init_ctor(&init);
     _bgfxCallbackInit();
-    init.callback = (rawptr)&MuBgfxCallback;
+    init.callback = (void*)&MuBgfxCallback;
     init.type = rendererType;
     init.fallback = (u8)fallback;
     init.platformData.type = nativeType;
@@ -260,7 +260,7 @@ pub void bgfxShutdown()
     bgfxSetReady(false);
 }
 
-void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
+void _bgfxDraw(void* ctx, void* drawList, void* ui)
 {
     if (bgfxIsReady())
     {
@@ -268,11 +268,11 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
         RenderResources* res = defaultRenderResources();
         if (list != null && res != null && MuDrawUniformsReady)
         {
-            bgfx_set_uniform(MuUniformLightDir, (rawptr)&MuLightDir, 1);
-            bgfx_set_uniform(MuUniformLightColor, (rawptr)&MuLightColor, 1);
-            bgfx_set_uniform(MuUniformViewPos, (rawptr)&MuViewPos, 1);
-            bgfx_set_uniform(MuUniformPointPos, (rawptr)&MuPointPos[0], MU_POINT_LIGHT_MAX);
-            bgfx_set_uniform(MuUniformPointColor, (rawptr)&MuPointColor[0], MU_POINT_LIGHT_MAX);
+            bgfx_set_uniform(MuUniformLightDir, (void*)&MuLightDir, 1);
+            bgfx_set_uniform(MuUniformLightColor, (void*)&MuLightColor, 1);
+            bgfx_set_uniform(MuUniformViewPos, (void*)&MuViewPos, 1);
+            bgfx_set_uniform(MuUniformPointPos, (void*)&MuPointPos[0], MU_POINT_LIGHT_MAX);
+            bgfx_set_uniform(MuUniformPointColor, (void*)&MuPointColor[0], MU_POINT_LIGHT_MAX);
             for (u32 i = 0; i < list->count; i++)
             {
                 DrawItem* item = list->at(i);
@@ -300,12 +300,12 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
                 };
                 bgfx_set_vertex_buffer(0, mesh->vbh, 0, mesh->vertexCount);
                 bgfx_set_index_buffer(mesh->ibh, 0, mesh->indexCount);
-                bgfx_set_uniform(MuUniformModel, (rawptr)&item->transform, 1);
-                bgfx_set_uniform(MuUniformBaseColor, (rawptr)&mat->baseColorFactor, 1);
-                bgfx_set_uniform(MuUniformAlphaState, (rawptr)alphaParams, 1);
-                bgfx_set_uniform(MuUniformMaterial, (rawptr)matParams, 1);
+                bgfx_set_uniform(MuUniformModel, (void*)&item->transform, 1);
+                bgfx_set_uniform(MuUniformBaseColor, (void*)&mat->baseColorFactor, 1);
+                bgfx_set_uniform(MuUniformAlphaState, (void*)alphaParams, 1);
+                bgfx_set_uniform(MuUniformMaterial, (void*)matParams, 1);
                 f32[4] debugParams = { MuDebugView, 0.0f, 0.0f, 0.0f };
-                bgfx_set_uniform(MuUniformDebug, (rawptr)debugParams, 1);
+                bgfx_set_uniform(MuUniformDebug, (void*)debugParams, 1);
                 bgfx_submit(0, program->bgfxHandle, 0, BGFX_DISCARD_ALL);
             }
         }
@@ -315,14 +315,14 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
     }
 }
 
-void _bgfxResize(rawptr ctx, i32 width, i32 height)
+void _bgfxResize(void* ctx, i32 width, i32 height)
 {
     if (!bgfxIsReady() || width <= 0 || height <= 0) return;
 
     MuBgfxSwapChain.width = (u32)width;
     MuBgfxSwapChain.height = (u32)height;
     bgfx_set_view_rect(0, 0, 0, (u16)width, (u16)height, 0.0f, 1.0f);
-    bgfx_reset(MuBgfxResetFlags, (rawptr)&MuBgfxSwapChain);
+    bgfx_reset(MuBgfxResetFlags, (void*)&MuBgfxSwapChain);
     println("[mu] renderer: bgfx resize={}x{}", width, height);
 }
 
@@ -331,10 +331,10 @@ void _bgfxResize(rawptr ctx, i32 width, i32 height)
 pub void bgfxApplyResetFlags()
 {
     if (!bgfxIsReady()) return;
-    bgfx_reset(MuBgfxResetFlags, (rawptr)&MuBgfxSwapChain);
+    bgfx_reset(MuBgfxResetFlags, (void*)&MuBgfxSwapChain);
 }
 
-void _bgfxRendererShutdown(rawptr ctx)
+void _bgfxRendererShutdown(void* ctx)
 {
     if (bgfxIsReady() && MuDrawUniformsReady)
     {

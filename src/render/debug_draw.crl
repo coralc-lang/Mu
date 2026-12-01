@@ -101,10 +101,8 @@ pub bool debugDrawInit()
         println("[mu:error] debug draw: cooked shader load failed");
         return false;
     }
-    ShaderHandle vsh = shaderRegister(
-        SHADER_STAGE_VERTEX, DebugVertBlob, vertSize);
-    ShaderHandle fsh = shaderRegister(
-        SHADER_STAGE_FRAGMENT, DebugFragBlob, fragSize);
+    ShaderHandle vsh = shaderRegister(SHADER_STAGE_VERTEX, (const void*)DebugVertBlob, vertSize);
+    ShaderHandle fsh = shaderRegister(SHADER_STAGE_FRAGMENT, (const void*)DebugFragBlob, fragSize);
     if (vsh == INVALID_SHADER || fsh == INVALID_SHADER)
     {
         println("[mu:error] debug draw: shader registration failed");
@@ -228,8 +226,8 @@ pub void debugAxes(Vec3 pos, f32 scale)
 pub void debugSetViewProj(Mat4 view, Mat4 proj)
 {
     if (!DebugReady || !bgfxIsReady()) return;
-    bgfx_set_uniform(DebugUView, (rawptr)&view, 1);
-    bgfx_set_uniform(DebugUProj, (rawptr)&proj, 1);
+    bgfx_set_uniform(DebugUView, (void*)&view, 1);
+    bgfx_set_uniform(DebugUProj, (void*)&proj, 1);
 }
 
 /// Submits accumulated lines and clears the buffer. Called by the bgfx
@@ -256,7 +254,7 @@ pub void debugDrawFlush()
     for (usize i = 0; i < bytes; i++) dst[i] = src[i];
 
     Mat4 identity = Mat4::identity();
-    bgfx_set_uniform(DebugUModel, (rawptr)&identity, 1);
+    bgfx_set_uniform(DebugUModel, (void*)&identity, 1);
     bgfx_set_transient_vertex_buffer(0, &tvb, 0, DebugVertCount);
     bgfx_submit(0, (bgfx_program_handle_t)DebugProgram, 0,
         BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS);

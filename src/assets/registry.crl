@@ -32,8 +32,8 @@ pub struct AssetEntry
     u64 guid;
     AssetType type;
     u32 refcount;
-    rawptr data;
-    void(rawptr) unload;
+    void* data;
+    void(void*) unload;
     bool loaded;       // a loader filled `data`
     bool alive;
     u32 depCount;             // live entries in `deps`
@@ -217,8 +217,8 @@ pub i32 assetRelease(str key)
     MuAssets[idx].refcount = MuAssets[idx].refcount - 1;
     if (MuAssets[idx].refcount == 0)
     {
-        void(rawptr) unloadFn = MuAssets[idx].unload;
-        rawptr payload = MuAssets[idx].data;
+        void(void*) unloadFn = MuAssets[idx].unload;
+        void* payload = MuAssets[idx].data;
         if (unloadFn != null) unloadFn(payload);
         MuAssets[idx].alive = false;
         MuAssets[idx].loaded = false;
@@ -232,7 +232,7 @@ pub i32 assetRelease(str key)
 }
 
 /// Loader hook: stores the loaded payload on a live entry.
-pub bool assetSetData(str key, rawptr data)
+pub bool assetSetData(str key, void* data)
 {
     i32 idx = assetFind(key);
     if (idx < 0) return false;
@@ -243,7 +243,7 @@ pub bool assetSetData(str key, rawptr data)
 
 /// Loader hook: registers the callback that frees `data` when the entry
 /// reaches refcount zero. Pass null to clear it.
-pub bool assetSetUnload(str key, void(rawptr) unload)
+pub bool assetSetUnload(str key, void(void*) unload)
 {
     i32 idx = assetFind(key);
     if (idx < 0) return false;
@@ -252,7 +252,7 @@ pub bool assetSetUnload(str key, void(rawptr) unload)
 }
 
 /// Payload lookup; null when unknown or not yet loaded.
-pub rawptr assetData(str key)
+pub void* assetData(str key)
 {
     i32 idx = assetFind(key);
     if (idx < 0 || !MuAssets[idx].loaded) return null;
@@ -335,8 +335,8 @@ pub u32 assetEvictIdle()
     {
         if (!MuAssets[i].alive || MuAssets[i].refcount != 0) continue;
         if (_isDepTarget(MuAssets[i].path)) continue;
-        void(rawptr) unloadFn = MuAssets[i].unload;
-        rawptr payload = MuAssets[i].data;
+        void(void*) unloadFn = MuAssets[i].unload;
+        void* payload = MuAssets[i].data;
         if (unloadFn != null) unloadFn(payload);
         MuAssets[i].alive = false;
         MuAssets[i].loaded = false;

@@ -193,8 +193,8 @@ pub extend Backend
         }
         str* p = (str*)self.arena->alloc(@sizeof(str), 8);
         *p = name;
-        listPush(self.substNames, (rawptr)p);
-        listPush(self.substVals, (rawptr)val);
+        listPush(self.substNames, (void*)p);
+        listPush(self.substVals, (void*)val);
     }
 
     usize substLen()
@@ -380,7 +380,7 @@ pub extend Backend
                     usize i = 0;
                     while (i < t->args->len)
                     {
-                        listPush(args, (rawptr)self.resolveTypeDeep((Type*)t->args->data[i], depth + 1));
+                        listPush(args, (void*)self.resolveTypeDeep((Type*)t->args->data[i], depth + 1));
                         i++;
                     }
                 }
@@ -413,7 +413,7 @@ pub extend Backend
                     usize i = 0;
                     while (i < t->items->len)
                     {
-                        listPush(items, (rawptr)self.resolveTypeDeep((Type*)t->items->data[i], depth + 1));
+                        listPush(items, (void*)self.resolveTypeDeep((Type*)t->items->data[i], depth + 1));
                         i++;
                     }
                 }

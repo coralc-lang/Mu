@@ -8,7 +8,7 @@ use platform::libc { dlopen, dlsym, dlclose };
 use platform::win32 { LoadLibraryA, GetProcAddress, FreeLibrary };
 
 // RTLD_NOW | RTLD_LOCAL on POSIX; ignored on Windows
-pub rawptr dynlibOpen(const cchar* path)
+pub void* dynlibOpen(const cchar* path)
 {
     return flag (platform) {
         windows => LoadLibraryA(path),
@@ -16,7 +16,7 @@ pub rawptr dynlibOpen(const cchar* path)
     };
 }
 
-pub rawptr dynlibSym(rawptr handle, const cchar* name)
+pub void* dynlibSym(void* handle, const cchar* name)
 {
     return flag (platform) {
         windows => GetProcAddress(handle, name),
@@ -24,7 +24,7 @@ pub rawptr dynlibSym(rawptr handle, const cchar* name)
     };
 }
 
-pub bool dynlibClose(rawptr handle)
+pub bool dynlibClose(void* handle)
 {
     return flag (platform) {
         windows => FreeLibrary(handle),

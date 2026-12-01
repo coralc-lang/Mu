@@ -110,7 +110,7 @@ pub str overlayLineAt(u32 i)
 
 /// Console output sink that mirrors every line into the overlay scrollback
 /// and still prints to stdout: `consoleSetOutput(null, overlayConsoleOut)`.
-pub void overlayConsoleOut(rawptr ctx, str msg)
+pub void overlayConsoleOut(void* ctx, str msg)
 {
     overlayAddLine(msg);
     println("{}", msg);

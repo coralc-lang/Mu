@@ -25,7 +25,7 @@ SdlRenderer MuSdl;
 bool MuSdlReady = false;
 
 /// Creates SDL's renderer for an SDL_Window pointer.
-pub bool sdlStart(rawptr window)
+pub bool sdlStart(void* window)
 {
     if (MuSdlReady) return true;
     if (window == null)
@@ -50,7 +50,7 @@ pub bool sdlStart(rawptr window)
     return true;
 }
 
-void _sdlDraw(rawptr ctx, rawptr drawList, rawptr ui)
+void _sdlDraw(void* ctx, void* drawList, void* ui)
 {
     SdlRenderer* state = (SdlRenderer*)ctx;
     if (state == null || state->handle == null) return;
@@ -80,12 +80,12 @@ void _sdlDraw(rawptr ctx, rawptr drawList, rawptr ui)
     SDL_RenderPresent(state->handle);
 }
 
-void _sdlResize(rawptr ctx, i32 width, i32 height)
+void _sdlResize(void* ctx, i32 width, i32 height)
 {
     // SDL_Renderer follows the window's output size automatically.
 }
 
-void _sdlShutdown(rawptr ctx)
+void _sdlShutdown(void* ctx)
 {
     SdlRenderer* state = (SdlRenderer*)ctx;
     if (state == null || state->handle == null) return;
@@ -98,5 +98,5 @@ void _sdlShutdown(rawptr ctx)
 /// Returns the SDL presenter behind the engine's Renderer interface.
 pub Renderer sdlRenderer()
 {
-    return customRenderer((rawptr)&MuSdl, _sdlDraw, _sdlResize, _sdlShutdown);
+    return customRenderer((void*)&MuSdl, _sdlDraw, _sdlResize, _sdlShutdown);
 }

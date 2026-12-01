@@ -39,7 +39,7 @@ EntityId _spawn(Scene* scene, Vec3 pos, Vec3 scale, MeshHandle mesh)
     scene->setLocal(id, t);
     // The component store is global across suites: reuse a live slot when
     // an earlier suite already attached a MeshRenderer to this id.
-    Option<rawptr> slot = meshRendererStore()->get(id);
+    Option<void*> slot = meshRendererStore()->get(id);
     if (slot.isNone())
     {
         meshRendererStore()->add(id);

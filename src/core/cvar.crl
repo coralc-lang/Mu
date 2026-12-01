@@ -43,8 +43,8 @@ pub const u32 CVAR_WATCH_MAX = 32;
 pub struct CvarWatch
 {
     str name;
-    rawptr ctx;
-    void(rawptr, str) fn;
+    void* ctx;
+    void(void*, str) fn;
 }
 
 CvarWatch[CVAR_WATCH_MAX] MuCvarWatches;
@@ -241,7 +241,7 @@ pub bool cvarAddStr(str name, str def)
 /// Registers a change watcher on an existing cvar; the callback receives
 /// the watcher ctx and the cvar name. False on unknown name or a full
 /// table. Fires on every successful set, including sets to the same value.
-pub bool cvarWatch(str name, rawptr ctx, void(rawptr, str) fn)
+pub bool cvarWatch(str name, void* ctx, void(void*, str) fn)
 {
     if (MuCvarWatchCount >= CVAR_WATCH_MAX || cvarFind(name) < 0)
         return false;
@@ -353,7 +353,7 @@ pub u32 cvarCount()
 /// order — the enumerable view behind cvarDump, routed through a sink so
 /// the debug console can capture lines. The str is only valid during the
 /// call; copy it if you need to keep it.
-pub void cvarEach(void(rawptr, str) fn, rawptr ctx)
+pub void cvarEach(void(void*, str) fn, void* ctx)
 {
     for (u32 k = 0; k < MuCvarCount; k++)
     {

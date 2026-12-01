@@ -6,7 +6,7 @@
 import core::cchar { cchar };
 use types { SDL_Window };
 
-pub typedef SDL_Renderer = rawptr;
+pub typedef SDL_Renderer = void*;
 
 pub struct SDL_FRect
 {

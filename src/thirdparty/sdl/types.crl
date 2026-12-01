@@ -3,5 +3,5 @@
 // and audio output (M6). Rendering is bgfx's job (src/bgfx/) - SDL's own
 // SDL_Renderer/SDL_GPU are intentionally NOT bound. See sdl/lib.crl.
 
-pub typedef SDL_Window = rawptr;
+pub typedef SDL_Window = void*;
 pub typedef SDL_PropertiesID = u32;

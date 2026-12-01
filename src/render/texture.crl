@@ -19,7 +19,7 @@ use render::bgfx_device { bgfxIsReady };
 /// INVALID_TEXTURE when bgfx is down, the input is empty, or the resource
 /// table is full.
 pub TextureHandle textureCreateRGBA8(
-    const rawptr pixels, u16 width, u16 height, u64 flags)
+    const void* pixels, u16 width, u16 height, u64 flags)
 {
     if (!bgfxIsReady()) return INVALID_TEXTURE;
     if (pixels == null || width == 0 || height == 0) return INVALID_TEXTURE;

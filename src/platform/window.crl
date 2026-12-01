@@ -33,8 +33,8 @@ pub struct PlatformWindow
     SDL_Window* handle;
     i32 width;
     i32 height;
-    rawptr nativeWindow;
-    rawptr nativeDisplay;
+    void* nativeWindow;
+    void* nativeDisplay;
     i32 nativeType;
     str nativeBackend;
     bool ready;
@@ -46,7 +46,7 @@ void _resolveNativeWindow(PlatformWindow* window)
 {
     SDL_PropertiesID props = SDL_GetWindowProperties(window->handle);
 
-    rawptr native = SDL_GetPointerProperty(
+    void* native = SDL_GetPointerProperty(
         props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, null
     );
     
@@ -76,16 +76,16 @@ void _resolveNativeWindow(PlatformWindow* window)
     {
         i64 x11Window = SDL_GetNumberProperty(
             props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
-        window->nativeWindow = (rawptr)(usize)x11Window;
+        window->nativeWindow = (void*)(usize)x11Window;
         window->nativeDisplay = native;
         window->nativeType = PLATFORM_NATIVE_DEFAULT;
         window->nativeBackend = "x11";
         return;
     }
 
-    rawptr waylandDisplay = SDL_GetPointerProperty(
+    void* waylandDisplay = SDL_GetPointerProperty(
         props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, null);
-    rawptr waylandSurface = SDL_GetPointerProperty(
+    void* waylandSurface = SDL_GetPointerProperty(
         props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, null);
     if (waylandSurface != null)
     {
@@ -248,14 +248,14 @@ pub bool platformWindowMouseCaptured(PlatformWindow* window)
 }
 
 /// Native window pointer for the renderer (HWND, NSWindow, xid, wl_surface, ...).
-pub rawptr platformWindowNativeHandle(PlatformWindow* window)
+pub void* platformWindowNativeHandle(PlatformWindow* window)
 {
     if (window == null) return null;
     return window->nativeWindow;
 }
 
 /// Native display pointer where the platform has one (X11/Wayland).
-pub rawptr platformWindowNativeDisplay(PlatformWindow* window)
+pub void* platformWindowNativeDisplay(PlatformWindow* window)
 {
     if (window == null) return null;
     return window->nativeDisplay;

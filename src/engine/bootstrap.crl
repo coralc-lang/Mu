@@ -117,12 +117,12 @@ u32 _clearColorFromStr(str s, u32 fallback)
     return (vals[0] << 24) | (vals[1] << 16) | (vals[2] << 8) | vals[3];
 }
 
-void _onClearColor(rawptr ctx, str name)
+void _onClearColor(void* ctx, str name)
 {
     MuClearColor = _clearColorFromStr(cvarGetStr(name), MuClearColor);
 }
 
-void _onVsync(rawptr ctx, str name)
+void _onVsync(void* ctx, str name)
 {
     MuBgfxResetFlags = cvarGetBool(name)
         ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
@@ -241,7 +241,7 @@ Vec3 _gravityFromCvars()
 
 /// Any physics.gravity* change rebuilds the vector and pushes it into
 /// Jolt live (setGravity is a no-op pre-start, applied at init instead).
-void _onGravityCvar(rawptr ctx, str name)
+void _onGravityCvar(void* ctx, str name)
 {
     setGravity((PhysicsWorld*)ctx, _gravityFromCvars());
 }
@@ -294,7 +294,7 @@ pub void engineInitPhysics()
     {
         str axis = i == 0 ? "physics.gravityX" : (i == 1 ? "physics.gravityY" : "physics.gravityZ");
         if (cvarFind(axis) >= 0)
-            cvarWatch(axis, (rawptr)&MuPhysics, _onGravityCvar);
+            cvarWatch(axis, (void*)&MuPhysics, _onGravityCvar);
     }
     contactListenerInstall(&MuPhysics);
     sceneApplyPhysics(&MuScene, &MuPhysics);
@@ -439,7 +439,7 @@ pub void engineLoadSceneFile()
 /// Physics step wrapper: runs the Jolt step, then emits collider
 /// wireframes + contact flashes when debug.physics is on. Runs inside
 /// the sim tick so debug lines land before the frame's debugDrawFlush.
-pub void enginePhysicsStep(rawptr ctx, f32 dt)
+pub void enginePhysicsStep(void* ctx, f32 dt)
 {
     physicsSystem(ctx, dt);
     contactBoardUpdate();
@@ -450,7 +450,7 @@ pub void enginePhysicsStep(rawptr ctx, f32 dt)
 pub void engineRunLoop(bool demoStarted)
 {
     MuLoop = Loop::new(
-        &MuScene, &MuRenderer, (rawptr)&MuPhysics, enginePhysicsStep);
+        &MuScene, &MuRenderer, (void*)&MuPhysics, enginePhysicsStep);
     loopWatchTiming(&MuLoop);
     MuLoop.scriptCtx = scriptContext();
     MuLoop.scriptUpdate = scriptUpdate;

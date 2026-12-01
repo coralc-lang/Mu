@@ -25,7 +25,7 @@ pub struct Loc
 
 pub struct PtrList
 {
-    rawptr* data;
+    void** data;
     usize len;
     usize cap;
     Arena* arena;
@@ -41,13 +41,13 @@ pub PtrList* newList(Arena* a)
     return l;
 }
 
-pub void listPush(PtrList* l, rawptr item)
+pub void listPush(PtrList* l, void* item)
 {
     if (l->len >= l->cap)
     {
         usize newCap = 8;
         if (l->cap != 0) newCap = l->cap * 2;
-        rawptr* fresh = (rawptr*)l->arena->alloc(newCap * @sizeof(rawptr), 8);
+        void** fresh = (void**)l->arena->alloc(newCap * @sizeof(void*), 8);
         usize i = 0;
         while (i < l->len)
         {
@@ -609,7 +609,7 @@ Type* ttType(Arena* a, TPCur* c)
             ttWs(c);
             if (c->p < c->s.len && c->s.ptr[c->p] == ')') { c->p++; break; }
             Type* it = ttType(a, c);
-            if (it != null) listPush(items, (rawptr)it);
+            if (it != null) listPush(items, (void*)it);
             ttWs(c);
             if (c->p < c->s.len && c->s.ptr[c->p] == ',') { c->p++; continue; }
             if (c->p < c->s.len && c->s.ptr[c->p] == ')') { c->p++; }
@@ -632,7 +632,7 @@ Type* ttType(Arena* a, TPCur* c)
                 ttWs(c);
                 if (c->p < c->s.len && c->s.ptr[c->p] == '>') { c->p++; break; }
                 Type* at = ttType(a, c);
-                if (at != null) listPush(args, (rawptr)at);
+                if (at != null) listPush(args, (void*)at);
                 ttWs(c);
                 if (c->p < c->s.len && c->s.ptr[c->p] == ',') { c->p++; continue; }
                 if (c->p < c->s.len && c->s.ptr[c->p] == '>') { c->p++; }

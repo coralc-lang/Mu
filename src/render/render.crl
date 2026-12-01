@@ -5,21 +5,21 @@
 /// Backend-neutral renderer handle. `ctx` is whatever the backend needs.
 pub struct Renderer
 {
-    rawptr ctx;
-    void(rawptr, rawptr, rawptr) draw;
-    void(rawptr, i32, i32) resize;
-    void(rawptr) shutdown;
+    void* ctx;
+    void(void*, void*, void*) draw;
+    void(void*, i32, i32) resize;
+    void(void*) shutdown;
 }
 
-void _nullDraw(rawptr ctx, rawptr drawList, rawptr ui)
+void _nullDraw(void* ctx, void* drawList, void* ui)
 {
 }
 
-void _nullResize(rawptr ctx, i32 width, i32 height)
+void _nullResize(void* ctx, i32 width, i32 height)
 {
 }
 
-void _nullShutdown(rawptr ctx)
+void _nullShutdown(void* ctx)
 {
 }
 
@@ -37,8 +37,8 @@ pub Renderer nullRenderer()
 /// Builds a renderer from a backend's function pointers. `resize` may be a
 /// no-op when the backend follows the window automatically.
 pub Renderer customRenderer(
-    rawptr ctx, void(rawptr, rawptr, rawptr) draw,
-    void(rawptr, i32, i32) resize, void(rawptr) shutdown)
+    void* ctx, void(void*, void*, void*) draw,
+    void(void*, i32, i32) resize, void(void*) shutdown)
 {
     return Renderer {
         .ctx = ctx,

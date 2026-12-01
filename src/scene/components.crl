@@ -105,17 +105,17 @@ pub void componentsInit()
 
     MuRegistry = ComponentRegistry::new(MuComponentTypes, 16);
     MuCameraStore = ComponentStore::new(
-        MuCameras, MuCameraPresent, COMPONENT_CAPACITY, (u32)@sizeof(Camera));
+        (void*)MuCameras, MuCameraPresent, COMPONENT_CAPACITY, (u32)@sizeof(Camera));
     MuMeshStore = ComponentStore::new(
-        MuMeshes, MuMeshPresent, COMPONENT_CAPACITY, (u32)@sizeof(MeshRenderer));
+        (void*)MuMeshes, MuMeshPresent, COMPONENT_CAPACITY, (u32)@sizeof(MeshRenderer));
     MuLightStore = ComponentStore::new(
-        MuLights, MuLightPresent, COMPONENT_CAPACITY, (u32)@sizeof(Light));
+        (void*)MuLights, MuLightPresent, COMPONENT_CAPACITY, (u32)@sizeof(Light));
     MuBodyStore = ComponentStore::new(
-        MuBodies, MuBodyPresent, COMPONENT_CAPACITY, (u32)@sizeof(RigidBody));
+        (void*)MuBodies, MuBodyPresent, COMPONENT_CAPACITY, (u32)@sizeof(RigidBody));
     MuColliderStore = ComponentStore::new(
-        MuColliders, MuColliderPresent, COMPONENT_CAPACITY, (u32)@sizeof(Collider));
+        (void*)MuColliders, MuColliderPresent, COMPONENT_CAPACITY, (u32)@sizeof(Collider));
     MuCharacterStore = ComponentStore::new(
-        MuCharacters, MuCharacterPresent, COMPONENT_CAPACITY, (u32)@sizeof(Character));
+        (void*)MuCharacters, MuCharacterPresent, COMPONENT_CAPACITY, (u32)@sizeof(Character));
 
     _addComponent(&MuRegistry, "Camera", &MuCameraStore);
     _addComponent(&MuRegistry, "MeshRenderer", &MuMeshStore);
@@ -147,7 +147,7 @@ pub ComponentStore* characterStore() { return &MuCharacterStore; }
 pub Character* characterComponent(EntityId id)
 {
     if (!MuComponentsReady) return null;
-    Option<rawptr> p = MuCharacterStore.get(id);
+    Option<void*> p = MuCharacterStore.get(id);
     if (!p.isSome()) return null;
     return (Character*)p.unwrap();
 }

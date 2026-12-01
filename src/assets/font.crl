@@ -14,18 +14,18 @@ use stb::truetype {
 pub const u32 FONT_MAX = 8;
 
 u8[FONT_MAX][256] MuFontInfos;
-rawptr[FONT_MAX] MuFontData;
+void*[FONT_MAX] MuFontData;
 u32[FONT_MAX] MuFontLen;
 u32 MuFontCount = 0;
 
 /// Registers font bytes and returns a handle (0..FONT_MAX-1), or -1 on
 /// bad data / full table / empty input. `data` is borrowed — keep it
 /// alive for the handle's lifetime.
-pub i32 fontLoad(rawptr data, usize len)
+pub i32 fontLoad(void* data, usize len)
 {
     if (data == null || len == 0 || MuFontCount >= FONT_MAX) return -1;
     u32 h = MuFontCount;
-    i32 ok = stbtt_InitFont(MuFontInfos[h], (const u8*)data, 0);
+    i32 ok = stbtt_InitFont((void*)MuFontInfos[h], (const u8*)data, 0);
     if (ok == 0) return -1;
     MuFontData[h] = data;
     MuFontLen[h] = (u32)len;
@@ -42,7 +42,7 @@ bool _fontOk(i32 h)
 pub bool fontMetrics(i32 h, i32* ascent, i32* descent, i32* lineGap)
 {
     if (!_fontOk(h) || ascent == null) return false;
-    stbtt_GetFontVMetrics(MuFontInfos[h], ascent, descent, lineGap);
+    stbtt_GetFontVMetrics((const void*)MuFontInfos[h], ascent, descent, lineGap);
     return true;
 }
 
@@ -50,14 +50,14 @@ pub bool fontMetrics(i32 h, i32* ascent, i32* descent, i32* lineGap)
 pub f32 fontScale(i32 h, f32 pixels)
 {
     if (!_fontOk(h)) return 0.0f;
-    return stbtt_ScaleForPixelHeight(MuFontInfos[h], pixels);
+    return stbtt_ScaleForPixelHeight((const void*)MuFontInfos[h], pixels);
 }
 
 /// Glyph index for a Unicode codepoint; 0 = .notdef.
 pub i32 fontGlyphIndex(i32 h, i32 codepoint)
 {
     if (!_fontOk(h)) return 0;
-    return stbtt_FindGlyphIndex(MuFontInfos[h], codepoint);
+    return stbtt_FindGlyphIndex((const void*)MuFontInfos[h], codepoint);
 }
 
 /// Codepoint bounding box in font units: x0,y0,x1,y1.
@@ -65,6 +65,6 @@ pub bool fontCodepointBox(i32 h, i32 codepoint,
     i32* x0, i32* y0, i32* x1, i32* y1)
 {
     if (!_fontOk(h) || x0 == null) return false;
-    return stbtt_GetCodepointBox(MuFontInfos[h],
+    return stbtt_GetCodepointBox((const void*)MuFontInfos[h],
         codepoint, x0, y0, x1, y1) != 0;
 }

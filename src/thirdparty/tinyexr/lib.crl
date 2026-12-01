@@ -29,7 +29,7 @@ pub struct EXRVersion
 
 pub extern i32 ParseEXRVersionFromFile(EXRVersion* version, const cchar* filename);
 pub extern i32 LoadEXR(f32** out_rgba, i32* width, i32* height, const cchar* filename, const cchar** err);
-pub extern i32 SaveEXR(const rawptr data, i32 width, i32 height, const cchar* filename, const cchar** err);
+pub extern i32 SaveEXR(const void* data, i32 width, i32 height, const cchar* filename, const cchar** err);
 pub extern void FreeEXRErrorMessage(const cchar* msg);
 
 // Owned float RGBA buffer; @drop frees it when the ExrImage goes out of
@@ -38,7 +38,7 @@ pub extern void FreeEXRErrorMessage(const cchar* msg);
 // Coral's default allocator (mimalloc), which is a different heap.
 pub struct ExrImage
 {
-    rawptr rgba; // f32 x width x height x 4
+    void* rgba; // f32 x width x height x 4
     i32 width;
     i32 height;
 }
@@ -76,5 +76,5 @@ pub Result<ExrImage, String> loadEXR(const cchar* path)
         }
         return Result<ExrImage, String>::Err { .error = String::from("tinyexr: decode failed") };
     }
-    return Result<ExrImage, String>::Ok { .value = ExrImage { .rgba = (rawptr)pixels, .width = w, .height = h } };
+    return Result<ExrImage, String>::Ok { .value = ExrImage { .rgba = (void*)pixels, .width = w, .height = h } };
 }

@@ -42,7 +42,7 @@ pub struct ScriptHost
     str path;
     bool loaded;
     u64 updateCalls;      // diagnostics: frames ticked
-    rawptr handle;        // dlopen handle, null when not loaded
+    void* handle;        // dlopen handle, null when not loaded
     void() onLoad;
     // Mu's internal ABI passes every param in integer registers — an f32
     // hook arg arrives as raw bits in rdi, so the host signature is u64
@@ -160,7 +160,7 @@ pub struct ScriptHost
     {
         u8[512] sbuf;
         _cstr(sym, sbuf, 512);
-        rawptr addr = dynlibSym(self.handle, (cchar*)sbuf);
+        void* addr = dynlibSym(self.handle, (cchar*)sbuf);
         if (addr == null) return;
         if (hname.equals("onLoad"))  self.onLoad  = (void())addr;
         else if (hname.equals("onUpdate")) self.onUpdate = (void(u64))addr;
@@ -249,7 +249,7 @@ pub struct ScriptHost
 }
 
 // Loop slot: tick the host without making core depend on script.
-pub void scriptSystem(rawptr ctx, f32 dt)
+pub void scriptSystem(void* ctx, f32 dt)
 {
     ScriptHost* host = (ScriptHost*)ctx;
     host->update(dt);

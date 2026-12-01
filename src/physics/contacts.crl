@@ -299,18 +299,18 @@ pub void contactStats(ContactStats* out)
 }
 
 /// userData is the PhysicsWorld* passed at listener creation.
-PhysicsWorld* _contactWorld(rawptr userData)
+PhysicsWorld* _contactWorld(void* userData)
 {
     return (PhysicsWorld*)userData;
 }
 
-i32 _onContactValidate(rawptr userData, Body body1, Body body2,
-    RVec3 baseOffset, rawptr collisionResult)
+i32 _onContactValidate(void* userData, Body body1, Body body2,
+    RVec3 baseOffset, void* collisionResult)
 {
     return 0; // JOLTC_VALIDATE_RESULT_ACCEPT_ALL
 }
 
-void _onContactAdded(rawptr userData, Body body1, Body body2,
+void _onContactAdded(void* userData, Body body1, Body body2,
     ContactManifold manifold, ContactSettings settings)
 {
     PhysicsWorld* world = _contactWorld(userData);
@@ -319,14 +319,14 @@ void _onContactAdded(rawptr userData, Body body1, Body body2,
     _contactPointPush(world, body1, body2, manifold);
 }
 
-void _onContactPersisted(rawptr userData, Body body1, Body body2,
+void _onContactPersisted(void* userData, Body body1, Body body2,
     ContactManifold manifold, ContactSettings settings)
 {
     _contactPush(_contactWorld(userData), JoltC_Body_GetID(body1),
         JoltC_Body_GetID(body2), CONTACT_PERSISTED);
 }
 
-void _onContactRemoved(rawptr userData, rawptr pairPtr)
+void _onContactRemoved(void* userData, void* pairPtr)
 {
     // the enhanced removed callback carries a SubShapeIDPair with both
     // body ids — enough to keep REMOVED entity events flowing
@@ -345,7 +345,7 @@ pub bool contactListenerInstall(PhysicsWorld* world)
 
     MuContactListener = JoltC_ContactListener_CreateEnhanced(
         _onContactValidate, _onContactAdded,
-        _onContactPersisted, _onContactRemoved, (rawptr)world);
+        _onContactPersisted, _onContactRemoved, (void*)world);
     if (MuContactListener == null)
     {
         println("[mu:error] physics: contact listener creation failed");

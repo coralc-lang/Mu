@@ -129,7 +129,7 @@ MeshHandle _primUpload(u32 vcount, u32 icount)
         defaultRenderResources()->setMeshBounds(
             mh, bcenter, F32::sqrt(bradiusSq));
     }
-    if (!meshSetVertexBuffer(mh, PrimV, vcount, layout))
+    if (!meshSetVertexBuffer(mh, (const void*)PrimV, vcount, layout))
     {
         vertexLayoutDestroy(layout);
         return INVALID_MESH;

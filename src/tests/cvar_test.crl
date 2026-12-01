@@ -10,7 +10,7 @@ use core::cvar {
 u32 MuCvarWatchCalls = 0;
 str MuCvarWatchLastName = "";
 
-void _countWatch(rawptr ctx, str name)
+void _countWatch(void* ctx, str name)
 {
     MuCvarWatchCalls = MuCvarWatchCalls + 1;
     MuCvarWatchLastName = name;

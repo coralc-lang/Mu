@@ -21,19 +21,19 @@ use dr_flac { drflac_open_memory_and_read_pcm_frames_f32, drflac_free };
 // trick as std's crypto helpers) - the null allocator-callback arg is
 // baked in here once instead of at every call.
 #[[inline]]
-pub rawptr wavOpenF32(const rawptr data, usize len, u32* channels, u32* rate, u64* frames)
+pub void* wavOpenF32(const void* data, usize len, u32* channels, u32* rate, u64* frames)
 {
     return drwav_open_memory_and_read_pcm_frames_f32(data, len, channels, rate, frames, null);
 }
 
 #[[inline]]
-pub rawptr mp3OpenF32(const rawptr data, usize len, drmp3_config* cfg, u64* frames)
+pub void* mp3OpenF32(const void* data, usize len, drmp3_config* cfg, u64* frames)
 {
     return drmp3_open_memory_and_read_pcm_frames_f32(data, len, cfg, frames, null);
 }
 
 #[[inline]]
-pub rawptr flacOpenF32(const rawptr data, usize len, u32* channels, u32* rate, u64* frames)
+pub void* flacOpenF32(const void* data, usize len, u32* channels, u32* rate, u64* frames)
 {
     return drflac_open_memory_and_read_pcm_frames_f32(data, len, channels, rate, frames, null);
 }
@@ -44,11 +44,11 @@ pub rawptr flacOpenF32(const rawptr data, usize len, u32* channels, u32* rate, u
 // pairing wrong.
 pub struct Pcm
 {
-    rawptr data;
+    void* data;
     u32 channels;
     u32 sampleRate;
     u64 frames;
-    void(rawptr, rawptr) release;
+    void(void*, void*) release;
 }
 
 pub extend Pcm : @drop
@@ -64,12 +64,12 @@ pub extend Pcm : @drop
 //   Option<Pcm> clip = drlibs::loadWavF32(bytes, len).unwrap();
 //   ... use clip.value.data ...
 //   (clip goes out of scope at the end - buffer freed with it)
-pub Option<Pcm> loadWavF32(const rawptr data, usize len)
+pub Option<Pcm> loadWavF32(const void* data, usize len)
 {
     u32 channels = 0;
     u32 sampleRate = 0;
     u64 frames = 0;
-    rawptr pcm = wavOpenF32(data, len, &channels, &sampleRate, &frames);
+    void* pcm = wavOpenF32(data, len, &channels, &sampleRate, &frames);
     if (pcm == null) return Option<Pcm>::None;
     
     return Option<Pcm>::Some {
@@ -83,11 +83,11 @@ pub Option<Pcm> loadWavF32(const rawptr data, usize len)
     };
 }
 
-pub Option<Pcm> loadMp3F32(const rawptr data, usize len)
+pub Option<Pcm> loadMp3F32(const void* data, usize len)
 {
     drmp3_config cfg = drmp3_config { .channels = 0, .sampleRate = 0 };
     u64 frames = 0;
-    rawptr pcm = mp3OpenF32(data, len, &cfg, &frames);
+    void* pcm = mp3OpenF32(data, len, &cfg, &frames);
     if (pcm == null) return Option<Pcm>::None;
     
     return Option<Pcm>::Some {
@@ -101,12 +101,12 @@ pub Option<Pcm> loadMp3F32(const rawptr data, usize len)
     };
 }
 
-pub Option<Pcm> loadFlacF32(const rawptr data, usize len)
+pub Option<Pcm> loadFlacF32(const void* data, usize len)
 {
     u32 channels = 0;
     u32 sampleRate = 0;
     u64 frames = 0;
-    rawptr pcm = flacOpenF32(data, len, &channels, &sampleRate, &frames);
+    void* pcm = flacOpenF32(data, len, &channels, &sampleRate, &frames);
     if (pcm == null) return Option<Pcm>::None;
     
     return Option<Pcm>::Some {

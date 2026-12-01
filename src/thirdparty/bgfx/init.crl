@@ -9,7 +9,7 @@ use bgfx::types {
 pub extern void bgfx_init_ctor(bgfx_init_t* init);
 pub extern u8 bgfx_init(const bgfx_init_t* init);
 pub extern void bgfx_shutdown();
-pub extern void bgfx_reset(u32 flags, rawptr swapChain);
+pub extern void bgfx_reset(u32 flags, void* swapChain);
 pub extern u32 bgfx_frame(u8 flags);
 pub extern bgfx_render_frame_t bgfx_render_frame(i32 msecs);
 pub extern bgfx_renderer_type_t bgfx_get_renderer_type();
@@ -19,16 +19,16 @@ pub extern u8 bgfx_get_supported_renderers(u8 max, bgfx_renderer_type_t* out_enu
 // Memory handed to resource-creation calls. `alloc` is write-then-transfer;
 // `copy`/`make_ref` wrap existing bytes (make_ref does NOT copy).
 pub extern bgfx_memory_t* bgfx_alloc(u32 size);
-pub extern bgfx_memory_t* bgfx_copy(const rawptr data, u32 size);
-pub extern bgfx_memory_t* bgfx_make_ref(const rawptr data, u32 size);
-pub extern bgfx_memory_t* bgfx_make_ref_release(const rawptr data, u32 size, rawptr releaseFn, rawptr userData);
+pub extern bgfx_memory_t* bgfx_copy(const void* data, u32 size);
+pub extern bgfx_memory_t* bgfx_make_ref(const void* data, u32 size);
+pub extern bgfx_memory_t* bgfx_make_ref_release(const void* data, u32 size, void* releaseFn, void* userData);
 
 // Queries. caps/stats are rich C structs the engine reads selectively, so they
-// stay rawptr for now (see src/bgfx/types.crl for the pieces we modeled).
-pub extern rawptr bgfx_get_caps();
-pub extern rawptr bgfx_get_internal_data();
-pub extern rawptr bgfx_get_stats();
-pub extern rawptr bgfx_get_interface(u32 version);
+// stay void* for now (see src/bgfx/types.crl for the pieces we modeled).
+pub extern void* bgfx_get_caps();
+pub extern void* bgfx_get_internal_data();
+pub extern void* bgfx_get_stats();
+pub extern void* bgfx_get_interface(u32 version);
 
 // Debug overlay (text). The printf forms are C-variadic and not bound; format
 // into a Coral buffer and use dbg_text_image, or add a wrapper TU.

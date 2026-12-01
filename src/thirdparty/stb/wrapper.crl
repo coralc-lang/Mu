@@ -10,7 +10,7 @@ use image {
 // Image goes out of scope, so don't call stbi_image_free yourself.
 pub struct Image
 {
-    rawptr pixels;
+    void* pixels;
     i32 width;
     i32 height;
     i32 channels;
@@ -18,9 +18,9 @@ pub struct Image
     /// Hands pixel ownership to the caller. The Image drops empty, so a
     /// loader that keeps the buffer alive past the decode scope uses this
     /// and frees with freeImagePixels when the payload unloads.
-    rawptr detach()
+    void* detach()
     {
-        rawptr px = self.pixels;
+        void* px = self.pixels;
         self.pixels = null;
         return px;
     }
@@ -35,7 +35,7 @@ pub extend Image : drop
 }
 
 /// Frees a buffer detached from an Image (or any stbi_load allocation).
-pub void freeImagePixels(rawptr pixels)
+pub void freeImagePixels(void* pixels)
 {
     if (pixels != null) stbi_image_free(pixels);
 }
@@ -61,21 +61,21 @@ pub Result<Image, String> loadImage(const cchar* path, i32 wantChannels)
     i32 w = 0;
     i32 h = 0;
     i32 c = 0;
-    rawptr px = stbi_load(path, &w, &h, &c, wantChannels);
+    void* px = stbi_load(path, &w, &h, &c, wantChannels);
     if (px == null) return _decodeError();
     return Result<Image, String>::Ok { .value = Image { .pixels = px, .width = w, .height = h, .channels = c } };
 }
 
 // Same decode path for in-memory bytes (asset loaders read through
 // std::fs so runtime paths stay str and never round-trip through cstr).
-pub Result<Image, String> loadImageFromMemory(const rawptr data, i32 len, i32 wantChannels)
+pub Result<Image, String> loadImageFromMemory(const void* data, i32 len, i32 wantChannels)
 {
     if (data == null || len <= 0)
         return Result<Image, String>::Err { .error = String::from("stb_image: empty buffer") };
     i32 w = 0;
     i32 h = 0;
     i32 c = 0;
-    rawptr px = stbi_load_from_memory(data, len, &w, &h, &c, wantChannels);
+    void* px = stbi_load_from_memory(data, len, &w, &h, &c, wantChannels);
     if (px == null) return _decodeError();
     return Result<Image, String>::Ok { .value = Image { .pixels = px, .width = w, .height = h, .channels = c } };
 }

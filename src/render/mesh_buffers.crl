@@ -28,7 +28,7 @@ use render::vertex_layout {
 /// Uploads a static vertex buffer for an existing mesh handle, replacing any
 /// previous one. Returns false on invalid mesh/layout, bgfx not ready, or
 /// bgfx failure.
-pub bool meshSetVertexBuffer(MeshHandle mh, const rawptr vertexData,
+pub bool meshSetVertexBuffer(MeshHandle mh, const void* vertexData,
     u32 vertexCount, VertexLayoutHandle layout)
 {
     if (!bgfxIsReady()) return false;
@@ -62,7 +62,7 @@ pub bool meshSetIndexBuffer(MeshHandle mh, const u16* indexData, u32 indexCount)
     MeshRecord* rec = res->getMesh(mh);
     if (rec == null || indexData == null || indexCount == 0) return false;
 
-    const bgfx_memory_t* mem = bgfx_make_ref(indexData, indexCount * 2);
+    const bgfx_memory_t* mem = bgfx_make_ref((const void*)indexData, indexCount * 2);
     bgfx_index_buffer_handle_t ibh = bgfx_create_index_buffer(mem, 0);
     if (ibh == BGFX_INVALID_HANDLE) return false;
 

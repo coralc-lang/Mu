@@ -25,12 +25,12 @@ u64 MuTickHookLastTick = 0;
 // pointer into dead stack storage after the suite returns.
 pub Loop MuEngineLoopC;
 
-void _countPhysics(rawptr ctx, f32 dt)
+void _countPhysics(void* ctx, f32 dt)
 {
     MuEngineTestPhysicsCalls = MuEngineTestPhysicsCalls + 1;
 }
 
-void _recordTick(rawptr ctx, u64 tick)
+void _recordTick(void* ctx, u64 tick)
 {
     MuTickHookCalls = MuTickHookCalls + 1;
     MuTickHookLastTick = tick;

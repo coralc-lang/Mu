@@ -12,13 +12,13 @@ use std::strutil { equalsIgnoreCase };
 u32 MuConsoleOutLines = 0;
 str MuConsoleOutLast = "";
 
-void _captureOut(rawptr ctx, str msg)
+void _captureOut(void* ctx, str msg)
 {
     MuConsoleOutLines = MuConsoleOutLines + 1;
     MuConsoleOutLast = msg;
 }
 
-void _nopCmd(rawptr ctx, str args)
+void _nopCmd(void* ctx, str args)
 {
     MuConsoleOutLines = MuConsoleOutLines + 1000;
 }

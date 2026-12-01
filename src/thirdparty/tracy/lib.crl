@@ -5,7 +5,7 @@
 // data only flows while a Tracy capture tool listens (localhost:8086),
 // and an idle engine pays no meaningful cost.
 //
-// ABI notes: TracyCZoneCtx is `const void*` - pass rawptr. The zone
+// ABI notes: TracyCZoneCtx is `const void*` - pass void*. The zone
 // source-location buffer mirrors ___tracy_source_location_data, 32 bytes
 // on LP64: [cchar* name][cchar* function][cchar* file][u32 line][u32 color]
 // - name may be null (function is used then), line is informational,
@@ -15,8 +15,8 @@
 // Callstack variants and dynamic source locations stay unported for now.
 
 import core::cchar { cchar };
-pub extern rawptr ___tracy_emit_zone_begin(rawptr srcloc, i32 active);
-pub extern void ___tracy_emit_zone_end(rawptr ctx);
+pub extern void* ___tracy_emit_zone_begin(void* srcloc, i32 active);
+pub extern void ___tracy_emit_zone_end(void* ctx);
 pub extern void ___tracy_emit_frame_mark(cchar* name);
 pub extern void ___tracy_emit_frame_mark_start(cchar* name);
 pub extern void ___tracy_emit_frame_mark_end(cchar* name);

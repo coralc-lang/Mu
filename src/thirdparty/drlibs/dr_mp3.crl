@@ -13,5 +13,5 @@ pub struct drmp3_config
     u32 sampleRate;
 }
 
-pub extern rawptr drmp3_open_memory_and_read_pcm_frames_f32(const rawptr data, usize dataSize, drmp3_config* pConfig, u64* pTotalFrameCount, rawptr pAllocationCallbacks);
-pub extern void drmp3_free(rawptr p, rawptr pAllocationCallbacks);
+pub extern void* drmp3_open_memory_and_read_pcm_frames_f32(const void* data, usize dataSize, drmp3_config* pConfig, u64* pTotalFrameCount, void* pAllocationCallbacks);
+pub extern void drmp3_free(void* p, void* pAllocationCallbacks);
