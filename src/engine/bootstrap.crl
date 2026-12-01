@@ -149,6 +149,7 @@ pub void engineInitCore()
     // MU_CVARS=1 dumps the table once at startup.
     cvarAddBool("debug.showGrid", true);
     cvarAddBool("debug.showAxes", true);
+    cvarAddBool("debug.normals", false);
     cvarAddFloat("flycam.speed", 6.0f);
     cvarAddFloat("flycam.lookSensitivity", 0.0026f);
     cvarAddFloat("flycam.minSpeed", 0.25f);

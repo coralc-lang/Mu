@@ -37,6 +37,7 @@ use render::camera {
     Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
 };
 use render::bgfx_device { bgfxIsReady };
+use render::bgfx { MuDebugView };
 use bgfx::types {
     bgfx_uniform_handle_t, BGFX_INVALID_HANDLE,
     BGFX_UNIFORM_TYPE_MAT4, BGFX_UNIFORM_TYPE_VEC4
@@ -341,6 +342,7 @@ pub void demoUpdate(rawptr ctx, f32 dt)
         else
             extractDisableCulling();
         lightsExtract(DemoScene, DemoCamera->position);
+        MuDebugView = cvarGetBool("debug.normals") ? 1.0f : 0.0f;
 
         // Debug overlay: ground grid, origin axes, and a line to the
         // point light so its position is visible. CVars gate each piece.

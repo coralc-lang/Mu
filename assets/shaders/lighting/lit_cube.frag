@@ -12,6 +12,7 @@ layout(std140, binding = 0) uniform U {
     vec4 uPointColor[4];
     vec4 uAlphaState;
     vec4 uMaterial;
+    vec4 uDebug;
 } u;
 
 const float PI = 3.14159265359;
@@ -49,6 +50,12 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, float atten) {
 
 void main() {
     vec3 N = normalize(v_normal);
+    // uDebug.x > 0.5: normals view — rgb encodes the shading normal so
+    // face orientation/winding problems are visible at a glance.
+    if (u.uDebug.x > 0.5) {
+        o_color = vec4(N * 0.5 + 0.5, 1.0);
+        return;
+    }
     vec3 V = normalize(u.uViewPos.xyz - v_world);
     vec3 L = normalize(u.uLightDir.xyz);
     // Ambient: sun-tinted fill plus a small constant sky term so shadowed

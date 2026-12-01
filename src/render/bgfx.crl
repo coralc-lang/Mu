@@ -56,7 +56,12 @@ bgfx_uniform_handle_t MuUniformPointPos = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformPointColor = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformAlphaState = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t MuUniformMaterial = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t MuUniformDebug = BGFX_INVALID_HANDLE;
 bool MuDrawUniformsReady = false;
+
+/// Debug view selector uploaded as uDebug.x each frame; the engine layer
+/// sets it from the `debug.normals` cvar (0 = lit, 1 = normals view).
+pub f32 MuDebugView = 0.0f;
 
 /// Frame clear color (RRGGBBAA), driven by the `render.clearColor` cvar.
 /// cameraApply reads it every frame; bgfxStart uses it for the first
@@ -87,6 +92,8 @@ void _bgfxDrawUniformsInit()
         C"uAlphaState", BGFX_UNIFORM_TYPE_VEC4, 1);
     MuUniformMaterial = bgfx_create_uniform(
         C"uMaterial", BGFX_UNIFORM_TYPE_VEC4, 1);
+    MuUniformDebug = bgfx_create_uniform(
+        C"uDebug", BGFX_UNIFORM_TYPE_VEC4, 1);
     MuDrawUniformsReady = true;
     if (MuUniformModel == BGFX_INVALID_HANDLE
         || MuUniformBaseColor == BGFX_INVALID_HANDLE
@@ -96,7 +103,8 @@ void _bgfxDrawUniformsInit()
         || MuUniformPointPos == BGFX_INVALID_HANDLE
         || MuUniformPointColor == BGFX_INVALID_HANDLE
         || MuUniformAlphaState == BGFX_INVALID_HANDLE
-        || MuUniformMaterial == BGFX_INVALID_HANDLE)
+        || MuUniformMaterial == BGFX_INVALID_HANDLE
+        || MuUniformDebug == BGFX_INVALID_HANDLE)
         println("[mu:error] renderer: draw uniform creation failed");
 }
 
@@ -296,6 +304,8 @@ void _bgfxDraw(rawptr ctx, rawptr drawList, rawptr ui)
                 bgfx_set_uniform(MuUniformBaseColor, (rawptr)&mat->baseColorFactor, 1);
                 bgfx_set_uniform(MuUniformAlphaState, (rawptr)alphaParams, 1);
                 bgfx_set_uniform(MuUniformMaterial, (rawptr)matParams, 1);
+                f32[4] debugParams = { MuDebugView, 0.0f, 0.0f, 0.0f };
+                bgfx_set_uniform(MuUniformDebug, (rawptr)debugParams, 1);
                 bgfx_submit(0, program->bgfxHandle, 0, BGFX_DISCARD_ALL);
             }
         }
