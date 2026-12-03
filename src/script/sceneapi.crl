@@ -37,7 +37,7 @@ pub bool _sceneAlive(EntityId id)
 pub u64 _sceneCount()
 {
     if (MuSceneApi == null) return 0;
-    return (u64)MuSceneApi->entityCount();
+    return (u64)MuSceneApi->aliveCount;
 }
 
 pub void _sceneDestroy(EntityId id)

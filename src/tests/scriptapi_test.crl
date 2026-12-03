@@ -118,12 +118,15 @@ pub void runScriptApi()
 
     // ---- asset exports ----
     str ap = "api/tex.png";
-    check(__mu_asset_register(_sp(ap), _sl(ap), 1) >= 0, "asset register");
-    check(__mu_asset_find(_sp(ap), _sl(ap)) >= 0, "asset find");
+    check(__mu_asset_register(_sp(ap), _sl(ap), 1) != (usize)-1,
+        "asset register");
+    check(__mu_asset_find(_sp(ap), _sl(ap)) != (usize)-1, "asset find");
     check(__mu_asset_guid(_sp(ap), _sl(ap)) != 0, "asset guid nonzero");
-    check(__mu_asset_acquire(_sp(ap), _sl(ap)) >= 0, "asset acquire");
+    check(__mu_asset_acquire(_sp(ap), _sl(ap)) != (usize)-1,
+        "asset acquire");
     check(__mu_asset_release(_sp(ap), _sl(ap)) == 0, "asset release to 0");
-    check(__mu_asset_find(_sp(ap), _sl(ap)) < 0, "released asset gone");
+    check(__mu_asset_find(_sp(ap), _sl(ap)) == (usize)-1,
+        "released asset gone");
 
     // ---- action + input exports ----
     str act = "api.act";
