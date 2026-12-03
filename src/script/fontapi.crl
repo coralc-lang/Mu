@@ -11,7 +11,7 @@ use assets::font {
 #[[no_mangle]]
 pub usize __mu_font_load(usize dataPtr, usize len)
 {
-    i32 h = fontLoad((rawptr)dataPtr, len);
+    i32 h = fontLoad((void*)dataPtr, len);
     return h < 0 ? (usize)-1 : (usize)h;
 }
 
