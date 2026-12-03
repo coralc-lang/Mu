@@ -18,7 +18,7 @@ use engine::flycam {
     flyCamAttach, flyCamUpdate, flyCamDetach, flyCamSetMode,
     flyCamSetPhysics, FLYCAM_MODE_FPS, FLYCAM_MODE_ORBIT
 };
-use core::cvar { cvarGetBool, cvarGetStr };
+use core::cvar { cvarGetBool, cvarGetInt, cvarGetStr };
 use render::resources {
     MeshHandle, MaterialHandle, ProgramHandle, ShaderHandle,
     INVALID_MESH, INVALID_MATERIAL, INVALID_PROGRAM, INVALID_SHADER,
@@ -31,7 +31,7 @@ use render::extract { extractSetViewProj, extractDisableCulling };
 use render::debug_draw { debugSetViewProj, debugGrid, debugAxes, debugLine };
 use render::material {
     materialCreate, materialSetBaseColor, materialSetMetallic,
-    materialSetRoughness
+    materialSetRoughness, MuCullOverride
 };
 use render::camera {
     Camera, cameraCreate, cameraApply, cameraViewMatrix, cameraProjMatrix
@@ -341,6 +341,7 @@ pub void demoUpdate(void* ctx, f32 dt)
             extractDisableCulling();
         lightsExtract(DemoScene, DemoCamera->position);
         MuDebugView = cvarGetBool("debug.normals") ? 1.0f : 0.0f;
+        MuCullOverride = cvarGetInt("render.cull");
 
         // Debug overlay: ground grid, origin axes, and a line to the
         // point light so its position is visible. CVars gate each piece.

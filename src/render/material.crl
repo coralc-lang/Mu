@@ -159,6 +159,12 @@ pub bool materialSetDepth(MaterialHandle mh, bool test, bool write)
     return true;
 }
 
+/// Global face-cull override applied by materialDrawState before the
+/// material's own bits: -1 inherits the material, 0/1/2 force
+/// MU_CULL_NONE/BACK/FRONT. The engine layer sets it from the
+/// `render.cull` cvar; tests set it directly.
+pub i32 MuCullOverride = -1;
+
 /// Translates a material's semantic flags into the bgfx render-state word
 /// the draw path passes to `bgfx_set_state`. Pure function of the record —
 /// headless tests exercise it without a device. Alpha MASK has no state
@@ -170,7 +176,8 @@ pub u64 materialDrawState(MaterialRecord* rec)
         state = state | BGFX_STATE_WRITE_Z;
     if ((rec->stateFlags & MU_STATE_DEPTH_TEST) != 0)
         state = state | BGFX_STATE_DEPTH_TEST_LESS;
-    i32 cull = (i32)(rec->stateFlags & MU_STATE_CULL_MASK);
+    i32 cull = MuCullOverride >= 0
+        ? MuCullOverride : (i32)(rec->stateFlags & MU_STATE_CULL_MASK);
     if (cull == MU_CULL_BACK)
         state = state | BGFX_STATE_CULL_CW;
     else if (cull == MU_CULL_FRONT)

@@ -15,7 +15,8 @@ use render::resources {
 use render::material {
     materialDrawState, MU_STATE_DEFAULT, MU_ALPHA_OPAQUE, MU_ALPHA_MASK,
     MU_ALPHA_BLEND, MU_CULL_NONE, MU_CULL_BACK, MU_CULL_FRONT,
-    MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE, MU_STATE_CULL_MASK
+    MU_STATE_DEPTH_TEST, MU_STATE_DEPTH_WRITE, MU_STATE_CULL_MASK,
+    MuCullOverride
 };
 use bgfx::types {
     BGFX_STATE_WRITE_RGB, BGFX_STATE_WRITE_A, BGFX_STATE_WRITE_Z,
@@ -142,6 +143,19 @@ pub void runRender()
         (materialDrawState(&mrec) & BGFX_STATE_CULL_CW) == 0,
         "front cull maps to CCW");
     mrec.alphaMode = MU_ALPHA_OPAQUE;
+
+    // MuCullOverride: -1 inherits, 0/1/2 force cull mode globally.
+    mrec.stateFlags = MU_STATE_DEFAULT;
+    MuCullOverride = MU_CULL_NONE;
+    check((materialDrawState(&mrec) &
+        (BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW)) == 0,
+        "override none strips cull bits");
+    MuCullOverride = MU_CULL_FRONT;
+    check((materialDrawState(&mrec) & BGFX_STATE_CULL_CCW) != 0,
+        "override front forces CCW cull");
+    MuCullOverride = -1;
+    check(materialDrawState(&mrec) == expectDefault,
+        "override -1 restores material cull");
 
     defaultRenderResources()->destroyMesh(bounded);
     defaultRenderResources()->destroyMesh(unbounded);
