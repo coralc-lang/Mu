@@ -11,5 +11,6 @@ pub mod physicsapi = use physicsapi;
 pub mod moduleapi = use moduleapi;
 pub mod renderapi = use renderapi;
 pub mod events = use events;
+pub mod fontapi = use fontapi;
 pub mod extension = use extension;
 pub mod bootstrap = use bootstrap;

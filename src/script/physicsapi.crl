@@ -12,7 +12,9 @@
 
 use scene::scene { Scene, EntityId };
 use math::math { Vec3, Quat, RVec3 };
-use physics::queries { raycast, overlapBox, RayHit, OverlapHit };
+use physics::queries {
+    raycast, overlapBox, overlapSphere, RayHit, OverlapHit
+};
 use physics::world { PhysicsWorld };
 use physics::body {
     addBox, addSphere, addCapsule, setLinearVelocity, bodyExists
@@ -367,4 +369,17 @@ pub usize __mu_contact_touching_for(
     if (!_physReady() || outPtr == 0 || cap == 0) return 0;
     return (usize)contactBoardTouchingFor((EntityId)entity,
         (BoardTouch*)outPtr, (u32)cap);
+}
+
+// radius: f32 bit pattern. Same buffer contract as overlap_box.
+#[[no_mangle]]
+pub usize __mu_physics_overlap_sphere(
+    usize radiusBits, usize posPtr, usize hitsPtr, usize cap)
+{
+    if (!_physReady() || posPtr == 0 || hitsPtr == 0 || cap == 0)
+        return 0;
+    usize t = radiusBits;
+    f32 radius = *(f32*)&t;
+    return (usize)overlapSphere(MuPhysicsWorld, radius,
+        *(Vec3*)posPtr, (OverlapHit*)hitsPtr, (u32)cap);
 }

@@ -1,0 +1,53 @@
+// Font API bridge — __mu_font_* dynsym surface over assets/font.crl.
+// Font bytes come from the asset registry (assetData) or any caller
+// buffer; the engine borrows them for the handle's lifetime.
+// Handles are small ints (0..FONT_MAX-1), -1 on failure as all-ones.
+
+use assets::font {
+    fontLoad, fontMetrics, fontScale, fontGlyphIndex, fontCodepointBox
+};
+
+// data ptr,len -> handle usize (all-ones on failure)
+#[[no_mangle]]
+pub usize __mu_font_load(usize dataPtr, usize len)
+{
+    i32 h = fontLoad((rawptr)dataPtr, len);
+    return h < 0 ? (usize)-1 : (usize)h;
+}
+
+// h, pixels f32 bits -> scale f32 bits
+#[[no_mangle]]
+pub usize __mu_font_scale(usize h, usize pixelsBits)
+{
+    usize t = pixelsBits;
+    f32 px = *(f32*)&t;
+    f32 s = fontScale((i32)h, px);
+    f32 st = s;
+    return *(usize*)&st;
+}
+
+// h, codepoint -> glyph index
+#[[no_mangle]]
+pub usize __mu_font_glyph_index(usize h, usize codepoint)
+{
+    return (usize)(i64)fontGlyphIndex((i32)h, (i32)codepoint);
+}
+
+// h, out ptr -> writes 3xi32 {ascent, descent, lineGap} -> 0/1
+#[[no_mangle]]
+pub usize __mu_font_metrics(usize h, usize out)
+{
+    if (out == 0) return 0;
+    i32* d = (i32*)out;
+    return fontMetrics((i32)h, &d[0], &d[1], &d[2]) ? 1 : 0;
+}
+
+// h, codepoint, out ptr -> writes 4xi32 {x0,y0,x1,y1} -> 0/1
+#[[no_mangle]]
+pub usize __mu_font_glyph_box(usize h, usize codepoint, usize out)
+{
+    if (out == 0) return 0;
+    i32* d = (i32*)out;
+    return fontCodepointBox((i32)h, (i32)codepoint,
+        &d[0], &d[1], &d[2], &d[3]) ? 1 : 0;
+}

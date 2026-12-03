@@ -391,3 +391,13 @@ pub usize __mu_comp_type_name(usize i, usize buf, usize bufLen)
     if (reg == null || i >= (usize)reg->count || buf == 0) return 0;
     return _sceneStrOut(reg->types[i].name, buf, bufLen);
 }
+
+// Parent entity id (NIL when root/dead/invalid).
+#[[no_mangle]]
+pub usize __mu_scene_parent(usize id)
+{
+    if (MuSceneApi == null) return (usize)NIL;
+    EntityId eid = (EntityId)id;
+    if (!MuSceneApi->alive(eid)) return (usize)NIL;
+    return (usize)MuSceneApi->entities[entityIndex(eid)].parent;
+}

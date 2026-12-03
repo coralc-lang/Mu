@@ -349,3 +349,25 @@ pub u32 assetEvictIdle()
     }
     return evicted;
 }
+
+/// Path of slot `i` ("" for dead/out-of-range). Index space is stable
+/// until eviction recycles slots — enumerate with assetCount/assetAliveAt.
+pub str assetPathAt(u32 i)
+{
+    if (i >= MuAssetCount || !MuAssets[i].alive)
+        return str::fromParts(null, 0);
+    return MuAssets[i].path;
+}
+
+/// GUID of slot `i`; 0 for dead/out-of-range.
+pub u64 assetGuidAt(u32 i)
+{
+    if (i >= MuAssetCount || !MuAssets[i].alive) return 0;
+    return MuAssets[i].guid;
+}
+
+/// Whether slot `i` is a live entry.
+pub bool assetAliveAt(u32 i)
+{
+    return i < MuAssetCount && MuAssets[i].alive;
+}

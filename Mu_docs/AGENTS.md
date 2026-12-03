@@ -169,6 +169,12 @@ Done by agent 2 (batch items 7–10): script events ring
 (`assetEvictIdle` + free list), font metrics layer (`assets/font.crl`),
 `tests/scriptapi_test.crl` covering the `__mu_*` surface headless.
 
+Done by agent 2 (batch 2): `script/fontapi.crl` font exports,
+`__mu_asset_{evict_idle,path_at,guid_at,alive_at}` + registry index
+accessors, `__mu_scene_parent`, `__mu_physics_overlap_sphere`,
+scriptapi_test coverage — plus `__mu_scene_count` fixed to return
+live `aliveCount` (was high-water `entityCount`).
+
 Current picked tasks by agent 3: **10-task batch** —
 physics: capsule collider API, narrow-phase queries (raycast/
 shape-cast), contact-point data via enhanced ContactListener,
@@ -324,3 +330,12 @@ Roadmap checkboxes in `Mu_docs/ROADMAP.md` get `[x]` only when: code
 merged to `main`, builds clean, tests pass, docs updated, and the feature
 was verified at least headless (windowed verification noted as pending if
 it couldn't run). Partial work gets `[~]` with a one-line reason.
+
+Current picked tasks by agent 3: **10-task batch** —
+physics: body state queries (pos/rot/linvel/angularvel), body controls
+(angular vel, impulses, damping, friction/restitution), bodyTeleport +
+bodyMoveKinematic; script: `__mu_body_*` + fuller `__mu_joint_*`
+surface; scene: scenesave `character {}` + collider capsule round-trip;
+engine: physicsdebug joint visualizer; render: material baseColor
+texture binding into lit_cube; platform: multi-pad input slots;
+tests: coverage sweep for the batch.

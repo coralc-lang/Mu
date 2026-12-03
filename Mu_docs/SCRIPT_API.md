@@ -50,6 +50,7 @@ runtime bridges `mualloc`/`mustr`/`mulog`/`mucont`.
 | `__mu_scene_find_by_name` | name ptr,len → entity id | `NIL` when absent |
 | `__mu_scene_entity_name` | id, buf ptr,len → len | name via out-buffer |
 | `__mu_scene_set_name` | id, name ptr,len → 0/1 | str borrows caller storage |
+| `__mu_scene_parent` | id → parent entity id | `NIL` when root/dead/invalid |
 | `__mu_comp_type_count` / `__mu_comp_type_name` | → count / i, buf ptr,len → len | component type names |
 | `__mu_comp_add/has/remove/get/set` | id, typeIdx, … | component stores; type indices: Camera=0, MeshRenderer=1, Light=2, RigidBody=3, Collider=4, Character=5 |
 | `__mu_camera/mesh/light/body/collider/character_get/set` | id, ptr | typed component records |
@@ -73,6 +74,7 @@ Rigid bodies:
 | `__mu_body_add_capsule` | entity, halfHeight **f32 bits**, radius **f32 bits**, dynamic → 0/1 | axis-aligned capsule |
 | `__mu_physics_raycast` | `Vec3*` origin, `Vec3*` dir, `RayHit*` out → 0/1 | dir need not be unit; `fraction` is 0..1 of it |
 | `__mu_physics_overlap_box` | `Vec3*` halfExtent, `Vec3*` pos, `Quat*` rot, `OverlapHit*` buf, cap → count | hits array out |
+| `__mu_physics_overlap_sphere` | radius f32 bits, `Vec3*` pos, `OverlapHit*` buf, cap → count | |
 
 Characters (drive `CharacterVirtual` controllers):
 
@@ -153,6 +155,8 @@ String args are `(ptr, len)` pairs; see "String conventions" below.
 | `__mu_asset_dependency` | path ptr,len, idx, buf ptr,len → len | dep path via out-buffer |
 | `__mu_asset_alias` | alias ptr,len, path ptr,len → 0/1 | register short alias |
 | `__mu_asset_guid_persist` | path ptr,len → 0/1 | writes `.guid` sidecar — call BEFORE renames |
+| `__mu_asset_evict_idle` | → count | sweeps refcount-0 non-dep-target entries |
+| `__mu_asset_path_at` / `__mu_asset_guid_at` / `__mu_asset_alive_at` | i, buf ptr,len → len / i → u64 / i → 0/1 | slot-index enumeration; slots recycle — re-resolve by path for stable identity |
 
 ## Input (`moduleapi.crl`)
 
@@ -223,6 +227,20 @@ frame 0.
 | `__mu_event_poll` | out ptr → 0/1 | copies `{u64 nameHash, u64 payload, u64 frame, u64 used}` (32 bytes), oldest first |
 | `__mu_event_pending` | → count | |
 | `__mu_event_clear` | → 0 | drains the ring |
+
+## Fonts (`fontapi.crl`)
+
+Font bytes come from the asset registry (`assetData`) or any caller
+buffer — borrowed for the handle's lifetime. Handles are small ints;
+failures return all-ones usize.
+
+| Symbol | Args → Result | Notes |
+|---|---|---|
+| `__mu_font_load` | data ptr, len → handle / -1 | stbtt init; rejects bad data |
+| `__mu_font_scale` | h, pixels f32 bits → scale f32 bits | em-height scale |
+| `__mu_font_glyph_index` | h, codepoint → index | 0 = .notdef |
+| `__mu_font_metrics` | h, out ptr → 0/1 | writes 3×i32 {ascent,descent,lineGap} |
+| `__mu_font_glyph_box` | h, codepoint, out ptr → 0/1 | writes 4×i32 {x0,y0,x1,y1} |
 
 ## String conventions (`moduleapi.crl`)
 

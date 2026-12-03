@@ -31,6 +31,7 @@ API_FILES = [
     "moduleapi.crl",   # assets / input / actions / cvars access
     "renderapi.crl",   # debug draw + renderer state
     "events.crl",      # script event ring + dynsyms
+    "fontapi.crl",     # font metrics / glyph queries
 ]
 
 # Coral scalar -> C type. Everything pointer-sized crosses as uintptr_t.

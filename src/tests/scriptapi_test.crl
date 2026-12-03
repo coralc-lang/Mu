@@ -9,7 +9,8 @@ use script::sceneapi {
     sceneApiBind, __mu_scene_create, __mu_scene_alive, __mu_scene_count,
     __mu_scene_destroy, __mu_scene_find_by_name, __mu_scene_entity_name,
     __mu_scene_set_name, __mu_scene_get_local_transform,
-    __mu_comp_type_count, __mu_comp_type_name, __mu_comp_add, __mu_comp_has
+    __mu_comp_type_count, __mu_comp_type_name, __mu_comp_add, __mu_comp_has,
+    __mu_scene_parent
 };
 use script::moduleapi {
     __mu_cvar_count, __mu_cvar_get_bool, __mu_cvar_set_bool,
@@ -18,7 +19,12 @@ use script::moduleapi {
     __mu_asset_find, __mu_asset_guid, __mu_asset_acquire,
     __mu_asset_release, __mu_action_count, __mu_action_add,
     __mu_action_bind_key, __mu_action_down, __mu_action_clear_binds,
-    __mu_input_key_down
+    __mu_input_key_down, __mu_asset_evict_idle, __mu_asset_path_at,
+    __mu_asset_guid_at, __mu_asset_alive_at
+};
+use script::fontapi {
+    __mu_font_load, __mu_font_scale, __mu_font_glyph_index,
+    __mu_font_metrics, __mu_font_glyph_box
 };
 use script::physicsapi {
     __mu_physics_apply, __mu_body_exists, __mu_character_for,
@@ -29,7 +35,7 @@ use script::physicsapi {
     __mu_vehicle_wheel_spin, __mu_vehicle_wheel_contact,
     __mu_vehicle_wheel_suspension, __mu_contact_touching,
     __mu_contact_board_pairs, __mu_contact_board_pair,
-    __mu_contact_touching_for
+    __mu_contact_touching_for, __mu_physics_overlap_sphere
 };
 use script::renderapi { __mu_render_ready, __mu_debug_line };
 use script::events {
@@ -188,6 +194,29 @@ pub void runScriptApi()
         "contact_board_pair consistent");
     check(__mu_contact_touching_for(e, (usize)cbuf, 8) == 0,
         "contact_touching_for no-op");
+
+    // ---- batch-2 exports: asset slots, fonts, overlap, parent ----
+    check(__mu_asset_evict_idle() >= 0, "evict_idle runs");
+    u8[32] apath;
+    check(__mu_asset_alive_at(0) <= 1, "alive_at bounded");
+    check(__mu_asset_path_at(0, (usize)apath, 32) <= 32,
+        "path_at bounded");
+    check(__mu_asset_guid_at(0) >= 0, "guid_at bounded");
+    u8[16] junkf;
+    for (u32 i = 0; i < 16; i++) junkf[i] = (u8)(i * 13 + 7);
+    check(__mu_font_load((usize)junkf, 16) == (usize)-1,
+        "font_load rejects garbage");
+    check(__mu_font_scale(0, _f32bits(16.0f)) == 0,
+        "font_scale bad handle");
+    u8[64] fbuf;
+    check(__mu_font_metrics(0, (usize)fbuf) == 0, "font_metrics bad h");
+    check(__mu_font_glyph_index(0, 65) == 0, "font_glyph bad handle");
+    check(__mu_font_glyph_box(0, 65, (usize)fbuf) == 0,
+        "font_glyph_box bad handle");
+    Vec3 op = Vec3::zero();
+    check(__mu_physics_overlap_sphere(_f32bits(0.5f),
+        (usize)&op, (usize)qbuf, 4) == 0, "overlap_sphere no-op");
+    check(__mu_scene_parent(e) == (usize)NIL, "parent of dead is NIL");
 
     // ---- render ----
     check(__mu_render_ready() == 0, "render not ready headless");

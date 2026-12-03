@@ -13,7 +13,8 @@
 use assets::registry {
     assetCount, assetFind, assetRegister, assetAcquire, assetRelease,
     assetGuid, assetGuidFor, assetData, assetDependencyCount,
-    assetDependency, assetAlias, assetGuidPersist
+    assetDependency, assetAlias, assetGuidPersist, assetEvictIdle,
+    assetPathAt, assetGuidAt, assetAliveAt
 };
 use core::cvar {
     cvarCount, cvarGetBool, cvarGetInt, cvarGetFloat, cvarGetStr,
@@ -141,6 +142,35 @@ pub usize __mu_asset_alias(usize ap, usize al, usize pp, usize pl)
 pub usize __mu_asset_guid_persist(usize p, usize l)
 {
     return assetGuidPersist(_parts(p, l)) ? 1 : 0;
+}
+
+// Sweeps refcount-0 entries that aren't anyone's dependency.
+#[[no_mangle]]
+pub usize __mu_asset_evict_idle()
+{
+    return (usize)assetEvictIdle();
+}
+
+// Slot-index enumeration: path via out-buffer (source len returned),
+// guid, alive flag. Slots recycle on eviction — re-resolve by path
+// for stable identity.
+#[[no_mangle]]
+pub usize __mu_asset_path_at(usize i, usize buf, usize bufLen)
+{
+    if (buf == 0) return 0;
+    return _strOut(assetPathAt((u32)i), buf, bufLen);
+}
+
+#[[no_mangle]]
+pub usize __mu_asset_guid_at(usize i)
+{
+    return (usize)assetGuidAt((u32)i);
+}
+
+#[[no_mangle]]
+pub usize __mu_asset_alive_at(usize i)
+{
+    return assetAliveAt((u32)i) ? 1 : 0;
 }
 
 // ---- input ----

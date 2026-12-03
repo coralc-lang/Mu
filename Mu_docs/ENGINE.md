@@ -508,6 +508,13 @@ debug draw → GUID/deps → coverage → character registry)
 
 ## 18. Implementation log
 
+- **Script bridge batch 2** — `script/fontapi.crl`: `__mu_font_{load,
+  scale,glyph_index,metrics,glyph_box}` over `assets/font.crl`
+  (handles are small ints, failures all-ones usize). moduleapi gained
+  `__mu_asset_{evict_idle,path_at,guid_at,alive_at}` slot enumeration;
+  sceneapi `__mu_scene_parent`; physicsapi `__mu_physics_overlap_sphere`.
+  Registry gained `assetPathAt`/`assetGuidAt`/`assetAliveAt` index
+  accessors. scriptapi_test covers all of them; api dump regenerated.
 - **Script bridge — new physics surface** — `script/physicsapi.crl`
   gained 19 `__mu_*` dynsyms covering everything added to physics
   since the last export batch: `__mu_body_add_capsule`,

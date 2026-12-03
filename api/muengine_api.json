@@ -1763,6 +1763,17 @@
       ]
     },
     {
+      "name": "__mu_scene_parent",
+      "module": "sceneapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "id"
+        }
+      ]
+    },
+    {
       "name": "__mu_physics_apply",
       "module": "physicsapi",
       "returns": "usize",
@@ -2269,6 +2280,29 @@
       ]
     },
     {
+      "name": "__mu_physics_overlap_sphere",
+      "module": "physicsapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "radiusBits"
+        },
+        {
+          "type": "usize",
+          "name": "posPtr"
+        },
+        {
+          "type": "usize",
+          "name": "hitsPtr"
+        },
+        {
+          "type": "usize",
+          "name": "cap"
+        }
+      ]
+    },
+    {
       "name": "__mu_asset_count",
       "module": "moduleapi",
       "returns": "usize",
@@ -2460,6 +2494,53 @@
         {
           "type": "usize",
           "name": "l"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_evict_idle",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": []
+    },
+    {
+      "name": "__mu_asset_path_at",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "i"
+        },
+        {
+          "type": "usize",
+          "name": "buf"
+        },
+        {
+          "type": "usize",
+          "name": "bufLen"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_guid_at",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "i"
+        }
+      ]
+    },
+    {
+      "name": "__mu_asset_alive_at",
+      "module": "moduleapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "i"
         }
       ]
     },
@@ -3013,6 +3094,85 @@
       "module": "events",
       "returns": "usize",
       "params": []
+    },
+    {
+      "name": "__mu_font_load",
+      "module": "fontapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "dataPtr"
+        },
+        {
+          "type": "usize",
+          "name": "len"
+        }
+      ]
+    },
+    {
+      "name": "__mu_font_scale",
+      "module": "fontapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "pixelsBits"
+        }
+      ]
+    },
+    {
+      "name": "__mu_font_glyph_index",
+      "module": "fontapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "codepoint"
+        }
+      ]
+    },
+    {
+      "name": "__mu_font_metrics",
+      "module": "fontapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
+    },
+    {
+      "name": "__mu_font_glyph_box",
+      "module": "fontapi",
+      "returns": "usize",
+      "params": [
+        {
+          "type": "usize",
+          "name": "h"
+        },
+        {
+          "type": "usize",
+          "name": "codepoint"
+        },
+        {
+          "type": "usize",
+          "name": "out"
+        }
+      ]
     }
   ]
 }

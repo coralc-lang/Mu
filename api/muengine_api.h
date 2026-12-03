@@ -165,6 +165,7 @@ uintptr_t __mu_scene_set_name(uintptr_t id, uintptr_t p, uintptr_t l);
 uintptr_t __mu_scene_get_local_transform(uintptr_t id, uintptr_t out);
 uintptr_t __mu_comp_type_count(void);
 uintptr_t __mu_comp_type_name(uintptr_t i, uintptr_t buf, uintptr_t bufLen);
+uintptr_t __mu_scene_parent(uintptr_t id);
 /* ---- physicsapi: physics world / body / character access ---- */
 uintptr_t __mu_physics_apply(void);
 uintptr_t __mu_body_exists(uintptr_t entity);
@@ -198,6 +199,7 @@ uintptr_t __mu_contact_touching(uintptr_t a, uintptr_t b);
 uintptr_t __mu_contact_board_pairs(void);
 uintptr_t __mu_contact_board_pair(uintptr_t index, uintptr_t outPtr);
 uintptr_t __mu_contact_touching_for(uintptr_t entity, uintptr_t outPtr, uintptr_t cap);
+uintptr_t __mu_physics_overlap_sphere(uintptr_t radiusBits, uintptr_t posPtr, uintptr_t hitsPtr, uintptr_t cap);
 /* ---- moduleapi: assets / input / actions / cvars access ---- */
 uintptr_t __mu_asset_count(void);
 uintptr_t __mu_asset_find(uintptr_t p, uintptr_t l);
@@ -211,6 +213,10 @@ uintptr_t __mu_asset_dependency_count(uintptr_t p, uintptr_t l);
 uintptr_t __mu_asset_dependency(uintptr_t p, uintptr_t l, uintptr_t i, uintptr_t buf, uintptr_t bufLen);
 uintptr_t __mu_asset_alias(uintptr_t ap, uintptr_t al, uintptr_t pp, uintptr_t pl);
 uintptr_t __mu_asset_guid_persist(uintptr_t p, uintptr_t l);
+uintptr_t __mu_asset_evict_idle(void);
+uintptr_t __mu_asset_path_at(uintptr_t i, uintptr_t buf, uintptr_t bufLen);
+uintptr_t __mu_asset_guid_at(uintptr_t i);
+uintptr_t __mu_asset_alive_at(uintptr_t i);
 uintptr_t __mu_input_quit(void);
 uintptr_t __mu_input_key_down(uintptr_t sc);
 uintptr_t __mu_input_key_pressed(uintptr_t sc);
@@ -257,6 +263,12 @@ uintptr_t __mu_event_emit(uintptr_t p, uintptr_t l, uintptr_t payload);
 uintptr_t __mu_event_poll(uintptr_t out);
 uintptr_t __mu_event_pending(void);
 uintptr_t __mu_event_clear(void);
+/* ---- fontapi:  ---- */
+uintptr_t __mu_font_load(uintptr_t dataPtr, uintptr_t len);
+uintptr_t __mu_font_scale(uintptr_t h, uintptr_t pixelsBits);
+uintptr_t __mu_font_glyph_index(uintptr_t h, uintptr_t codepoint);
+uintptr_t __mu_font_metrics(uintptr_t h, uintptr_t out);
+uintptr_t __mu_font_glyph_box(uintptr_t h, uintptr_t codepoint, uintptr_t out);
 
 #ifdef __cplusplus
 }
