@@ -165,6 +165,7 @@ pub void engineInitCore()
     cvarAddStr("render.clearColor", "32,36,44,255");
     cvarAddBool("render.vsync", true);
     cvarAddInt("render.cull", -1);
+    cvarAddBool("render.wireframe", false);
     cvarAddBool("debug.physics", false);
     cvarAddInt("engine.maxEntities", (i32)ENGINE_SCENE_CAPACITY);
     cvarAddInt("window.width", 1280);

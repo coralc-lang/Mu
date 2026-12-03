@@ -242,6 +242,11 @@ pub const u64 BGFX_STATE_MSAA = 0x0100000000000000;
 // Blend state (bgfx_defines.h): function codes sit at bit shift 12, srcRGB
 // in the low nibble, dstRGB next, then srcA/dstA one byte up. BLEND_ALPHA
 // is BGFX_STATE_BLEND_FUNC(SRC_ALPHA, INV_SRC_ALPHA) for all four channels.
+// bgfx_set_debug flags (defines.h BGFX_DEBUG_*): wireframe is a debug
+// overlay flag, not a render-state bit — there is no BGFX_STATE_WIREFRAME.
+pub const u32 BGFX_DEBUG_NONE = 0x00000000;
+pub const u32 BGFX_DEBUG_WIREFRAME = 0x00000001;
+
 pub const u64 BGFX_STATE_BLEND_ONE = 0x0000000000002000;
 pub const u64 BGFX_STATE_BLEND_SRC_ALPHA = 0x0000000000005000;
 pub const u64 BGFX_STATE_BLEND_INV_SRC_ALPHA = 0x0000000000006000;

@@ -11,11 +11,12 @@ use bgfx::types {
     BGFX_RENDERER_TYPE_VULKAN, BGFX_RENDERER_TYPE_WEBGPU,
     BGFX_RENDERER_TYPE_COUNT, BGFX_RESET_VSYNC, BGFX_CLEAR_COLOR,
     BGFX_CLEAR_DEPTH, BGFX_INVALID_HANDLE, BGFX_UNIFORM_TYPE_MAT4,
-    BGFX_UNIFORM_TYPE_VEC4, BGFX_DISCARD_ALL
+    BGFX_UNIFORM_TYPE_VEC4, BGFX_DISCARD_ALL, BGFX_DEBUG_NONE,
+    BGFX_DEBUG_WIREFRAME
 };
 use bgfx::init {
     bgfx_init_ctor, bgfx_init, bgfx_reset, bgfx_shutdown, bgfx_frame,
-    bgfx_get_renderer_type, bgfx_get_renderer_name
+    bgfx_get_renderer_type, bgfx_get_renderer_name, bgfx_set_debug
 };
 use bgfx::views {
     bgfx_set_view_name, bgfx_set_view_rect, bgfx_set_view_clear, bgfx_touch
@@ -62,6 +63,10 @@ bool MuDrawUniformsReady = false;
 /// Debug view selector uploaded as uDebug.x each frame; the engine layer
 /// sets it from the `debug.normals` cvar (0 = lit, 1 = normals view).
 pub f32 MuDebugView = 0.0f;
+
+/// Wireframe overlay flag applied via bgfx_set_debug at the top of every
+/// draw; the engine layer sets it from the `render.wireframe` cvar.
+pub bool MuWireframe = false;
 
 /// Frame clear color (RRGGBBAA), driven by the `render.clearColor` cvar.
 /// cameraApply reads it every frame; bgfxStart uses it for the first
@@ -266,6 +271,8 @@ void _bgfxDraw(void* ctx, void* drawList, void* ui)
     {
         DrawList* list = (DrawList*)drawList;
         RenderResources* res = defaultRenderResources();
+        bgfx_set_debug(MuWireframe ? BGFX_DEBUG_WIREFRAME : BGFX_DEBUG_NONE,
+            BGFX_INVALID_HANDLE, 0);
         if (list != null && res != null && MuDrawUniformsReady)
         {
             bgfx_set_uniform(MuUniformLightDir, (void*)&MuLightDir, 1);
