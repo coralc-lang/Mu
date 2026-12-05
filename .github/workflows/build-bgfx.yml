@@ -33,7 +33,8 @@ jobs:
           ]'
           KEY="${WANT:-all}"
           if [ "$KEY" = "all" ] || [ -z "$KEY" ]; then
-            echo "matrix={\"include\":$ALL}" >> "$GITHUB_OUTPUT"
+            SEL=$(echo "$ALL" | python3 -c 'import json,sys; print(json.dumps({"include":json.load(sys.stdin)}))')
+            echo "matrix=$SEL" >> "$GITHUB_OUTPUT"
           else
             SEL=$(echo "$ALL" | KEY="$KEY" python3 -c 'import json,os,sys; want=os.environ["KEY"].split(","); allm=json.load(sys.stdin); sel=[m for m in allm if (m["platform"]+"-"+m["arch"]) in want or m["platform"] in want]; print(json.dumps({"include":sel})) if sel else sys.exit("no matrix entries match: "+",".join(want))')
             echo "matrix=$SEL" >> "$GITHUB_OUTPUT"
@@ -43,6 +44,14 @@ jobs:
     name: bgfx for ${{ matrix.platform }}_${{ matrix.arch }}
     needs: setup-matrix
     runs-on: ${{ matrix.os }}
+    env:
+      # Match the bgfx source set used by the packaged archives. The bgfx.cmake
+      # commit pins all three FetchContent dependencies in cmake/dependencies.cmake.
+      BGFX_CMAKE_COMMIT: b07783852a1cb0636a07f51a92d5366974579245
+      BGFX_COMMIT: d8d6acd94b64e01da3c4d1bc869df2dc2a8eb1ba
+      BIMG_COMMIT: c37d64e57457487e6f4f2332d5ac4f025b70b8d7
+      BX_COMMIT: 234f2fba71909d95175daf865bb9f3aa5cd3c047
+      BGFX_VERSION_SHA: f446c319d65b5e9a4d4070100e3fc571f5b35ea5
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup-matrix.outputs.matrix) }}
@@ -70,11 +79,16 @@ jobs:
             libvulkan-dev glslang-tools
 
       # ----------------------------------------
-      # CLONE bgfx.cmake (+ bx/bimg/bgfx submodules)
+      # CLONE the pinned bgfx.cmake build definition. Its dependency file pins
+      # bx, bimg, and bgfx separately; the checks below guard all four commits.
       # ----------------------------------------
       - name: Clone bgfx.cmake
         shell: bash
-        run: git clone --recursive --depth 1 https://github.com/bkaradzic/bgfx.cmake.git bgfx.cmake
+        run: |
+          git init bgfx.cmake
+          git -C bgfx.cmake remote add origin https://github.com/bkaradzic/bgfx.cmake.git
+          git -C bgfx.cmake fetch --depth 1 origin "$BGFX_CMAKE_COMMIT"
+          git -C bgfx.cmake checkout --detach FETCH_HEAD
 
       # ----------------------------------------
       # CONFIGURE (native / android)
@@ -115,6 +129,18 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-26
+
+      - name: Verify pinned source revisions
+        shell: bash
+        run: |
+          test "$(git -C bgfx.cmake rev-parse HEAD)" = "$BGFX_CMAKE_COMMIT"
+          test "$(git -C build_bgfx/_deps/bgfx_source-src rev-parse HEAD)" = "$BGFX_COMMIT"
+          test "$(git -C build_bgfx/_deps/bimg_source-src rev-parse HEAD)" = "$BIMG_COMMIT"
+          test "$(git -C build_bgfx/_deps/bx_source-src rev-parse HEAD)" = "$BX_COMMIT"
+          grep -Eq "BGFX_REV_SHA1[[:space:]]+\"$BGFX_VERSION_SHA\"" \
+            build_bgfx/_deps/bgfx_source-src/src/version.h
+          printf 'bgfx.cmake %s\nbgfx %s (version marker %s)\nbimg %s\nbx %s\n' \
+            "$BGFX_CMAKE_COMMIT" "$BGFX_COMMIT" "$BGFX_VERSION_SHA" "$BIMG_COMMIT" "$BX_COMMIT"
 
       # ----------------------------------------
       # COMPILE (bgfx + bimg + bx only)
